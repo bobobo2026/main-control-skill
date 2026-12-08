@@ -1,39 +1,43 @@
-# 主控 Skill（Main Control）
+# 主控 Skill（Main Control · T3 Code / DSH / Claude Code）
 
-让 AI 编程助手像一个**项目主控**那样工作：一个主对话只负责接需求和派活，每件事交给按业务域长期复用的执行会话去做，每次派发都带任务编号，执行和验收在执行会话里完成。
-
-> Claude 桌面端新版 Projects 的思路是：一个项目是一场持续的对话，主对话为每件事分出一个线程。这和本 Skill 是同一个思路。本 Skill 早先是给 DeepSeek Harness 写的，现在也提供 Claude Code 版。
+让 AI 编程助手像一个**项目主控**那样工作：一个主控会话只负责接需求、判业务域和派活，具体排查、写代码、跑测试、发版全部交给按持久业务域长期复用的执行容器，每次派发都带唯一任务编号，执行和验收直接在执行容器里完成。
 
 ## 核心规则
-1. **主控只派发，不亲自干活**：主控负责理解需求、维护规则、选执行会话、写一屏以内的派发说明；写代码、跑测试、生成产物都交给执行会话。
-2. **按业务域长期复用执行会话**：容器按“支付”“订单履约”这类稳定的业务域划分，不按单个 bug 或前后端划分。同一个业务域只有一个容器，它是这些文件的唯一写入者，所以不会出现两个会话互相覆盖。
-3. **忙也不开副本**：容器正在执行时，新任务照样发给它排队。
-4. **每次派发带任务编号**（`T-YYMMDD-NN`），并登记台账；容器汇报的第一行必须带上这个编号。
-5. **最小可交付闭环（MVP）**：每次只派一个能独立验收的结果，达到验收就停，不顺手扩展。
-6. **派完就结束**：主控不轮询、不盯进度、不替容器动手；验收和修改由用户直接在执行会话里进行。
-7. **状态写进文件**：主控、容器和台账登记在一个文件里，换会话、上下文被压缩都能恢复。
 
-## 两个版本
-| 目录 | 适用于 | 说明 |
-|---|---|---|
-| `claude-code/` | Claude Code（桌面端 / CLI） | `SKILL.md` + `MAIN_CONTROL.template.md`。用 `SendMessage` 续派、`start_session` 新建会话 |
-| `dsh/` | DeepSeek Harness | 原版 `dsh-main-control`，附 3 个 Ruby 脚本：角色检测、绑定主控、Git worktree 只读预检 |
+1. **主控只派发，严禁亲自干活**：主控负责理解需求、维护规则、做全量容器发现、多任务排串行序、写一屏以内的派发说明；读大段源码、改业务文件、跑构建/测试、启停服务和发布都交给执行容器。
+2. **反制 `Plan → Execute` 自执行偏移**：无论底层模型或 Harness 是否内置 Plan Mode / `exit_plan_mode` 阶段流，主控的 Plan 终点永远是「派发给执行容器」，绝不允许进入单会话自执行流。
+3. **用户明说即一步自动绑定（零二次确认）**：只要用户明确说「你是主控 / 你是这个项目的主控 / 你来主控」，立即一步到位自动写入当前运行时注册表、自动改名为 `⭐ <项目名>｜主控`、自动核查门禁，不再追问「要不要顺手绑定」。
+4. **T3 Code 与 DSH 双运行时注册表硬隔离**：
+   - T3 Code（`$T3CODE_THREAD_ID`）→ `~/.t3/project-main-controls.json`（字段 `main_thread_id`）
+   - DeepSeek Harness（`$DSH_SESSION_ID`）→ `~/.dsh/project-main-controls.json`（字段 `main_session_id`）
+   - 脚本内置命名空间硬校验，严禁将 T3 线程 ID 写入 DSH 注册表，彻底杜绝误判 `role=execution` 与跨端路由污染。
+5. **防 `<skills>` 预算折叠**：主控双 Skill 的 frontmatter `description` 严格控制在 100 UTF-8 字节内（避开 Antigravity 按字节升序装包淘汰），并配套 `t3-code/GLOBAL_AGENTS.template.md`（走独立 20,000-token `defaultRulesBudget` 通道）。
+6. **按持久业务域复用，忙也不开副本**：同业务域容器忙碌时照样排队续派，不建 `xxx-2` 编号副本；确实无合适容器时，主控默认全权自主新建（`auto_create_execution_threads=true`），纯继承主控模型。
+7. **派完即止，无回执不轮询**：派发成功后立即结束，明确交代容器链接与任务编号，不轮询、不盯进度、不替容器验收或动手。
 
-## 安装
-**Claude Code**
-1. 把 `claude-code/SKILL.md` 放到项目的 `.claude/skills/main-control/SKILL.md`（只对这个项目生效），或放到 `~/.claude/skills/main-control/SKILL.md`（所有项目都生效）。
-2. 把 `claude-code/MAIN_CONTROL.template.md` 复制到项目根目录，改名为 `MAIN_CONTROL.md`，填上主控会话 id 和执行容器。
-3. 在主控会话里说“你来当主控”，之后直接提需求即可。
+## 目录结构
 
-**DeepSeek Harness**
-1. 把 `dsh/` 放到 `~/.dsh/skills/dsh-main-control/`。
-2. 在要当主控的会话里运行 `ruby ~/.dsh/skills/dsh-main-control/scripts/register_main_control.rb "$PWD" --name "<项目名>"`。
+| 路径 | 说明 |
+| --- | --- |
+| `dsh/` | `dsh-main-control` 唯一事实源（`SKILL.md` + 3 个双运行时 Ruby 脚本：`main_control_role.rb`、`register_main_control.rb`、`worktree_preflight.rb`） |
+| `dsh-anywhere/` | `dsh-main-control-anywhere` 唯一事实源（用户明说主控一步自动绑定） |
+| `claude-code/` | Claude Code 版 `SKILL.md` + `MAIN_CONTROL.template.md` |
+| `t3-code/` | T3 Code 全局规则模板（`GLOBAL_AGENTS.template.md`）、项目门禁模板（`PROJECT_AGENTS_GATE.template.md`）与主控开场模板（`OPENING_PROMPT.template.md`） |
+| `scripts/` | 全量同步与软链一致性脚本（`sync_skills.sh`）与自动化验证套件（`test_main_control.rb`） |
+| `docs/` | 根因复盘报告（`docs/reports/`）与外部加固待拍板方案（`docs/proposals/`） |
 
-## 实际案例
-一条短视频生产线用这套流程运行：
-- 主控会话负责素材入库、数据复盘和派活；
-- 「照片系列制作」「动画讲解制作」两个执行会话各管一个渲染引擎；
-- 每条视频一个任务编号，执行会话交付后，作者直接在执行会话里验收和提修改。
+## 快速同步与验证
+
+```bash
+# 检查运行态 Skill 与 5 大全局目录软链一致性（只读）
+./scripts/sync_skills.sh --check
+
+# 同步源仓库至 ~/.dsh/skills/ 并修复 5 大全局目录软链（自动备份 .bak）
+./scripts/sync_skills.sh --apply
+
+# 运行聚焦自动化验证（双运行时角色检测、防污染、一步绑定、预算排名、软链校验）
+ruby scripts/test_main_control.rb
+```
 
 ## License
 MIT

@@ -6,10 +6,12 @@
 # Ported verbatim in behaviour from
 # ~/.codex/skills/codex-session-orchestration/scripts/worktree_preflight.rb.
 #
-# DSH difference: `subagent` has no worktree/isolation parameter, so the verdict
-# no longer selects a transport-level environment. It decides whether the
-# dispatch prompt must instruct the child to create an isolated worktree
-# (isolated=true) or to work in place with Git writes forbidden (isolated=false).
+# T3 Code / DSH note:
+#   - In T3 Code, `t3_thread_launch` supports native `workspaceStrategy: { type: "worktree", ... }`,
+#     or execution containers can create an isolated worktree in-place.
+#   - In DSH, neither `session_spawn` nor `subagent` has a worktree/isolation parameter, so the
+#     verdict decides whether the dispatch prompt instructs the container to create an isolated
+#     worktree (isolated=true) or work in place with Git writes forbidden (isolated=false).
 #
 # Only read-only git commands run: rev-parse, symbolic-ref, rev-list, show-ref,
 # worktree list. This script never writes to the repository.
