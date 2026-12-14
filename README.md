@@ -27,6 +27,7 @@
 | `dsh-anywhere/` | `dsh-main-control-anywhere` 唯一事实源（用户明说主控/执行CEO一步自动绑定） |
 | `claude-code/` | Claude Code 版 `SKILL.md` + `MAIN_CONTROL.template.md` |
 | `t3-code/` | T3 Code 全局规则模板（`GLOBAL_AGENTS.template.md`）、项目门禁模板（`PROJECT_AGENTS_GATE.template.md`）与主控开场模板（`OPENING_PROMPT.template.md`） |
+| `t3-watchdog/` | T3 Code 零轮询事件驱动中间服务区（`kqueue` 异常断连自愈 + 多专线完结 All-Settled 栅栏汇流呈报主控 + `launchd` 一键启停） |
 | `scripts/` | 全量同步与软链一致性脚本（`sync_skills.sh`）与自动化验证套件（`test_main_control.rb`） |
 | `docs/` | 根因复盘报告（`docs/reports/`）与外部加固待拍板方案（`docs/proposals/`） |
 

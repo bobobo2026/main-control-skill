@@ -1,0 +1,42 @@
+# T3 Code 零轮询中间服务区（异常自愈 + 阶段汇流秘书 `t3-watchdog`）
+
+为跨项目「主控 / 执行 CEO」体系提供 **0 常态 LLM 轮询、内核事件驱动（macOS `kqueue`）** 的双向闭环基础设施：既解决 `Provider error / Antigravity timed out` 断连自愈与告警，也把各业务执行容器的交付成果按项目 **All-Settled 栅栏微批汇流** 呈报给 `⭐👑 <项目名>｜主控`，保护主控战略上下文不被零碎消息冲刷。
+
+## 架构概览
+
+1. **前层（本地零 Token 收发室 · `launchd` + `select.kqueue`）**
+   - `O_EVTONLY` 监听 `~/.t3/userdata/statev2.sqlite-wal`，空闲时内核阻塞休眠（`0% CPU`、`0 Token`）。
+   - WAL 写入后经 `500ms` 去抖，用 `mode=ro` 只读增量扫描 `orchestration_events (sequence > cursor)`（单次 `< 1ms`，零写锁竞争）。
+2. **后层（无状态路由秘书 · `🏛️ 全局异常与回执收发秘书`）**
+   - 全局仅 1 个 T3 `schedule_task(type:"webhook", freshSession:true)` 线程，仅在前层汇流闸门放行时由 HMAC-SHA256 验签唤醒，二次调用 `t3_thread_read` 零信任校验后执行 `t3_thread_send`。
+
+## 三车道分流与防风暴熔断
+
+| 车道 | 触发条件 | 动作与熔断保护 |
+| --- | --- | --- |
+| **🚨 P0 瞬态自愈与致命告警** | `STREAM_IDLE_TIMEOUT` / 15m 静默断开 / 会话启动失败等白名单瞬态错误 | 冷却 `20s` 后双重核验仍为同一 `failed` 轮次（若人工已点重试进入 `running` 则自动放弃），自动续跑 **最多 1 次**；续跑成功随完结简报合并汇报，不单独打扰主控；若续跑仍挂或属 `retryable=false`（如地区限制、参数非法），立即推 **macOS 系统弹窗 + 飞书私聊卡片** 并上报项目主控 |
+| **🌐 全局断网熔断** | `5 分钟` 内 `≥ 3` 个不同线程异常失败 | 立即撤回待发自动重试、暂停全局自动续跑 `10 分钟`，合并发送 **1 条**全局熔断告警 |
+| **⚡ P1 阶段收口汇流** | 主控 MCP 派发的业务执行容器正常 `completed` | 等同项目活跃容器全部收口（**All-Settled 静默 90s**，或超长线并行满 **10min** 防饿死）且主控空闲时，打包为 **1 条《阶段收口汇流简报》**排入 `⭐👑 <项目名>｜主控`（无人值守连续自动接力上限 `3 棒/2h`，主人发言即重置） |
+| **📋 P2 静默台账** | 例行定时任务完结、主人手敲对话轮次、主控/秘书自身完结、`Provider recovered` | 静默记入 `~/.t3-watchdog/ledger/YYYY-MM-DD.ndjson`，严防自激死循环与抢话 |
+
+## 常用运维命令（一键启停与零残留回滚）
+
+```bash
+# 1. 运行全链路单元测试与防风暴回归测试
+python3 t3-watchdog/test_watchdog.py
+
+# 2. 安装并启动 macOS launchd 常驻守护进程
+./t3-watchdog/manage_launchd.sh install
+
+# 3. 查看守护进程、游标与各项目待汇流桶实时状态
+./t3-watchdog/manage_launchd.sh status
+
+# 4. 验证与 T3「🏛️ 全局异常与回执收发秘书」的验签 Webhook 连通性
+python3 t3-watchdog/t3_watchdog.py --ping-hub
+
+# 5. 暂停或彻底卸载回滚（对 ~/.t3/userdata 运行态零入侵、零残留）
+./t3-watchdog/manage_launchd.sh stop
+./t3-watchdog/manage_launchd.sh uninstall
+```
+
+配置文件位于 `~/.t3-watchdog/config.json`（参考模板 `t3-watchdog/config.example.json`），可随时按全局或按 `project_id / thread_id` 独立开关自动续跑、完结汇流、飞书与系统通知。
