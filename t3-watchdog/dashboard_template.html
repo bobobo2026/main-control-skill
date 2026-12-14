@@ -5,83 +5,96 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>大衍 × 汐衍 · 零轮询多智能体自治总控台</title>
 <style>
+  /* =====================================================================
+     Standalone Theme Tokens (ONLY activated outside T3 embedded frame)
+     Inside T3 html_render, host :root variables drive the entire palette.
+     ===================================================================== */
   :root.standalone-theme {
-    --background: #06080d;
-    --foreground: #f0f4f8;
-    --muted: #0f141d;
-    --muted-foreground: #8a96a8;
-    --card: #0c1018;
-    --card-foreground: #f0f4f8;
-    --popover: #111723;
-    --secondary: #141b27;
-    --secondary-foreground: #d5deeb;
-    --border: #1e2838;
+    --background: #05070c;
+    --foreground: #f1f5f9;
+    --muted: #0e141f;
+    --muted-foreground: #8b98ac;
+    --card: #0a0f18;
+    --card-foreground: #f1f5f9;
+    --popover: #0f1624;
+    --secondary: #121a28;
+    --secondary-foreground: #dbe4f0;
+    --border: #1d283a;
     --ring: #38bdf8;
     --primary: #38bdf8;
-    --primary-foreground: #041019;
-    --accent: #6366f1;
+    --primary-foreground: #03111c;
+    --accent: #818cf8;
     --accent-foreground: #ffffff;
     --accent-surface: rgba(56, 189, 248, 0.12);
     --destructive: #f43f5e;
     --destructive-foreground: #ffffff;
     --destructive-surface: rgba(244, 63, 94, 0.14);
     --warning: #f59e0b;
-    --warning-foreground: #0a0a0a;
+    --warning-foreground: #090b10;
     --warning-surface: rgba(245, 158, 11, 0.14);
     --success: #10b981;
     --success-foreground: #ffffff;
     --info: #38bdf8;
-    --code-background: #080b11;
+    --code-background: #070b12;
     --chart-1: #38bdf8;
     --chart-2: #10b981;
     --chart-3: #f59e0b;
     --chart-4: #818cf8;
     --chart-5: #f43f5e;
-    --radius: 12px;
+    --radius: 14px;
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", sans-serif;
     --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   }
-  @media (prefers-color-scheme: light) {
-    :root.standalone-theme {
-      --background: #f4f6fb;
-      --foreground: #0f172a;
-      --muted: #e9eef6;
-      --muted-foreground: #64748b;
-      --card: #ffffff;
-      --card-foreground: #0f172a;
-      --popover: #ffffff;
-      --secondary: #f1f5f9;
-      --secondary-foreground: #1e293b;
-      --border: #e2e8f0;
-      --ring: #0284c7;
-      --primary: #0284c7;
-      --primary-foreground: #ffffff;
-      --accent: #4f46e5;
-      --accent-foreground: #ffffff;
-      --accent-surface: rgba(2, 132, 199, 0.09);
-      --destructive: #e11d48;
-      --destructive-surface: rgba(225, 29, 72, 0.09);
-      --warning: #d97706;
-      --warning-surface: rgba(217, 119, 6, 0.1);
-      --success: #059669;
-      --info: #0284c7;
-      --code-background: #f8fafc;
-      --chart-1: #0284c7;
-      --chart-2: #059669;
-      --chart-3: #d97706;
-      --chart-4: #6366f1;
-      --chart-5: #e11d48;
-    }
+
+  :root.standalone-theme.theme-light {
+    --background: #f5f7fb;
+    --foreground: #0b1324;
+    --muted: #e8eef6;
+    --muted-foreground: #5c6b82;
+    --card: #ffffff;
+    --card-foreground: #0b1324;
+    --popover: #ffffff;
+    --secondary: #f1f5fa;
+    --secondary-foreground: #1e293b;
+    --border: #dfe7f2;
+    --ring: #0284c7;
+    --primary: #0284c7;
+    --primary-foreground: #ffffff;
+    --accent: #4f46e5;
+    --accent-foreground: #ffffff;
+    --accent-surface: rgba(2, 132, 199, 0.09);
+    --destructive: #e11d48;
+    --destructive-foreground: #ffffff;
+    --destructive-surface: rgba(225, 29, 72, 0.09);
+    --warning: #d97706;
+    --warning-foreground: #ffffff;
+    --warning-surface: rgba(217, 119, 6, 0.10);
+    --success: #059669;
+    --success-foreground: #ffffff;
+    --info: #0284c7;
+    --code-background: #f7f9fc;
+    --chart-1: #0284c7;
+    --chart-2: #059669;
+    --chart-3: #d97706;
+    --chart-4: #6366f1;
+    --chart-5: #e11d48;
   }
+
   :root.standalone-theme body {
     background-color: var(--background);
     background-image:
-      radial-gradient(ellipse 80% 50% at 50% -15%, color-mix(in srgb, var(--primary) 16%, transparent), transparent),
-      radial-gradient(ellipse 50% 40% at 90% 10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent);
+      radial-gradient(ellipse 75% 42% at 50% -12%, color-mix(in srgb, var(--primary) 15%, transparent), transparent 72%),
+      radial-gradient(ellipse 46% 34% at 92% 4%, color-mix(in srgb, var(--chart-4, var(--accent)) 11%, transparent), transparent 68%),
+      radial-gradient(ellipse 40% 30% at 8% 12%, color-mix(in srgb, var(--success) 7%, transparent), transparent 65%);
     color: var(--foreground);
-    max-width: 1200px;
-    margin: 24px auto;
-    padding: 0 20px 48px;
+    max-width: 1240px;
+    margin: 22px auto 0;
+    padding: 0 22px 54px;
+  }
+
+  :root.standalone-theme.cinema-mode body {
+    max-width: 1120px;
+    padding-top: 8px;
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -91,170 +104,255 @@
     font-family: var(--font-sans);
     color: var(--foreground);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   a { color: inherit; text-decoration: none; }
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--primary) 11%, var(--secondary));
+    color: var(--foreground);
+  }
 
   .hub-root {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 11px;
     width: 100%;
     font-variant-numeric: tabular-nums;
   }
 
-  /* MagicUI / Linear 鼠标追踪聚光灯 Bento 卡片系统 */
-  .bento {
+  /* =====================================================================
+     Precision Surface Architecture (.surface) with Specular Cursor Spotlight
+     ===================================================================== */
+  .surface {
     position: relative;
     background: var(--card);
-    border: 1px solid color-mix(in srgb, var(--border) 88%, var(--foreground) 12%);
+    border: 1px solid color-mix(in srgb, var(--border) 84%, var(--foreground) 16%);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 15px 16px;
     overflow: hidden;
     box-shadow:
       inset 0 1px 0 color-mix(in srgb, var(--foreground) 7%, transparent),
-      0 4px 20px -6px rgba(0, 0, 0, 0.18);
-    transition: border-color 0.22s ease, transform 0.22s ease;
+      0 6px 24px -10px rgba(0, 0, 0, 0.22);
+    transition: border-color 0.24s ease, box-shadow 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .bento::before {
+  .surface::before {
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
     background: radial-gradient(
-      380px circle at var(--mx, -999px) var(--my, -999px),
-      color-mix(in srgb, var(--primary) 13%, transparent),
-      transparent 65%
+      360px circle at var(--mx, -999px) var(--my, -999px),
+      color-mix(in srgb, var(--primary) 12%, transparent),
+      transparent 66%
     );
     opacity: 0;
-    transition: opacity 0.25s ease;
+    transition: opacity 0.26s ease;
+    z-index: 0;
   }
-  .bento:hover::before { opacity: 1; }
-  .bento:hover {
-    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  .surface:hover::before { opacity: 1; }
+  .surface:hover {
+    border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
   }
+  .surface > * { position: relative; z-index: 1; }
 
-  /* 顶部旗舰宣言舱 */
-  .hero-bento {
+  /* =====================================================================
+     1. Editorial Masthead & Sliding-Pill Navigation
+     ===================================================================== */
+  .masthead {
+    padding: 14px 16px 12px;
     background:
-      radial-gradient(ellipse 75% 90% at 95% 0%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 65%),
-      radial-gradient(ellipse 55% 80% at 5% 100%, color-mix(in srgb, var(--chart-4, var(--accent)) 10%, transparent), transparent 65%),
+      radial-gradient(ellipse 68% 95% at 96% -8%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 64%),
+      radial-gradient(ellipse 48% 85% at 4% 108%, color-mix(in srgb, var(--chart-4, var(--accent)) 10%, transparent), transparent 64%),
       var(--card);
   }
-  .hero-top {
+
+  .top-rail {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
   }
-  .brand-eyebrow {
+
+  .status-pill {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 3px 9px;
+    padding: 4px 10px 4px 8px;
     border-radius: 99px;
     font-size: 10.5px;
     font-family: var(--font-mono);
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--primary);
-    background: color-mix(in srgb, var(--primary) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
+    letter-spacing: 0.04em;
+    color: var(--foreground);
+    background: color-mix(in srgb, var(--secondary) 88%, transparent);
+    border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
   }
-  .live-orb {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--success);
-    box-shadow: 0 0 8px var(--success);
-    animation: orbPulse 2s ease-in-out infinite;
+  .status-pill.outage {
+    border-color: color-mix(in srgb, var(--destructive) 55%, var(--border));
+    background: color-mix(in srgb, var(--destructive) 12%, var(--secondary));
+    color: var(--destructive);
   }
-  .live-orb.alert { background: var(--destructive); box-shadow: 0 0 10px var(--destructive); }
-  @keyframes orbPulse {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(1.35); opacity: 0.65; }
+  .status-pill.sim {
+    border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+    background: color-mix(in srgb, var(--warning) 13%, var(--secondary));
+    color: var(--warning);
   }
-  .hero-title {
-    margin: 8px 0 4px;
-    font-size: 20px;
-    font-weight: 800;
-    letter-spacing: -0.025em;
-    line-height: 1.2;
-  }
-  .hero-tagline {
-    margin: 0;
-    font-size: 12.5px;
-    color: var(--muted-foreground);
-    line-height: 1.5;
-  }
-  .hero-tagline strong { color: var(--foreground); font-weight: 600; }
 
-  .hero-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
+  .pulse-dot {
+    position: relative;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+    flex-shrink: 0;
   }
-  .glass-btn {
+  .pulse-dot::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 1.5px solid var(--success);
+    opacity: 0.65;
+    animation: radarPing 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+  .pulse-dot.alert { background: var(--destructive); }
+  .pulse-dot.alert::after { border-color: var(--destructive); }
+  .pulse-dot.warn { background: var(--warning); }
+  .pulse-dot.warn::after { border-color: var(--warning); }
+  @keyframes radarPing {
+    0% { transform: scale(0.8); opacity: 0.8; }
+    80%, 100% { transform: scale(2.1); opacity: 0; }
+  }
+
+  .rail-sep { opacity: 0.3; }
+  .rail-meta { color: var(--muted-foreground); font-weight: 500; }
+
+  .utility-bar {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 6px 10px;
-    border-radius: calc(var(--radius) - 4px);
+    flex-wrap: wrap;
+  }
+
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
     border: 1px solid var(--border);
-    background: color-mix(in srgb, var(--secondary) 85%, transparent);
+    background: color-mix(in srgb, var(--secondary) 82%, transparent);
     color: var(--secondary-foreground);
     font-size: 11.5px;
     font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: all 0.16s ease;
     white-space: nowrap;
+    transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .glass-btn:hover {
-    border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  .pill-btn:hover {
+    border-color: color-mix(in srgb, var(--primary) 52%, var(--border));
+    background: color-mix(in srgb, var(--primary) 11%, var(--secondary));
     color: var(--foreground);
-    background: color-mix(in srgb, var(--primary) 12%, var(--secondary));
+    transform: translateY(-0.5px);
   }
-  .glass-btn.active {
+  .pill-btn:active { transform: translateY(0); }
+  .pill-btn.active {
     background: var(--primary);
     color: var(--primary-foreground);
     border-color: var(--primary);
+    box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 35%, transparent);
   }
-  .glass-btn.sim-active {
+  .pill-btn.warn-active {
     background: color-mix(in srgb, var(--warning) 18%, var(--secondary));
     color: var(--warning);
     border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
   }
+  .pill-btn.icon-only { padding: 0 8px; }
+
   .kbd {
     font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 1px 4px;
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 1px 4.5px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+    background: color-mix(in srgb, var(--foreground) 9%, transparent);
     color: var(--muted-foreground);
   }
+  .pill-btn.active .kbd {
+    background: rgba(0, 0, 0, 0.18);
+    color: inherit;
+  }
 
-  /* 导航与演练双轨控制台 */
-  .nav-bar {
+  .masthead-body {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  .brand-block { min-width: 0; flex: 1 1 310px; }
+  .hero-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.028em;
+    line-height: 1.2;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    margin-top: 13px;
-    padding-top: 12px;
-    border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   }
-  .seg-group {
+  .brand-gradient {
+    background: linear-gradient(110deg, var(--primary) 0%, var(--chart-4, var(--accent)) 60%, var(--success) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero-sub {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    line-height: 1.45;
+  }
+  .hero-sub strong { color: var(--foreground); font-weight: 600; }
+
+  /* Sliding Segmented Nav */
+  .seg-nav {
+    position: relative;
     display: inline-flex;
-    flex-wrap: wrap;
-    gap: 4px;
+    align-items: center;
     padding: 3px;
-    border-radius: calc(var(--radius) - 2px);
-    background: color-mix(in srgb, var(--secondary) 90%, transparent);
+    gap: 2px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 92%, transparent);
     border: 1px solid var(--border);
+    max-width: 100%;
+    overflow-x: auto;
   }
-  .seg-btn {
+  .seg-glider {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    height: calc(100% - 6px);
+    border-radius: 7px;
+    background: var(--card);
+    border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .seg-tab {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -262,96 +360,233 @@
     background: transparent;
     color: var(--muted-foreground);
     padding: 5px 10px;
-    border-radius: calc(var(--radius) - 5px);
+    border-radius: 7px;
     font-size: 11.5px;
     font-weight: 600;
     font-family: inherit;
     cursor: pointer;
-    transition: all 0.16s ease;
+    white-space: nowrap;
+    transition: color 0.18s ease;
   }
-  .seg-btn:hover { color: var(--foreground); }
-  .seg-btn.active {
-    background: var(--card);
-    color: var(--foreground);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-  }
-  .seg-count {
+  .seg-tab:hover { color: var(--foreground); }
+  .seg-tab.active { color: var(--foreground); }
+  .seg-badge {
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: 10px;
+    font-weight: 700;
     padding: 0 5px;
+    min-width: 18px;
+    text-align: center;
     border-radius: 99px;
-    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    background: color-mix(in srgb, var(--primary) 15%, transparent);
     color: var(--primary);
   }
-  .sim-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
-  /* 4 大核心指标 Bento 矩阵 */
-  .kpi-strip {
+  /* =====================================================================
+     2. Bento KPI Strip (Embedded Real-Data Sparklines + Click Drilldown)
+     ===================================================================== */
+  .kpi-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
-  @media (max-width: 650px) {
-    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: 660px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  .kpi-bento { padding: 14px 15px; display: flex; flex-direction: column; gap: 6px; }
-  .kpi-head { display: flex; align-items: center; justify-content: space-between; color: var(--muted-foreground); font-size: 11.5px; font-weight: 600; }
-  .kpi-icon {
-    width: 24px; height: 24px; border-radius: 7px;
-    display: inline-flex; align-items: center; justify-content: center;
+  .kpi-card {
+    padding: 12px 13px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .kpi-card:hover { transform: translateY(-1px); }
+  .kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .kpi-chip {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1.5px 6px;
+    border-radius: 99px;
     background: color-mix(in srgb, var(--primary) 12%, transparent);
     color: var(--primary);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
-  .kpi-num {
+  .kpi-chip.ok { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
+  .kpi-chip.warn { background: color-mix(in srgb, var(--warning) 15%, transparent); color: var(--warning); }
+  .kpi-chip.err { background: color-mix(in srgb, var(--destructive) 15%, transparent); color: var(--destructive); }
+
+  .kpi-mid {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 32px;
+  }
+  .kpi-val {
+    font-family: var(--font-mono);
     font-size: 23px;
     font-weight: 800;
-    letter-spacing: -0.03em;
-    font-family: var(--font-mono);
-    line-height: 1.1;
+    letter-spacing: -0.035em;
+    line-height: 1;
   }
-  .kpi-foot { font-size: 11px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi-spark {
+    width: 68px;
+    height: 26px;
+    flex-shrink: 0;
+    overflow: visible;
+  }
+  .kpi-foot {
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-foot-r { flex-shrink: 0; opacity: 0.8; }
+  @media (max-width: 840px) {
+    .kpi-card { padding: 11px 11px 10px; }
+    .kpi-val { font-size: 21px; }
+    .kpi-spark { width: 54px; }
+    .kpi-foot-r { display: none; }
+  }
 
-  /* 神经拓扑光束画布（Animated Beam Architecture） */
-  .topo-bento {
-    background-image: radial-gradient(color-mix(in srgb, var(--foreground) 8%, transparent) 1px, transparent 1px);
-    background-size: 16px 16px;
+  /* =====================================================================
+     3. Interactive Neural Topology Studio
+     ===================================================================== */
+  .topo-surface {
+    padding: 13px 15px 13px;
+    background-image:
+      radial-gradient(color-mix(in srgb, var(--foreground) 7%, transparent) 1px, transparent 1px);
+    background-size: 18px 18px;
   }
   .sec-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
     flex-wrap: wrap;
   }
-  .sec-title-wrap { display: flex; align-items: center; gap: 7px; }
-  .sec-title { margin: 0; font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; }
-  .sec-sub { font-size: 11px; color: var(--muted-foreground); font-family: var(--font-mono); }
+  .sec-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .sec-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--primary);
+    flex-shrink: 0;
+  }
+  .sec-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  .sec-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+  }
 
-  .topo-stage {
+  /* Docked Scenario Studio Switcher */
+  .scenario-dock {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2.5px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--secondary) 92%, transparent);
+    border: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .sc-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    padding: 4px 8.5px;
+    border-radius: 6.5px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.16s ease;
+    white-space: nowrap;
+  }
+  .sc-btn:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+  .sc-btn.active {
+    background: var(--card);
+    color: var(--primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  }
+  .sc-btn.active.sc-warn { color: var(--warning); }
+  .sc-btn.active.sc-err { color: var(--destructive); }
+
+  .topo-canvas {
     position: relative;
-    height: 196px;
+    height: 226px;
     width: 100%;
     user-select: none;
   }
-  .topo-node-g { cursor: pointer; transition: opacity 0.2s ease; }
-  .topo-node-g:hover .node-box { stroke: var(--primary); stroke-width: 1.8; }
-  .beam-flow {
-    stroke-dasharray: 6 10;
-    animation: beamDash 1.6s linear infinite;
+  @media (min-width: 960px) {
+    .topo-canvas { height: 274px; }
   }
-  .beam-flow.fast {
-    stroke-dasharray: 8 8;
-    animation: beamDash 0.65s linear infinite;
+  .topo-node {
+    cursor: pointer;
+    transition: opacity 0.22s ease, transform 0.22s ease;
   }
-  @keyframes beamDash {
-    to { stroke-dashoffset: -32; }
+  .topo-node.dimmed { opacity: 0.36; }
+  .topo-edge { transition: opacity 0.22s ease; }
+  .topo-edge.dimmed { opacity: 0.16; }
+
+  .beam-anim {
+    stroke-dasharray: 7 11;
+    animation: flowDash 1.55s linear infinite;
   }
+  .beam-anim.fast {
+    stroke-dasharray: 9 7;
+    animation: flowDash 0.62s linear infinite;
+  }
+  @keyframes flowDash {
+    to { stroke-dashoffset: -36; }
+  }
+
+  /* Interactive HUD & Step Scrubber */
   .topo-hud {
-    margin-top: 8px;
+    margin-top: 6px;
     padding: 8px 11px;
-    border-radius: calc(var(--radius) - 4px);
-    background: color-mix(in srgb, var(--secondary) 92%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 88%, transparent);
     border: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -360,147 +595,439 @@
     font-size: 11.5px;
     flex-wrap: wrap;
   }
+  .hud-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 360px;
+    min-width: 0;
+  }
+  .hud-desc {
+    color: var(--muted-foreground);
+    line-height: 1.45;
+  }
+  .hud-desc strong { color: var(--foreground); }
+  .scrubber {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .step-pill {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 7.5px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .step-pill:hover { color: var(--foreground); border-color: var(--primary); }
+  .step-pill.active {
+    background: var(--warning);
+    color: #090b10;
+    border-color: var(--warning);
+  }
+  .step-pill.active-err {
+    background: var(--destructive);
+    color: #ffffff;
+    border-color: var(--destructive);
+  }
 
-  /* 双栏高精遥测图表 */
+  /* =====================================================================
+     4. Dual Coupled Telemetry Analytics
+     ===================================================================== */
   .dual-grid {
     display: grid;
-    grid-template-columns: 1.25fr 1fr;
+    grid-template-columns: 1.24fr 1fr;
     gap: 10px;
   }
-  @media (max-width: 640px) {
-    .dual-grid { grid-template-columns: 1fr; }
+  .dual-equal {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
   }
-  .chart-box { position: relative; height: 168px; width: 100%; }
-  .chart-tooltip {
-    position: absolute;
-    top: 6px;
-    right: 8px;
-    pointer-events: none;
-    padding: 5px 9px;
-    border-radius: 7px;
-    background: color-mix(in srgb, var(--card) 92%, transparent);
+  @media (max-width: 660px) {
+    .dual-grid, .dual-equal { grid-template-columns: 1fr; }
+  }
+
+  .legend-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 99px;
     border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .legend-chip:hover { color: var(--foreground); border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+  .legend-chip.off { opacity: 0.4; text-decoration: line-through; }
+  .legend-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+
+  .chart-stage {
+    position: relative;
+    height: 176px;
+    width: 100%;
+  }
+  .floating-tip {
+    position: absolute;
+    top: 8px;
+    left: 0;
+    pointer-events: none;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--popover, var(--card)) 94%, transparent);
+    border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+    backdrop-filter: blur(8px);
     font-size: 11px;
     font-family: var(--font-mono);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+    line-height: 1.45;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
     opacity: 0;
-    transition: opacity 0.15s ease;
+    transform: translateY(4px);
+    transition: opacity 0.14s ease, transform 0.14s ease, left 0.12s ease;
+    white-space: nowrap;
+    z-index: 6;
   }
-  .chart-tooltip.show { opacity: 1; }
+  .floating-tip.show { opacity: 1; transform: translateY(0); }
 
-  .donut-layout {
+  /* Coupled 5-Segment Donut + Taxonomy Bars */
+  .donut-wrap {
     display: grid;
-    grid-template-columns: 116px 1fr;
-    align-items: center;
-    gap: 12px;
-    height: 168px;
-  }
-  .micro-bars { display: flex; flex-direction: column; gap: 7px; }
-  .mbar-top { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 2px; }
-  .mbar-track {
-    height: 5px; border-radius: 99px; overflow: hidden;
-    background: color-mix(in srgb, var(--foreground) 9%, transparent);
-  }
-  .mbar-fill { height: 100%; border-radius: 99px; transition: width 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
-
-  /* 实时在跑专线与三车道卡片 */
-  .worker-list { display: flex; flex-direction: column; gap: 7px; }
-  .worker-row {
-    display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-columns: 116px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
-    padding: 9px 12px;
-    border-radius: calc(var(--radius) - 3px);
-    background: color-mix(in srgb, var(--secondary) 78%, transparent);
+    height: 176px;
+  }
+  @media (min-width: 960px) {
+    .donut-wrap {
+      grid-template-columns: 138px minmax(0, 1fr);
+      gap: 16px;
+    }
+  }
+  .donut-seg {
+    cursor: pointer;
+    transition: stroke-width 0.18s ease, opacity 0.18s ease;
+  }
+  .tax-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .tax-row {
+    padding: 3px 6px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+  .tax-row:hover, .tax-row.hi {
+    background: color-mix(in srgb, var(--primary) 10%, var(--secondary));
+  }
+  .tax-row.dim { opacity: 0.42; }
+  .tax-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    margin-bottom: 3px;
+  }
+  .tax-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tax-val {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+  }
+  .tax-pct { opacity: 0.6; font-weight: 500; }
+  @media (max-width: 820px) { .tax-pct { display: none; } }
+  .bar-track {
+    height: 4.5px;
+    border-radius: 99px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* =====================================================================
+     5. Live Running Workers Telemetry Deck & Dual Feeds
+     ===================================================================== */
+  .worker-deck { display: flex; flex-direction: column; gap: 6px; }
+  .worker-row {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 11px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 74%, transparent);
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: all 0.16s ease;
+    transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
   }
   .worker-row:hover {
-    border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
-    background: color-mix(in srgb, var(--primary) 7%, var(--secondary));
+    border-color: color-mix(in srgb, var(--primary) 48%, var(--border));
+    background: color-mix(in srgb, var(--primary) 8%, var(--secondary));
+    transform: translateX(2px);
   }
-  .ring-cell { width: 36px; height: 36px; position: relative; display: flex; align-items: center; justify-content: center; }
-  .ring-pct { font-size: 9px; font-family: var(--font-mono); font-weight: 700; position: absolute; }
-  .w-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .w-title-line { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; }
-  .w-sub-line { font-size: 11px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
+  .ring-box {
+    width: 38px;
+    height: 38px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .ring-txt {
+    position: absolute;
+    font-size: 9px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+  .w-body { min-width: 0; display: flex; flex-direction: column; gap: 2.5px; }
+  .w-line1 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 650;
+    min-width: 0;
+  }
+  .w-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .w-line2 {
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .w-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
 
   .tag {
-    display: inline-flex; align-items: center; gap: 4px;
-    padding: 2px 7px; border-radius: 6px;
-    font-size: 10.5px; font-weight: 600; font-family: var(--font-mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6.5px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 650;
+    font-family: var(--font-mono);
     white-space: nowrap;
   }
   .tag-primary { color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); }
   .tag-ok { color: var(--success); background: color-mix(in srgb, var(--success) 13%, transparent); }
   .tag-warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 15%, transparent); }
   .tag-err { color: var(--destructive); background: color-mix(in srgb, var(--destructive) 15%, transparent); }
+  .tag-accent { color: var(--chart-4, var(--accent)); background: color-mix(in srgb, var(--chart-4, var(--accent)) 14%, transparent); }
   .tag-neutral { color: var(--muted-foreground); background: color-mix(in srgb, var(--foreground) 8%, transparent); }
 
-  .feed-list { display: flex; flex-direction: column; gap: 7px; }
-  .feed-card {
-    padding: 10px 12px;
-    border-radius: calc(var(--radius) - 3px);
-    background: color-mix(in srgb, var(--secondary) 75%, transparent);
+  .feed-stack { display: flex; flex-direction: column; gap: 6px; }
+  .feed-item {
+    padding: 9px 11px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 72%, transparent);
     border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
-    transition: border-color 0.16s ease;
+    transition: border-color 0.16s ease, background 0.16s ease;
   }
-  .feed-card:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
-  .feed-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
-  .feed-body { font-size: 11.5px; color: var(--muted-foreground); line-height: 1.45; }
+  .feed-item:hover {
+    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+    background: color-mix(in srgb, var(--primary) 6%, var(--secondary));
+  }
+  .feed-item.static { cursor: default; }
+  .feed-item.static:hover { transform: none; }
+  .feed-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .feed-head .sec-sub { white-space: nowrap; flex-shrink: 0; }
+  .feed-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .feed-desc {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 
-  /* 项目矩阵与宣传素材库 */
-  .toolbar { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 11px; align-items: center; }
-  .input-glass {
-    flex: 1 1 190px;
-    padding: 7px 11px;
-    border-radius: calc(var(--radius) - 4px);
+  .kernel-banner {
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: linear-gradient(95deg, color-mix(in srgb, var(--success) 10%, var(--secondary)), color-mix(in srgb, var(--primary) 8%, var(--secondary)));
+    border: 1px solid color-mix(in srgb, var(--success) 30%, var(--border));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    flex-wrap: wrap;
+  }
+
+  /* =====================================================================
+     6. Secondary Views: Cluster Matrix, Audit & Promo Recording Studio
+     ===================================================================== */
+  .toolbar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 11px;
+    align-items: center;
+  }
+  .search-input {
+    flex: 1 1 200px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--code-background, var(--secondary));
     color: var(--foreground);
     font-size: 12px;
     font-family: inherit;
     outline: none;
+    transition: border-color 0.16s ease;
   }
-  .input-glass:focus { border-color: var(--primary); }
+  .search-input:focus { border-color: var(--primary); }
 
   .matrix-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 9px;
   }
-  @media (max-width: 600px) { .matrix-grid { grid-template-columns: 1fr; } }
+  @media (min-width: 980px) {
+    .matrix-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 600px) {
+    .matrix-grid { grid-template-columns: 1fr; }
+  }
+  .proj-card {
+    padding: 11px 12px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 72%, transparent);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .proj-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+    background: color-mix(in srgb, var(--primary) 7%, var(--secondary));
+    transform: translateY(-1px);
+  }
 
-  .promo-grid { display: flex; flex-direction: column; gap: 10px; }
-  .promo-card {
+  /* Promo Recording Studio */
+  .director-bar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 680px) {
+    .director-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .shot-card {
+    padding: 10px 11px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--secondary) 80%, transparent);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    color: var(--foreground);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: all 0.16s ease;
+  }
+  .shot-card:hover {
+    border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, var(--secondary));
+    transform: translateY(-1px);
+  }
+  .shot-time { font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--primary); }
+  .shot-title { font-size: 12px; font-weight: 700; }
+  .shot-desc { font-size: 10.5px; color: var(--muted-foreground); line-height: 1.4; }
+
+  .promo-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .promo-stage {
     padding: 14px;
-    border-radius: calc(var(--radius) - 2px);
+    border-radius: 11px;
     background: color-mix(in srgb, var(--secondary) 75%, transparent);
     border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .promo-pre {
     margin: 0;
-    padding: 11px 12px;
-    border-radius: 8px;
+    padding: 12px 14px;
+    border-radius: 9px;
     background: var(--code-background, var(--card));
     border: 1px solid var(--border);
     font-family: var(--font-sans);
     font-size: 12px;
-    line-height: 1.6;
+    line-height: 1.68;
     color: var(--foreground);
     white-space: pre-wrap;
   }
 
-  /* 模态框与侧滑抽屉（默认 display:none 不占文档高度） */
+  /* =====================================================================
+     7. Animated Slide-Over Deep Inspector Drawer & ⌘K Command Palette & Toast
+     ===================================================================== */
   .overlay {
     position: fixed;
     inset: 0;
@@ -510,52 +1037,141 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 48px 16px 16px;
+    padding: 54px 16px 16px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
   }
+  .overlay.open { opacity: 1; pointer-events: auto; }
   .cmd-modal {
     width: 100%;
-    max-width: 520px;
-    background: var(--card);
-    border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
-    border-radius: var(--radius);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    max-width: 540px;
+    background: var(--popover, var(--card));
+    border: 1px solid color-mix(in srgb, var(--primary) 38%, var(--border));
+    border-radius: 14px;
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.48);
     overflow: hidden;
+    transform: translateY(-8px) scale(0.98);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .cmd-results { max-height: 300px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .overlay.open .cmd-modal { transform: translateY(0) scale(1); }
+  .cmd-head {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cmd-list {
+    max-height: 310px;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
   .cmd-item {
-    padding: 8px 10px; border-radius: 7px; cursor: pointer;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    transition: background 0.12s ease;
   }
-  .cmd-item:hover { background: color-mix(in srgb, var(--primary) 14%, var(--secondary)); }
+  .cmd-item:hover, .cmd-item.selected {
+    background: color-mix(in srgb, var(--primary) 14%, var(--secondary));
+  }
+  .cmd-foot {
+    padding: 7px 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+  }
 
-  .drawer-wrap {
+  /* Spring Slide-Over Inspector Drawer */
+  .drawer-backdrop {
     position: fixed;
     inset: 0;
     z-index: 95;
-    background: rgba(3, 6, 12, 0.55);
+    background: rgba(3, 6, 12, 0.54);
     backdrop-filter: blur(6px);
     display: flex;
     justify-content: flex-end;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
   }
-  .drawer-panel {
-    width: min(440px, 92vw);
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .drawer-sheet {
+    width: min(450px, 92vw);
     height: 100%;
-    background: var(--card);
-    border-left: 1px solid var(--border);
+    background: var(--popover, var(--card));
+    border-left: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
     padding: 18px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.4);
+    box-shadow: -20px 0 56px rgba(0, 0, 0, 0.42);
+    transform: translateX(100%);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .drawer-backdrop.open .drawer-sheet { transform: translateX(0); }
 
-  .empty-state {
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .kv-tile {
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--secondary) 82%, transparent);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kv-k { font-size: 10px; color: var(--muted-foreground); }
+  .kv-v { font-size: 12px; font-weight: 700; font-family: var(--font-mono); word-break: break-word; }
+
+  /* Floating Glass Toast */
+  .toast-pill {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translate(-50%, 16px);
+    z-index: 120;
+    padding: 8px 14px;
+    border-radius: 99px;
+    background: var(--popover, var(--card));
+    border: 1px solid color-mix(in srgb, var(--primary) 48%, var(--border));
+    color: var(--foreground);
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .toast-pill.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .empty-box {
     padding: 16px;
-    border-radius: calc(var(--radius) - 3px);
+    border-radius: 10px;
     border: 1px dashed var(--border);
     text-align: center;
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--muted-foreground);
   }
   .hidden { display: none !important; }
@@ -564,216 +1180,297 @@
 <body>
 <div class="hub-root" id="hubApp">
 
-  <!-- 1. 旗舰品牌宣言与交互演练控制台 -->
-  <section class="bento hero-bento">
-    <div class="hero-top">
-      <div>
-        <div class="brand-eyebrow">
-          <span class="live-orb" id="heroOrb"></span>
-          <span id="eyebrowMode">DAYAN × XIYAN // KERNEL-DRIVEN AGENT OS</span>
-          <span style="opacity:0.45">|</span>
-          <span id="walSeqBadge">WAL #0</span>
-        </div>
-        <h1 class="hero-title">大衍 · 零轮询自进化多智能体总控台</h1>
-        <p class="hero-tagline">
-          <strong>执简驭繁，主控不下场</strong> —— 内核级 <code>kqueue</code> 纳秒捕获，断流 <code>20s</code> 静默自愈，百线收口一纸呈报。
-        </p>
+  <!-- 1. Editorial Masthead & Unified Sliding-Pill Command Rail -->
+  <section class="surface masthead">
+    <div class="top-rail">
+      <div class="status-pill" id="kernelPill">
+        <span class="pulse-dot" id="kernelDot"></span>
+        <span id="kernelModeText">DAYAN × XIYAN · KERNEL ONLINE</span>
+        <span class="rail-sep">|</span>
+        <span class="rail-meta" id="walSeqText">WAL #0</span>
+        <span class="rail-sep">|</span>
+        <span class="rail-meta" id="liveClockText">0% 轮询</span>
       </div>
-      <div class="hero-actions">
-        <button class="glass-btn" id="btnCmdK" title="全局瞬时检索 (⌘K)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+
+      <div class="utility-bar">
+        <button class="pill-btn" id="btnCmdK" title="全局瞬时检索 (⌘K 或 /)">
+          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <span>检索</span>
           <span class="kbd">⌘K</span>
         </button>
-        <button class="glass-btn" id="btnPrivacy" title="一键隐藏内部路径与客户名，适合录屏与截图对外宣传 (快捷键 M)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 7v6c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg>
-          <span id="privacyLabel">宣传脱敏: 关</span>
+        <button class="pill-btn" id="btnPrivacy" title="一键脱敏本地路径与客户名，直出对外宣传录屏 (快捷键 M)">
+          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 3 4 7v6c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span id="privacyText">脱敏演示</span>
+          <span class="kbd">M</span>
+        </button>
+        <button class="pill-btn icon-only hidden" id="btnTheme" title="切换独立浏览器深/浅色主题 (快捷键 T)">
+          <span id="themeIcon">☀</span>
         </button>
       </div>
     </div>
 
-    <div class="nav-bar">
-      <div class="seg-group" id="mainTabs">
-        <button class="seg-btn active" data-view="overview">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>总览与神经拓扑</span>
-        </button>
-        <button class="seg-btn" data-view="projects">
-          <span>大衍集群</span>
-          <span class="seg-count" id="cntProjects">0</span>
-        </button>
-        <button class="seg-btn" data-view="failures">
-          <span>自愈审计</span>
-          <span class="seg-count" id="cntFailures">0</span>
-        </button>
-        <button class="seg-btn" data-view="promo">
-          <span>✦ 宣传文案包</span>
-        </button>
+    <div class="masthead-body">
+      <div class="brand-block">
+        <h1 class="hero-title">
+          <span class="brand-gradient">大衍 × 汐衍</span>
+          <span>零轮询自进化多智能体总控台</span>
+        </h1>
+        <p class="hero-sub">
+          <strong>执简驭繁，主控不下场</strong> · 内核 <code>kqueue</code> 纳秒捕获，断流 <code>20s</code> 静默自愈，多线收口一纸呈报。
+        </p>
       </div>
 
-      <div class="sim-bar">
-        <button class="glass-btn" data-sim="heal" title="交互式可视演练：15分钟超时 -> 20s自愈续跑 -> 合并简报">▶ 演练断流自愈</button>
-        <button class="glass-btn" data-sim="batch" title="交互式可视演练：多条专线先后完结 -> 90s栅栏拦截 -> 一封简报呈报大衍">▶ 演练栅栏汇流</button>
-        <button class="glass-btn" data-sim="outage" title="交互式可视演练：5分钟≥3线程报错 -> 全局熔断防雪崩">▶ 演练全局熔断</button>
-        <button class="glass-btn hidden" id="btnResetSim">↺ 切回真机流</button>
-      </div>
+      <nav class="seg-nav" id="mainTabs" aria-label="总控台视图导航">
+        <div class="seg-glider" id="tabGlider"></div>
+        <button class="seg-tab active" data-view="overview">总览驾驶舱</button>
+        <button class="seg-tab" data-view="projects">大衍集群 <span class="seg-badge" id="cntProjects">0</span></button>
+        <button class="seg-tab" data-view="failures">自愈与脉冲 <span class="seg-badge" id="cntFailures">0</span></button>
+        <button class="seg-tab" data-view="promo">✦ 宣传演播室</button>
+      </nav>
     </div>
   </section>
 
-  <!-- VIEW 1: 总览与神经拓扑 -->
+  <!-- VIEW 1: 总览驾驶舱 -->
   <div id="view-overview" class="hub-root">
-    <!-- 4 核心指标 -->
-    <div class="kpi-strip" id="kpiStrip"></div>
+    <!-- 2. Bento KPI Strip (Embedded Real-Data Sparklines + Click Drilldown) -->
+    <div class="kpi-grid" id="kpiGrid"></div>
 
-    <!-- 动态光束神经拓扑图 -->
-    <section class="bento topo-bento">
+    <!-- 3. Interactive Neural Topology Studio (Docked Scenario Replay + Causal Highlighting) -->
+    <section class="surface topo-surface">
       <div class="sec-head">
         <div class="sec-title-wrap">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.7 6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
-          <h2 class="sec-title">大衍 × 汐衍 · 事件驱动双向自治拓扑</h2>
+          <span class="sec-icon">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.7 6.6-3.4M8.7 13.3l6.6 3.4"/></svg>
+          </span>
+          <div>
+            <h2 class="sec-title">事件驱动双向自治神经拓扑</h2>
+          </div>
         </div>
-        <span class="sec-sub" id="topoModeTag">0.0% 常态轮询 · 点击任意节点透视架构机制</span>
+
+        <div class="scenario-dock" id="scenarioDock" role="tablist" aria-label="架构实况与交互演练切换">
+          <button class="sc-btn active" data-scenario="live">● 真机实况</button>
+          <button class="sc-btn" data-scenario="heal">▶ 断流自愈</button>
+          <button class="sc-btn" data-scenario="batch">▶ 栅栏汇流</button>
+          <button class="sc-btn" data-scenario="outage">▶ 全局熔断</button>
+        </div>
       </div>
-      <div class="topo-stage" id="topoCanvas"></div>
+
+      <div class="topo-canvas" id="topoCanvas"></div>
       <div class="topo-hud" id="topoHud"></div>
     </section>
 
-    <!-- 双栏高精曲线与自愈环形图 -->
+    <!-- 4. Coupled Telemetry Analytics Duo -->
     <div class="dual-grid">
-      <section class="bento">
+      <section class="surface">
         <div class="sec-head">
           <div class="sec-title-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--chart-1, var(--primary))" stroke-width="2"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>
-            <h2 class="sec-title">7 日多智能体自主吞吐与稳态曲线</h2>
+            <span class="sec-icon">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>
+            </span>
+            <h2 class="sec-title">7 日多智能体吞吐与稳态曲线</h2>
           </div>
-          <span class="sec-sub" id="splineSummary">—</span>
+          <div class="legend-row">
+            <button class="legend-chip" id="legComp"><span class="legend-dot" style="background:var(--chart-1,var(--primary))"></span><span id="legCompTxt">完结</span></button>
+            <button class="legend-chip" id="legFail"><span class="legend-dot" style="background:var(--destructive)"></span><span id="legFailTxt">异常</span></button>
+          </div>
         </div>
-        <div class="chart-box" id="splineStage">
-          <div class="chart-tooltip" id="splineTip"></div>
+        <div class="chart-stage" id="splineStage">
+          <div class="floating-tip" id="splineTip"></div>
         </div>
       </section>
 
-      <section class="bento">
+      <section class="surface">
         <div class="sec-head">
           <div class="sec-title-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 12 19 5"/><circle cx="12" cy="12" r="3"/></svg>
-            <h2 class="sec-title">异常谱系 · 中间层可拦截自愈比</h2>
+            <span class="sec-icon" style="color:var(--success);background:color-mix(in srgb,var(--success) 13%,transparent)">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+            </span>
+            <h2 class="sec-title">异常谱系 · 双向联动透视</h2>
           </div>
-          <span class="sec-sub">全量样本聚类</span>
+          <span class="sec-sub" id="donutSub">悬停联动 · 点击钻取</span>
         </div>
-        <div class="donut-layout" id="donutStage"></div>
+        <div class="donut-wrap" id="donutStage"></div>
       </section>
     </div>
 
-    <!-- 实时在跑专线遥测舱 -->
-    <section class="bento">
+    <!-- 5. Live Running Workers Telemetry Deck -->
+    <section class="surface" id="workersSection">
       <div class="sec-head">
         <div class="sec-title-wrap">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span class="sec-icon">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          </span>
           <h2 class="sec-title">实时在跑专线遥测舱（15m ACP 心跳环 & 秒级跳表）</h2>
         </div>
         <span class="sec-sub" id="workersSub">—</span>
       </div>
-      <div class="worker-list" id="workersList"></div>
+      <div class="worker-deck" id="workersDeck"></div>
     </section>
 
-    <!-- 三车道实时缓冲池 + 最新自主交付 -->
-    <div class="dual-grid">
-      <section class="bento">
+    <!-- 6. XiYan Live Kernel Stream & Recent Autonomous Deliveries -->
+    <div class="dual-equal">
+      <section class="surface">
         <div class="sec-head">
           <div class="sec-title-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--warning)" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></svg>
-            <h2 class="sec-title">汐衍收发室 · 栅栏汇流与自愈缓冲池</h2>
+            <span class="sec-icon" style="color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></svg>
+            </span>
+            <h2 class="sec-title">汐衍收发室 · 内核流与缓冲池</h2>
           </div>
-          <span class="sec-sub">All-Settled 90s</span>
+          <span class="sec-sub" id="stagingSub">All-Settled 90s</span>
         </div>
-        <div class="feed-list" id="stagingFeed"></div>
+        <div class="feed-stack" id="stagingFeed"></div>
       </section>
 
-      <section class="bento">
+      <section class="surface">
         <div class="sec-head">
           <div class="sec-title-wrap">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>
-            <h2 class="sec-title">最新收口交付流（点击透视详情）</h2>
+            <span class="sec-icon" style="color:var(--success);background:color-mix(in srgb,var(--success) 13%,transparent)">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>
+            </span>
+            <h2 class="sec-title">最新自主收口交付流</h2>
           </div>
-          <span class="sec-sub">实时蒸馏摘要</span>
+          <span class="sec-sub">点击打开深度透视抽屉</span>
         </div>
-        <div class="feed-list" id="completedFeed"></div>
+        <div class="feed-stack" id="completedFeed"></div>
       </section>
     </div>
   </div>
 
-  <!-- VIEW 2: 33 项目大衍集群矩阵 -->
-  <section id="view-projects" class="bento hidden">
+  <!-- VIEW 2: 大衍集群矩阵 -->
+  <section id="view-projects" class="surface hidden">
     <div class="sec-head">
       <div class="sec-title-wrap">
-        <h2 class="sec-title">大衍全量纳管项目矩阵（只调度不下场 · 写域硬隔离）</h2>
+        <span class="sec-icon">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        </span>
+        <h2 class="sec-title">大衍全量纳管项目矩阵（只调度不下场 · Worktree 写域隔离）</h2>
       </div>
       <span class="sec-sub" id="matrixCountSub">—</span>
     </div>
     <div class="toolbar">
-      <input type="text" class="input-glass" id="matrixQuery" placeholder="输入项目名、大衍主控或交付关键词即时过滤..." />
-      <button class="glass-btn active" data-mfilter="all">全部集群</button>
-      <button class="glass-btn" data-mfilter="running">活跃在跑</button>
-      <button class="glass-btn" data-mfilter="staged">待汇流</button>
-      <button class="glass-btn" data-mfilter="failed">24h异常</button>
+      <input type="text" class="search-input" id="matrixQuery" placeholder="搜索项目名、大衍主控或交付摘要..." />
+      <button class="pill-btn active" data-mfilter="all">全部集群</button>
+      <button class="pill-btn" data-mfilter="running">活跃在跑</button>
+      <button class="pill-btn" data-mfilter="staged">待汇流</button>
+      <button class="pill-btn" data-mfilter="failed">24h异常</button>
+      <button class="pill-btn" data-mfilter="cron">定时在线</button>
     </div>
     <div class="matrix-grid" id="matrixGrid"></div>
   </section>
 
-  <!-- VIEW 3: 自愈与取证审计 + 定时秘书 -->
-  <section id="view-failures" class="bento hidden">
+  <!-- VIEW 3: 自愈取证与脉冲调度 -->
+  <section id="view-failures" class="surface hidden">
     <div class="sec-head">
       <div class="sec-title-wrap">
-        <h2 class="sec-title">全链路断连取证、自愈状态与自动化脉冲调度</h2>
+        <span class="sec-icon" style="color:var(--destructive);background:color-mix(in srgb,var(--destructive) 13%,transparent)">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 8v4M12 16h.01"/></svg>
+        </span>
+        <h2 class="sec-title">全链路自愈取证台账 & 自动化脉冲调度</h2>
       </div>
-      <div style="display:flex;gap:5px">
-        <button class="glass-btn active" id="subTabErr">异常取证台账</button>
-        <button class="glass-btn" id="subTabCron">定时与 Webhook 秘书</button>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
+        <button class="pill-btn active" id="subTabErr">异常取证台账</button>
+        <button class="pill-btn" id="subTabCron">定时与 Webhook 脉冲</button>
       </div>
     </div>
-    <div class="feed-list" id="auditErrList"></div>
-    <div class="feed-list hidden" id="auditCronList"></div>
+    <div class="toolbar" id="auditFilterBar">
+      <button class="pill-btn active" data-efilter="all">全部分类</button>
+      <button class="pill-btn" data-efilter="transient">瞬态可自愈</button>
+      <button class="pill-btn" data-efilter="fatal">禁重试拦截</button>
+      <button class="pill-btn" data-efilter="recovered">已自动恢复</button>
+    </div>
+    <div class="feed-stack" id="auditErrList"></div>
+    <div class="feed-stack hidden" id="auditCronList"></div>
   </section>
 
-  <!-- VIEW 4: 对外宣传文案与分镜素材包 -->
-  <section id="view-promo" class="bento hidden">
+  <!-- VIEW 4: ✦ 宣传演播室（交互式录屏导演台 + 实时数据文案包） -->
+  <section id="view-promo" class="surface hidden">
     <div class="sec-head">
       <div class="sec-title-wrap">
-        <h2 class="sec-title">✦ 对外宣传素材文案与录屏演示脚本（自动融合当前真机实测数据）</h2>
+        <span class="sec-icon" style="color:var(--chart-4,var(--accent));background:color-mix(in srgb,var(--chart-4,var(--accent)) 14%,transparent)">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+        </span>
+        <h2 class="sec-title">✦ 宣传演播室 · 60秒录屏交互导演台 & 实时数据文案包</h2>
       </div>
-      <span class="sec-sub">一键复制直发 X / 小红书 / 公众号 / 视频号</span>
+      <span class="sec-sub">点击下方任意分镜卡片，自动切换看板状态开始录屏</span>
     </div>
-    <div class="promo-grid" id="promoDeck"></div>
+
+    <div class="director-bar" id="directorBar">
+      <button class="shot-card" data-shot="hook">
+        <span class="shot-time">SHOT 01 · 00:00-00:10</span>
+        <span class="shot-title">开启脱敏全景总览</span>
+        <span class="shot-desc">自动开启宣传脱敏并切回真机驾驶舱，展示 32 主控与 7 日高吞吐曲线</span>
+      </button>
+      <button class="shot-card" data-shot="heal">
+        <span class="shot-time">SHOT 02 · 00:10-00:28</span>
+        <span class="shot-title">触发 15m 断流自愈光束</span>
+        <span class="shot-desc">切入断流自愈演练：展示 kqueue 纳秒捕获 → 20s 冷却锁 → 自动续跑闭环</span>
+      </button>
+      <button class="shot-card" data-shot="batch">
+        <span class="shot-time">SHOT 03 · 00:28-00:46</span>
+        <span class="shot-title">演示 90s 栅栏合批呈报</span>
+        <span class="shot-desc">切入栅栏汇流演练：多条并行专线收敛为一纸高信噪比简报呈报大衍</span>
+      </button>
+      <button class="shot-card" data-shot="outage">
+        <span class="shot-time">SHOT 04 · 00:46-01:00</span>
+        <span class="shot-title">拉响 5m 全局熔断盾</span>
+        <span class="shot-desc">展示 5 分钟 ≥3 线程故障防风暴熔断机制，体现企业级工程兜底</span>
+      </button>
+    </div>
+
+    <div class="promo-tabs" id="promoTabs"></div>
+    <div class="promo-stage" id="promoStage"></div>
   </section>
 
-  <!-- ⌘K 全局指令舱模态框 -->
-  <div class="overlay hidden" id="cmdOverlay">
+  <!-- ⌘K Global Command Palette (Full ↑/↓/Enter Keyboard Navigation) -->
+  <div class="overlay" id="cmdOverlay" aria-hidden="true">
     <div class="cmd-modal">
-      <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input type="text" id="cmdInput" class="input-glass" style="border:none;background:transparent;padding:4px 0" placeholder="搜索 33 个大衍项目、活跃专线、演练动作或快捷开关..." />
+      <div class="cmd-head">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="text" id="cmdInput" class="search-input" style="border:none;background:transparent;padding:0;height:24px" placeholder="输入关键词搜索 33 个大衍集群、在跑专线、交互演练或模式切换..." />
         <span class="kbd">ESC</span>
       </div>
-      <div class="cmd-results" id="cmdResults"></div>
+      <div class="cmd-list" id="cmdList"></div>
+      <div class="cmd-foot">
+        <span>↑↓ 移动选择 · Enter 执行</span>
+        <span>快捷键：1-4 切视图 · M 脱敏 · T 主题</span>
+      </div>
     </div>
   </div>
 
-  <!-- 侧滑深度透视抽屉 -->
-  <div class="drawer-wrap hidden" id="inspectorWrap">
-    <div class="drawer-panel" id="inspectorPanel"></div>
+  <!-- Spring Slide-Over Deep Inspector Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true">
+    <div class="drawer-sheet" id="drawerSheet"></div>
   </div>
+
+  <!-- Floating Glass Toast -->
+  <div class="toast-pill" id="toastPill">
+    <span class="pulse-dot" style="width:6px;height:6px"></span>
+    <span id="toastMsg">已完成</span>
+  </div>
+
 </div>
 
 <script>
 (function() {
-  if (!getComputedStyle(document.documentElement).getPropertyValue('--foreground').trim()) {
+  var isStandalone = !getComputedStyle(document.documentElement).getPropertyValue('--foreground').trim();
+  if (isStandalone) {
     document.documentElement.classList.add('standalone-theme');
+    var savedTheme = '';
+    try { savedTheme = localStorage.getItem('dayan_dash_theme') || ''; } catch (e) {}
+    if (savedTheme === 'light' || (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)) {
+      document.documentElement.classList.add('theme-light');
+    }
+    var btnTheme = document.getElementById('btnTheme');
+    if (btnTheme) {
+      btnTheme.classList.remove('hidden');
+      document.getElementById('themeIcon').textContent = document.documentElement.classList.contains('theme-light') ? '☾' : '☀';
+    }
   }
 
   window.__T3_LIVE_SNAPSHOT__ = __INLINE_SNAPSHOT_JSON__;
 
-  var SHOWCASE_PROJECT_ALIASES = [
+  var SHOWCASE_ALIASES = [
     '星图 OS · 全域增长自治引擎',
     '国风工坊 · 历史人文长视频矩阵',
     'Spacebit · 全球 SEO/GEO 流量雷达',
@@ -788,18 +1485,49 @@
     '智能客服 · 多渠道留资转化漏斗'
   ];
 
+  var SHOWCASE_THREADS = [
+    '专线 · 核心引擎架构重构与自动化回归',
+    '专线 · 多模态内容管线编排与质量校验',
+    '专线 · 边缘节点遥测采集与异常自愈',
+    '专线 · 原生客户端打包签名与发布流水线',
+    '专线 · 全链路性能基线压测与延迟优化',
+    '专线 · 语义检索索引刷新与长文蒸馏',
+    '专线 · 零轮询事件总线与并发栅栏验证',
+    '专线 · 跨仓工作树隔离与自动合并守卫'
+  ];
+
+  var SHOWCASE_DIGESTS = [
+    '已完成多模块自动化构建与 32/32 回归校验，产物已归档并触发阶段收口摘要。',
+    '核心流水线并发执行完毕，延迟均值下降 42%，无越界写入与残留临时进程。',
+    '检测到瞬态流中断并由汐衍收发室自动续跑 1 次成功闭环，最终验收通过。',
+    '多条并行专线成果已通过 90s All-Settled 栅栏蒸馏汇流，无缝呈报大衍主控。',
+    '已完成端到端快照验证、双主题视觉检查与零警告单元测试，准备进入下一阶段。'
+  ];
+
   var ui = {
     rawSnap: window.__T3_LIVE_SNAPSHOT__,
+    firstRender: true,
     activeView: 'overview',
     matrixFilter: 'all',
     matrixQuery: '',
+    auditSub: 'err',
+    auditFilter: 'all',
+    promoIdx: 0,
     privacyMask: false,
-    expandWorkers: window.location.protocol === 'file:',
+    expandWorkers: window.location.protocol === 'file:' && window.innerWidth > 860,
     selectedNode: 'hub',
+    hoverNode: null,
+    hoverTaxIdx: -1,
+    showCompSeries: true,
+    showFailSeries: true,
     simMode: null,
     simStep: 0,
+    simPlaying: false,
     simTimer: null,
-    auditSub: 'err'
+    cmdIndex: 0,
+    cmdEntries: [],
+    toastTimer: null,
+    prevKpiNums: {}
   };
 
   function esc(s) {
@@ -819,39 +1547,102 @@
     return h + 'h ' + (rm < 10 ? '0' : '') + rm + 'm';
   }
 
-  // 宣传脱敏转换器：一键抹除本地绝对路径与私密客户昵称，保留真实硬核指标
+  function showToast(msg) {
+    var pill = document.getElementById('toastPill');
+    var txt = document.getElementById('toastMsg');
+    txt.textContent = msg;
+    pill.classList.add('show');
+    if (ui.toastTimer) clearTimeout(ui.toastTimer);
+    ui.toastTimer = setTimeout(function() { pill.classList.remove('show'); }, 2200);
+  }
+
+  function copyText(text, successMsg) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      showToast(successMsg || '已复制到剪贴板');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function() {
+        showToast(successMsg || '已复制到剪贴板');
+      }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function strHash(str) {
+    var h = 0, s = String(str || '');
+    for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return Math.abs(h);
+  }
+
   function maskProjectName(name, idx) {
     if (!ui.privacyMask) return name || '未命名项目';
-    var hash = 0, str = String(name || '');
-    for (var i = 0; i < str.length; i++) hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
-    var pick = Math.abs(idx != null ? idx : hash) % SHOWCASE_PROJECT_ALIASES.length;
-    return SHOWCASE_PROJECT_ALIASES[pick];
+    var pick = (idx != null ? Math.abs(idx) : strHash(name)) % SHOWCASE_ALIASES.length;
+    return SHOWCASE_ALIASES[pick];
+  }
+
+  function maskThreadTitle(title, idx, maskedProj) {
+    if (!ui.privacyMask) return String(title == null ? '' : title);
+    var t = String(title || '');
+    if (t.indexOf('⭐') === 0 || t.indexOf('大衍') !== -1 || t.indexOf('主控') !== -1) {
+      var pBase = maskedProj ? String(maskedProj).split(' · ')[0] : SHOWCASE_ALIASES[strHash(t) % SHOWCASE_ALIASES.length].split(' · ')[0];
+      return '⭐ ' + pBase + '｜大衍';
+    }
+    if (t.indexOf('百年建筑') !== -1 || t.indexOf('自愈续跑') !== -1) return t;
+    return SHOWCASE_THREADS[(idx != null ? Math.abs(idx) : strHash(t)) % SHOWCASE_THREADS.length];
+  }
+
+  function maskDigest(txt, idx) {
+    if (!ui.privacyMask) return String(txt == null ? '' : txt);
+    var s = String(txt || '');
+    if (s.indexOf('kqueue') !== -1 || s.indexOf('汐衍') !== -1 || s.indexOf('SSE') !== -1 || s.indexOf('All-Settled') !== -1) {
+      return maskText(s);
+    }
+    return SHOWCASE_DIGESTS[(idx != null ? Math.abs(idx) : strHash(s)) % SHOWCASE_DIGESTS.length];
   }
 
   function maskText(txt) {
     var s = String(txt == null ? '' : txt);
     if (!ui.privacyMask) return s;
-    s = s.replace(/\/Users\/[^/\s]+\/[^\s)'"`]*/g, '/workspace/autonomous-agent-repo/…');
-    s = s.replace(/Jacky袜子客户|武杰|郭海珍/g, '企业级签约客户');
+    s = s.replace(/\/Users\/[^/\s]+\/[^\s)'"`]*/g, '/workspace/autonomous-agent/…');
+    s = s.replace(/Jacky袜子客户|武杰|郭海珍|道友录|DaoyouWidget|Zenvara|玄清|腾讯会议纪要助手/g, '企业级自治模块');
     s = s.replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '10.24.x.x');
     return s;
   }
 
-  // Spotlight 鼠标跟随光效绑定
   function bindSpotlights() {
-    var cards = document.querySelectorAll('.bento');
+    var cards = document.querySelectorAll('.surface');
     for (var i = 0; i < cards.length; i++) {
       if (cards[i].dataset.spotBound) continue;
       cards[i].dataset.spotBound = '1';
       cards[i].addEventListener('pointermove', function(e) {
-        var rect = this.getBoundingClientRect();
-        this.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
-        this.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+        var r = this.getBoundingClientRect();
+        this.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        this.style.setProperty('--my', (e.clientY - r.top) + 'px');
       });
     }
   }
 
-  // 获取当前有效快照（支持真机数据 vs 3 套交互式宣传演练剧本）
+  function positionTabGlider() {
+    var nav = document.getElementById('mainTabs');
+    var glider = document.getElementById('tabGlider');
+    var active = nav && nav.querySelector('.seg-tab.active');
+    if (!nav || !glider || !active) return;
+    glider.style.width = active.offsetWidth + 'px';
+    glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+  }
+
+  /* =====================================================================
+     Active Snapshot Builder (Live Data + 3 Interactive Showcase Scenarios)
+     ===================================================================== */
   function activeSnap() {
     var base = ui.rawSnap || {};
     if (!ui.simMode) return base;
@@ -859,6 +1650,7 @@
     var now = Date.now() / 1000;
     clone.watchdog = clone.watchdog || {};
     clone.kpis = clone.kpis || {};
+    clone.watchdog.stats = Object.assign({}, clone.watchdog.stats || {});
 
     if (ui.simMode === 'heal') {
       if (ui.simStep === 0) {
@@ -866,333 +1658,645 @@
           project_title: '国风工坊 · 历史人文矩阵',
           thread_title: '专线 · 百年建筑史料考据与成片生成',
           url: '#sim', ordinal: 6, model: 'gemini-4-carbon', origin: 'MCP派发',
-          task_label: 'T-261214-01', started_ts: now - 1366, last_activity_ts: now - 895,
+          task_label: 'T-261214-01', started_ts: now - 1366, last_activity_ts: now - 892,
           last_step: '上游 SSE 流静默逼近 15m00s 保护阈值...'
-        }].concat((clone.running_runs || []).slice(0, 2));
+        }].concat((clone.running_runs || []).slice(0, 3));
         clone.kpis.running_containers = clone.running_runs.length;
-        clone.kpis.max_silent_sec = 895;
+        clone.kpis.max_silent_sec = 892;
       } else if (ui.simStep === 1) {
         clone.pending_retries = [{
           project_title: '国风工坊 · 历史人文矩阵',
           thread_title: '专线 · 百年建筑史料考据与成片生成',
           url: '#sim', code: 'STREAM_IDLE_TIMEOUT', remaining_sec: 14,
-          message: 'kqueue <1ms 捕获断流！正在执行 20s 冷却与零信任状态锁校验，不打扰 ⭐ 大衍主控...'
+          message: 'kqueue <0.4ms 捕获断流！正在执行 20s 冷却与零信任状态锁校验，零打扰 ⭐ 大衍主控...'
         }];
         clone.kpis.pending_retries_count = 1;
       } else {
         clone.pending_retries = [];
-        clone.watchdog.stats = Object.assign({}, clone.watchdog.stats, {
-          auto_retries_sent: ((clone.watchdog.stats && clone.watchdog.stats.auto_retries_sent) || 0) + 1
-        });
+        clone.watchdog.stats.auto_retries_sent = (clone.watchdog.stats.auto_retries_sent || 0) + 1;
         clone.running_runs = [{
           project_title: '国风工坊 · 历史人文矩阵',
           thread_title: '专线 · 百年建筑史料考据与成片生成 (自愈续跑 #7)',
           url: '#sim', ordinal: 7, model: 'gemini-4-carbon', origin: '自愈续接',
           task_label: 'T-261214-01', started_ts: now - 18, last_activity_ts: now - 2,
-          last_step: '🏛️ 汐衍秘书单次唤醒成功！已无缝衔接上下文继续出片'
-        }].concat((clone.running_runs || []).slice(0, 2));
+          last_step: '🏛️ 汐衍无状态秘书二次核验通过！已无缝接续上下文继续出片'
+        }].concat((clone.running_runs || []).slice(0, 3));
+        clone.kpis.running_containers = clone.running_runs.length;
+        clone.kpis.max_silent_sec = 2;
       }
     } else if (ui.simMode === 'batch') {
-      if (ui.simStep <= 1) {
+      if (ui.simStep === 0) {
         clone.staging_buckets = [{
           project_title: '全域增长 · 多专线矩阵',
           ceo_title: '⭐ 全域增长｜大衍',
-          urgent: false,
-          completed_count: ui.simStep === 0 ? 2 : 3,
-          failure_count: 0,
-          remaining_sec: ui.simStep === 0 ? 64 : 12,
-          progress_ratio: ui.simStep === 0 ? 0.35 : 0.88,
-          items: []
+          urgent: false, completed_count: 2, failure_count: 0,
+          remaining_sec: 72, progress_ratio: 0.24, items: []
+        }];
+        clone.kpis.staging_buckets_count = 1;
+      } else if (ui.simStep === 1) {
+        clone.staging_buckets = [{
+          project_title: '全域增长 · 多专线矩阵',
+          ceo_title: '⭐ 全域增长｜大衍',
+          urgent: false, completed_count: 3, failure_count: 0,
+          remaining_sec: 11, progress_ratio: 0.88, items: []
         }];
         clone.kpis.staging_buckets_count = 1;
       } else {
         clone.staging_buckets = [];
         clone.kpis.staging_buckets_count = 0;
-        clone.watchdog.stats = Object.assign({}, clone.watchdog.stats, {
-          ceo_briefs_sent: ((clone.watchdog.stats && clone.watchdog.stats.ceo_briefs_sent) || 0) + 1
-        });
+        clone.watchdog.stats.ceo_briefs_sent = (clone.watchdog.stats.ceo_briefs_sent || 0) + 1;
       }
     } else if (ui.simMode === 'outage') {
       clone.watchdog.global_outage_active = true;
-      clone.watchdog.global_outage_remaining_sec = 585;
-      clone.watchdog.stats = Object.assign({}, clone.watchdog.stats, {
-        global_outages_tripped: 1,
-        fatal_alerts_sent: ((clone.watchdog.stats && clone.watchdog.stats.fatal_alerts_sent) || 0) + 1
-      });
+      clone.watchdog.global_outage_remaining_sec = 582;
+      clone.watchdog.stats.global_outages_tripped = (clone.watchdog.stats.global_outages_tripped || 0) + 1;
+      clone.watchdog.stats.fatal_alerts_sent = (clone.watchdog.stats.fatal_alerts_sent || 0) + 1;
     }
     return clone;
   }
 
+  /* =====================================================================
+     Spring Number Counter Helper (Instant on initial load, smooth on updates)
+     ===================================================================== */
+  function tweenNumericEl(el, key, targetVal, suffix, decimals) {
+    if (!el) return;
+    var prev = ui.prevKpiNums[key];
+    ui.prevKpiNums[key] = targetVal;
+    function fmt(v) {
+      return (decimals ? v.toFixed(decimals) : String(Math.round(v))) + (suffix || '');
+    }
+    if (ui.firstRender || prev === undefined || prev === targetVal) {
+      el.textContent = fmt(targetVal);
+      return;
+    }
+    var startTs = performance.now();
+    var dur = 380;
+    function step(ts) {
+      var p = Math.min(1, (ts - startTs) / dur);
+      var eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmt(prev + (targetVal - prev) * eased);
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  function miniSparklineSvg(values, colorVar, isBars) {
+    var vals = values && values.length ? values : [2, 4, 3, 5, 4, 6, 5];
+    var maxV = 1;
+    for (var i = 0; i < vals.length; i++) if (vals[i] > maxV) maxV = vals[i];
+    var W = 68, H = 26;
+    if (isBars) {
+      var n = vals.length;
+      var bw = Math.max(2, (W - (n - 1) * 1.5) / n);
+      var out = '<svg class="kpi-spark" viewBox="0 0 ' + W + ' ' + H + '">';
+      for (var j = 0; j < n; j++) {
+        var norm = vals[j] > 0 ? Math.pow(vals[j] / maxV, 0.58) : 0;
+        var h = vals[j] > 0 ? Math.max(4, norm * (H - 3)) : 2;
+        var x = j * (bw + 1.5);
+        var op = vals[j] === 0 ? 0.18 : (j >= n - 2 ? 0.96 : 0.56);
+        out += '<rect x="' + x.toFixed(1) + '" y="' + (H - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="1.2" fill="' + colorVar + '" opacity="' + op + '"/>';
+      }
+      return out + '</svg>';
+    }
+    var pts = [];
+    for (var k = 0; k < vals.length; k++) {
+      var px = vals.length === 1 ? W / 2 : (k / (vals.length - 1)) * (W - 4) + 2;
+      var py = H - 3 - (vals[k] / maxV) * (H - 7);
+      pts.push([px, py]);
+    }
+    var d = 'M ' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
+    for (var m = 1; m < pts.length; m++) {
+      var cx = ((pts[m - 1][0] + pts[m][0]) / 2).toFixed(1);
+      d += ' C ' + cx + ' ' + pts[m - 1][1].toFixed(1) + ', ' + cx + ' ' + pts[m][1].toFixed(1) + ', ' + pts[m][0].toFixed(1) + ' ' + pts[m][1].toFixed(1);
+    }
+    var area = d + ' L ' + pts[pts.length - 1][0].toFixed(1) + ' ' + H + ' L ' + pts[0][0].toFixed(1) + ' ' + H + ' Z';
+    var gid = 'sp' + Math.abs(colorVar.length * 17 + vals.length);
+    return '<svg class="kpi-spark" viewBox="0 0 ' + W + ' ' + H + '">' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0%" stop-color="' + colorVar + '" stop-opacity="0.34"/>' +
+        '<stop offset="100%" stop-color="' + colorVar + '" stop-opacity="0"/>' +
+      '</linearGradient></defs>' +
+      '<path d="' + area + '" fill="url(#' + gid + ')"/>' +
+      '<path d="' + d + '" fill="none" stroke="' + colorVar + '" stroke-width="1.8" stroke-linecap="round"/>' +
+      '<circle cx="' + pts[pts.length - 1][0].toFixed(1) + '" cy="' + pts[pts.length - 1][1].toFixed(1) + '" r="2.5" fill="' + colorVar + '"/>' +
+    '</svg>';
+  }
+
+  /* =====================================================================
+     1. Header & KPI Bento Strip
+     ===================================================================== */
   function renderHeaderAndKpis(s) {
     var wd = s.watchdog || {};
     var k = s.kpis || {};
     var stats = wd.stats || {};
 
-    document.getElementById('heroOrb').className = wd.global_outage_active ? 'live-orb alert' : 'live-orb';
-    document.getElementById('walSeqBadge').textContent = 'WAL #' + Number(wd.last_sequence || 0).toLocaleString();
-    document.getElementById('eyebrowMode').textContent = ui.simMode
-      ? ('🎬 INTERACTIVE SHOWCASE REPLAY // STEP ' + (ui.simStep + 1) + '/3')
-      : (ui.privacyMask ? 'DAYAN × XIYAN // SHOWCASE SANITIZED LIVE' : 'DAYAN × XIYAN // KERNEL-DRIVEN AGENT OS');
+    var pill = document.getElementById('kernelPill');
+    var dot = document.getElementById('kernelDot');
+    pill.className = 'status-pill' + (wd.global_outage_active ? ' outage' : (ui.simMode ? ' sim' : ''));
+    dot.className = 'pulse-dot' + (wd.global_outage_active ? ' alert' : (ui.simMode ? ' warn' : ''));
+
+    document.getElementById('kernelModeText').textContent = wd.global_outage_active
+      ? 'CIRCUIT BREAKER TRIPPED'
+      : (ui.simMode
+          ? ('SHOWCASE REPLAY · STEP ' + (ui.simStep + 1) + '/' + (ui.simMode === 'outage' ? 1 : 3))
+          : (ui.privacyMask ? 'SHOWCASE SANITIZED LIVE' : 'KQUEUE KERNEL ONLINE'));
+    document.getElementById('walSeqText').textContent = 'WAL #' + Number(wd.last_sequence || 0).toLocaleString();
+    var genStr = String(s.generated_at_iso || '').slice(11, 19);
+    document.getElementById('liveClockText').textContent = (genStr ? genStr + ' · ' : '') + '0% 轮询';
 
     document.getElementById('cntProjects').textContent = k.total_projects || 0;
     document.getElementById('cntFailures').textContent = (s.recent_failures || []).length;
 
     var trend = s.daily_trend || [];
     var cSum = 0, fSum = 0;
+    var dailyCompArr = [];
     for (var i = 0; i < trend.length; i++) {
       cSum += trend[i].completed || 0;
       fSum += trend[i].failed || 0;
+      dailyCompArr.push(trend[i].completed || 0);
     }
-    var rate = (cSum + fSum) > 0 ? ((cSum / (cSum + fSum)) * 100).toFixed(1) : '100.0';
+    var rateNum = (cSum + fSum) > 0 ? ((cSum / (cSum + fSum)) * 100) : 100.0;
 
-    var kpis = [
-      {
-        title: '并发作战专线',
-        val: String(k.running_containers || 0),
-        color: 'var(--primary)',
-        sub: (k.running_containers > 0) ? ('静默峰值 ' + fmtDur(k.max_silent_sec) + ' / 15m') : '全线收口待命',
-        svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>'
-      },
-      {
-        title: '大衍纳管集群',
-        val: (k.ceo_bound_projects || 0) + '/' + (k.total_projects || 0),
-        color: 'var(--foreground)',
-        sub: '100% 写域硬隔离生效',
-        svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>'
-      },
-      {
-        title: '7日自主交付率',
-        val: rate + '%',
-        color: 'var(--success)',
-        sub: cSum + ' 轮完结 · 0 轮询',
-        svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>'
-      },
-      {
-        title: '汐衍缓冲与防风暴',
-        val: (k.staging_buckets_count || 0) + '桶 · ' + (stats.auto_retries_sent || 0) + '愈',
-        color: wd.global_outage_active ? 'var(--destructive)' : ((k.staging_buckets_count + k.pending_retries_count) > 0 ? 'var(--warning)' : 'var(--chart-4, var(--primary))'),
-        sub: wd.global_outage_active ? ('全局熔断中 (' + wd.global_outage_remaining_sec + 's)') : ('已合批呈报 ' + (stats.ceo_briefs_sent || 0) + ' 封简报'),
-        svg: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3 4 7v6c0 5 3.5 8.5 8 9 4.5-.5 8-4 8-9V7l-8-4Z"/></svg>'
+    var hourly = s.hourly_pulse || [];
+    var hourlyVals = [];
+    if (hourly.length >= 24) {
+      for (var h = 0; h < 24; h += 2) {
+        var v1 = (hourly[h].completed || 0) + (hourly[h].failed || 0);
+        var v2 = (hourly[h + 1].completed || 0) + (hourly[h + 1].failed || 0);
+        hourlyVals.push(v1 + v2);
       }
-    ];
-
-    var html = '';
-    for (var j = 0; j < kpis.length; j++) {
-      var it = kpis[j];
-      html += '<div class="bento kpi-bento">' +
-        '<div class="kpi-head"><span>' + esc(it.title) + '</span><span class="kpi-icon">' + it.svg + '</span></div>' +
-        '<div class="kpi-num" style="color:' + it.color + '">' + esc(it.val) + '</div>' +
-        '<div class="kpi-foot">' + esc(it.sub) + '</div>' +
-      '</div>';
+    } else {
+      for (var h2 = 0; h2 < hourly.length; h2++) {
+        hourlyVals.push((hourly[h2].completed || 0) + (hourly[h2].failed || 0));
+      }
     }
-    document.getElementById('kpiStrip').innerHTML = html;
+    if (!hourlyVals.length) hourlyVals = [2, 5, 3, 0, 0, 1, 4, 8, 12, 24, 32, 18];
+
+    var covPct = k.total_projects ? Math.round(((k.ceo_bound_projects || 0) / k.total_projects) * 100) : 100;
+    var activeWorkers = k.running_containers || 0;
+    var healsTotal = (stats.auto_retries_sent || 0) + (stats.ceo_briefs_sent || 0);
+
+    var grid = document.getElementById('kpiGrid');
+    grid.innerHTML =
+      /* KPI 1: Live Concurrent Workers + 24h Bar Sparkline */
+      '<div class="surface kpi-card" data-kpi-act="workers">' +
+        '<div class="kpi-top">' +
+          '<span class="kpi-label">并发专线</span>' +
+          '<span class="kpi-chip ' + (k.max_silent_sec >= 480 ? 'err' : (activeWorkers > 0 ? '' : 'ok')) + '">' + (activeWorkers > 0 ? ('静默 ' + fmtDur(k.max_silent_sec)) : '全部收口') + '</span>' +
+        '</div>' +
+        '<div class="kpi-mid">' +
+          '<span class="kpi-val" id="kpiNumWorkers" style="color:var(--primary)">' + activeWorkers + '</span>' +
+          miniSparklineSvg(hourlyVals, 'var(--primary)', true) +
+        '</div>' +
+        '<div class="kpi-foot"><span>24h 实时并发脉搏</span><span class="kpi-foot-r">↓ 透视</span></div>' +
+      '</div>' +
+
+      /* KPI 2: DaYan Cluster Governance */
+      '<div class="surface kpi-card" data-kpi-act="projects">' +
+        '<div class="kpi-top">' +
+          '<span class="kpi-label">大衍集群</span>' +
+          '<span class="kpi-chip ok">' + covPct + '% 覆盖</span>' +
+        '</div>' +
+        '<div class="kpi-mid">' +
+          '<span class="kpi-val">' + (k.ceo_bound_projects || 0) + '<span style="font-size:13px;font-weight:600;color:var(--muted-foreground)">/' + (k.total_projects || 0) + '</span></span>' +
+          '<div style="width:60px;display:flex;flex-direction:column;gap:4px;padding-bottom:4px">' +
+            '<div style="font-size:9px;font-family:var(--font-mono);color:var(--success);text-align:right">写域隔离</div>' +
+            '<div class="bar-track"><div class="bar-fill" style="width:' + covPct + '%;background:var(--success)"></div></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kpi-foot"><span>定时脉冲 ' + (k.scheduled_enabled || 0) + ' 条在线</span><span class="kpi-foot-r">矩阵 →</span></div>' +
+      '</div>' +
+
+      /* KPI 3: 7-Day Autonomous Delivery Rate + Area Sparkline */
+      '<div class="surface kpi-card" data-kpi-act="spline">' +
+        '<div class="kpi-top">' +
+          '<span class="kpi-label">7日交付率</span>' +
+          '<span class="kpi-chip ok">' + cSum + ' 轮</span>' +
+        '</div>' +
+        '<div class="kpi-mid">' +
+          '<span class="kpi-val" id="kpiNumRate" style="color:var(--success)">' + rateNum.toFixed(1) + '%</span>' +
+          miniSparklineSvg(dailyCompArr, 'var(--success)', false) +
+        '</div>' +
+        '<div class="kpi-foot"><span>日均 ' + Math.round(cSum / Math.max(1, trend.length)) + ' 轮 · 0 Token 轮询</span><span class="kpi-foot-r">稳态</span></div>' +
+      '</div>' +
+
+      /* KPI 4: XiYan Self-Heal & Coalescing Shield */
+      '<div class="surface kpi-card" data-kpi-act="failures">' +
+        '<div class="kpi-top">' +
+          '<span class="kpi-label">汐衍自愈</span>' +
+          '<span class="kpi-chip ' + (wd.global_outage_active ? 'err' : ((k.staging_buckets_count + k.pending_retries_count) > 0 ? 'warn' : '')) + '">' +
+            (wd.global_outage_active ? '熔断保护' : ((k.staging_buckets_count || 0) + ' 桶蓄水')) +
+          '</span>' +
+        '</div>' +
+        '<div class="kpi-mid">' +
+          '<span class="kpi-val" id="kpiNumHeals" style="color:' + (wd.global_outage_active ? 'var(--destructive)' : 'var(--chart-4,var(--primary))') + '">' + healsTotal + '</span>' +
+          '<div style="display:flex;gap:3px;align-items:flex-end;height:24px;padding-bottom:2px">' +
+            '<span class="tag tag-warn" style="padding:1.5px 5px;font-size:9.5px">' + (stats.auto_retries_sent || 0) + '愈</span>' +
+            '<span class="tag tag-primary" style="padding:1.5px 5px;font-size:9.5px">' + (stats.ceo_briefs_sent || 0) + '报</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kpi-foot"><span>已扫 ' + (stats.events_scanned || 0) + ' 条事务</span><span class="kpi-foot-r">审计 →</span></div>' +
+      '</div>';
+
+    tweenNumericEl(document.getElementById('kpiNumWorkers'), 'workers', activeWorkers, '', 0);
+    tweenNumericEl(document.getElementById('kpiNumRate'), 'rate', rateNum, '%', 1);
+    tweenNumericEl(document.getElementById('kpiNumHeals'), 'heals', healsTotal, '', 0);
+
+    var cards = grid.querySelectorAll('[data-kpi-act]');
+    for (var c = 0; c < cards.length; c++) {
+      cards[c].addEventListener('click', function() {
+        var act = this.getAttribute('data-kpi-act');
+        if (act === 'projects') switchView('projects');
+        else if (act === 'failures') switchView('failures');
+        else if (act === 'workers') {
+          var el = document.getElementById('workersSection');
+          if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else if (act === 'spline') {
+          showToast('7 日累计自主交付 ' + cSum + ' 轮，稳态成功率 ' + rateNum.toFixed(1) + '%');
+        }
+      });
+    }
   }
 
-  // 核心视觉大片：大衍 × 汐衍 Animated-Beam 神经拓扑图
+  /* =====================================================================
+     2. Interactive Neural Topology Studio (Zero-Crossing Bezier + Causal Focus)
+     ===================================================================== */
+  var TOPO_ADJ = {
+    ceo: { nodes: ['ceo', 'workers', 'p1'], edges: ['ceo-workers', 'p1-ceo'] },
+    workers: { nodes: ['ceo', 'workers', 'hub', 'p0'], edges: ['ceo-workers', 'workers-hub', 'p0-workers'] },
+    hub: { nodes: ['workers', 'hub', 'p0', 'p1', 'p2'], edges: ['workers-hub', 'hub-p0', 'hub-p1', 'hub-p2'] },
+    p0: { nodes: ['hub', 'p0', 'workers'], edges: ['hub-p0', 'p0-workers'] },
+    p1: { nodes: ['hub', 'p1', 'ceo'], edges: ['hub-p1', 'p1-ceo'] },
+    p2: { nodes: ['hub', 'p2'], edges: ['hub-p2'] }
+  };
+
   function renderTopology(s) {
     var k = s.kpis || {};
     var wd = s.watchdog || {};
     var stats = wd.stats || {};
     var isHeal = ui.simMode === 'heal' || (k.pending_retries_count > 0);
     var isBatch = ui.simMode === 'batch' || (k.staging_buckets_count > 0);
-    var isOutage = wd.global_outage_active;
+    var isOutage = !!wd.global_outage_active;
 
-    var cPrimary = 'var(--primary)';
-    var cSuccess = 'var(--success)';
-    var cWarn = 'var(--warning)';
-    var cErr = 'var(--destructive)';
-    var cMuted = 'var(--muted-foreground)';
+    var adj = null;
+    var focus = ui.hoverNode;
+    if (focus) {
+      adj = TOPO_ADJ[focus];
+    } else if (ui.simMode === 'heal') {
+      adj = ui.simStep === 0
+        ? { nodes: ['workers', 'hub'], edges: ['workers-hub'] }
+        : (ui.simStep === 1
+            ? { nodes: ['workers', 'hub', 'p0'], edges: ['workers-hub', 'hub-p0', 'p0-workers'] }
+            : { nodes: ['hub', 'p0', 'workers'], edges: ['hub-p0', 'p0-workers'] });
+    } else if (ui.simMode === 'batch') {
+      adj = ui.simStep === 0
+        ? { nodes: ['workers', 'hub', 'p1'], edges: ['workers-hub', 'hub-p1'] }
+        : (ui.simStep === 1
+            ? { nodes: ['hub', 'p1', 'ceo'], edges: ['hub-p1', 'p1-ceo'] }
+            : { nodes: ['p1', 'ceo'], edges: ['p1-ceo'] });
+    } else if (ui.simMode === 'outage') {
+      adj = { nodes: ['workers', 'hub', 'p0'], edges: ['workers-hub', 'hub-p0', 'p0-workers'] };
+    }
 
-    var p0Color = isOutage ? cErr : (isHeal ? cWarn : cSuccess);
-    var p1Color = isBatch ? cPrimary : 'var(--chart-4, var(--primary))';
+    function nodeDim(id) {
+      if (!adj) return '';
+      return adj.nodes.indexOf(id) === -1 ? ' dimmed' : '';
+    }
+    function edgeDim(id) {
+      if (!adj) return '';
+      return adj.edges.indexOf(id) === -1 ? ' dimmed' : '';
+    }
+    function isSelected(id) { return ui.selectedNode === id || focus === id || (!!ui.simMode && !!adj && adj.nodes.indexOf(id) !== -1); }
+
+    var cP = 'var(--primary)', cOk = 'var(--success)', cW = 'var(--warning)', cE = 'var(--destructive)', cA = 'var(--chart-4, var(--accent))';
+    var p0Col = isOutage ? cE : (isHeal ? cW : cOk);
+    var p1Col = isBatch ? cP : cA;
+
+    /* Clean, mathematically zero-crossing geometry in 700 x 234 */
+    var pCeoW = 'M 136 114 C 154 114, 162 114, 180 114';
+    var pWHub = 'M 310 114 C 328 114, 336 114, 354 114';
+    var pHubP0 = 'M 506 94 C 530 94, 532 59, 554 59';
+    var pHubP2 = 'M 506 114 C 530 114, 532 114, 554 114';
+    var pHubP1 = 'M 506 134 C 530 134, 532 169, 554 169';
+    var pHealArc = 'M 622 38 C 538 3, 332 3, 245 76';
+    var pBriefArc = 'M 622 190 C 510 229, 175 229, 73 152';
+
+    var showHealActive = isHeal || isOutage || (focus === 'p0');
+    var showBriefActive = isBatch || (focus === 'p1') || (focus === 'ceo');
 
     var svg =
-      '<svg viewBox="0 0 696 196" width="100%" height="196" style="overflow:visible">' +
+      '<svg viewBox="0 0 700 234" width="100%" height="100%" style="overflow:visible;display:block">' +
       '<defs>' +
-        '<radialGradient id="hubGlow" cx="50%" cy="50%" r="50%">' +
-          '<stop offset="0%" stop-color="var(--primary)" stop-opacity="0.32"/>' +
-          '<stop offset="100%" stop-color="var(--primary)" stop-opacity="0"/>' +
+        '<filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">' +
+          '<feGaussianBlur stdDeviation="4.5" result="blur"/>' +
+          '<feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>' +
+        '</filter>' +
+        '<radialGradient id="hubHalo" cx="50%" cy="50%" r="50%">' +
+          '<stop offset="0%" stop-color="' + (isOutage ? cE : cP) + '" stop-opacity="0.28"/>' +
+          '<stop offset="70%" stop-color="' + (isOutage ? cE : cA) + '" stop-opacity="0.06"/>' +
+          '<stop offset="100%" stop-color="' + cP + '" stop-opacity="0"/>' +
         '</radialGradient>' +
-        '<linearGradient id="beamGrad1" x1="0%" y1="0%" x2="100%" y2="0%">' +
-          '<stop offset="0%" stop-color="var(--primary)" stop-opacity="0.25"/>' +
-          '<stop offset="100%" stop-color="var(--primary)" stop-opacity="0.95"/>' +
+        '<linearGradient id="hubBorderGrad" x1="0%" y1="0%" x2="100%" y2="100%">' +
+          '<stop offset="0%" stop-color="' + (isOutage ? cE : cP) + '"/>' +
+          '<stop offset="55%" stop-color="' + (isOutage ? cW : cA) + '"/>' +
+          '<stop offset="100%" stop-color="' + (isOutage ? cE : cOk) + '"/>' +
         '</linearGradient>' +
+        '<marker id="arrW" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">' +
+          '<path d="M0,1 L7,4 L0,7 Z" fill="' + p0Col + '"/>' +
+        '</marker>' +
+        '<marker id="arrP" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">' +
+          '<path d="M0,1 L7,4 L0,7 Z" fill="' + p1Col + '"/>' +
+        '</marker>' +
       '</defs>' +
 
-      /* 底层轨道 */
-      '<path id="pathCeoToWorker" d="M 134 98 C 165 98, 175 98, 204 98" fill="none" stroke="var(--border)" stroke-width="2"/>' +
-      '<path id="pathWorkerToHub" d="M 324 98 C 352 98, 360 98, 386 98" fill="none" stroke="var(--border)" stroke-width="2"/>' +
-      '<path id="pathHubToP0" d="M 522 82 C 550 82, 552 38, 578 38" fill="none" stroke="var(--border)" stroke-width="1.8"/>' +
-      '<path id="pathHubToP1" d="M 522 98 C 550 98, 554 98, 578 98" fill="none" stroke="var(--border)" stroke-width="1.8"/>' +
-      '<path id="pathHubToP2" d="M 522 114 C 550 114, 552 158, 578 158" fill="none" stroke="var(--border)" stroke-width="1.8"/>' +
-      /* P0 自愈回环弧线 & P1 简报回呈大衍弧线 */
-      '<path id="pathHealLoop" d="M 634 20 C 490 -14, 340 -10, 264 64" fill="none" stroke="' + p0Color + '" stroke-opacity="' + (isHeal || isOutage ? '0.65' : '0.24') + '" stroke-width="1.5" stroke-dasharray="4 4"/>' +
-      '<path id="pathBriefLoop" d="M 634 118 C 520 202, 210 202, 76 134" fill="none" stroke="' + p1Color + '" stroke-opacity="' + (isBatch ? '0.75' : '0.26') + '" stroke-width="1.5" stroke-dasharray="5 5"/>' +
+      /* Centerpiece ambient glow */
+      '<circle cx="430" cy="114" r="88" fill="url(#hubHalo)"/>' +
 
-      /* 动态光束流 */
-      '<path d="M 134 98 C 165 98, 175 98, 204 98" fill="none" stroke="url(#beamGrad1)" stroke-width="2.2" class="beam-flow"/>' +
-      '<path d="M 324 98 C 352 98, 360 98, 386 98" fill="none" stroke="' + (isOutage ? cErr : cPrimary) + '" stroke-width="2.4" class="beam-flow ' + (isHeal || isBatch ? 'fast' : '') + '"/>' +
-      '<path d="M 522 82 C 550 82, 552 38, 578 38" fill="none" stroke="' + p0Color + '" stroke-width="2.2" class="beam-flow ' + (isHeal ? 'fast' : '') + '"/>' +
-      '<path d="M 522 98 C 550 98, 554 98, 578 98" fill="none" stroke="' + p1Color + '" stroke-width="2.2" class="beam-flow ' + (isBatch ? 'fast' : '') + '"/>' +
-      '<path d="M 522 114 C 550 114, 552 158, 578 158" fill="none" stroke="' + cMuted + '" stroke-opacity="0.55" stroke-width="1.6" class="beam-flow"/>' +
+      /* EDGE 1: CEO -> Workers */
+      '<g class="topo-edge' + edgeDim('ceo-workers') + '">' +
+        '<path d="' + pCeoW + '" fill="none" stroke="var(--border)" stroke-width="2.2"/>' +
+        '<path d="' + pCeoW + '" fill="none" stroke="' + cP + '" stroke-width="2" class="beam-anim"/>' +
+        '<circle r="3" fill="' + cP + '" filter="url(#softGlow)"><animateMotion dur="2.1s" repeatCount="indefinite" path="' + pCeoW + '"/></circle>' +
+      '</g>' +
 
-      /* 光子粒子动画 */
-      '<circle r="3.2" fill="var(--primary)"><animateMotion dur="2.2s" repeatCount="indefinite" path="M 134 98 C 165 98, 175 98, 204 98"/></circle>' +
-      '<circle r="3.6" fill="' + (isOutage ? cErr : (isHeal ? cWarn : cPrimary)) + '"><animateMotion dur="' + (isHeal || isBatch ? '1.1s' : '1.9s') + '" repeatCount="indefinite" path="M 324 98 C 352 98, 360 98, 386 98"/></circle>' +
-      (isHeal ? '<circle r="3.8" fill="var(--warning)"><animateMotion dur="1.5s" repeatCount="indefinite" path="M 634 20 C 490 -14, 340 -10, 264 64"/></circle>' : '') +
-      (isBatch ? '<circle r="3.8" fill="var(--primary)"><animateMotion dur="1.8s" repeatCount="indefinite" path="M 634 118 C 520 202, 210 202, 76 134"/></circle>' : '') +
+      /* EDGE 2: Workers -> Hub */
+      '<g class="topo-edge' + edgeDim('workers-hub') + '">' +
+        '<path d="' + pWHub + '" fill="none" stroke="var(--border)" stroke-width="2.2"/>' +
+        '<path d="' + pWHub + '" fill="none" stroke="' + (isOutage ? cE : (isHeal ? cW : cP)) + '" stroke-width="2.3" class="beam-anim ' + (isHeal || isBatch || isOutage ? 'fast' : '') + '"/>' +
+        '<circle r="3.4" fill="' + (isOutage ? cE : (isHeal ? cW : cP)) + '" filter="url(#softGlow)"><animateMotion dur="' + (isHeal || isBatch ? '0.95s' : '1.8s') + '" repeatCount="indefinite" path="' + pWHub + '"/></circle>' +
+      '</g>' +
 
-      /* 中心光晕 */
-      '<circle cx="454" cy="98" r="78" fill="url(#hubGlow)"/>' +
+      /* EDGE 3: Hub -> P0 */
+      '<g class="topo-edge' + edgeDim('hub-p0') + '">' +
+        '<path d="' + pHubP0 + '" fill="none" stroke="var(--border)" stroke-width="1.8"/>' +
+        '<path d="' + pHubP0 + '" fill="none" stroke="' + p0Col + '" stroke-width="2.1" class="beam-anim ' + (isHeal || isOutage ? 'fast' : '') + '"/>' +
+        (showHealActive ? '<circle r="3" fill="' + p0Col + '" filter="url(#softGlow)"><animateMotion dur="1.1s" repeatCount="indefinite" path="' + pHubP0 + '"/></circle>' : '') +
+      '</g>' +
+
+      /* EDGE 4: Hub -> P2 (middle quiet sink) */
+      '<g class="topo-edge' + edgeDim('hub-p2') + '">' +
+        '<path d="' + pHubP2 + '" fill="none" stroke="var(--border)" stroke-width="1.6"/>' +
+        '<path d="' + pHubP2 + '" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.55" stroke-width="1.6" class="beam-anim"/>' +
+      '</g>' +
+
+      /* EDGE 5: Hub -> P1 (bottom coalescing lane) */
+      '<g class="topo-edge' + edgeDim('hub-p1') + '">' +
+        '<path d="' + pHubP1 + '" fill="none" stroke="var(--border)" stroke-width="1.8"/>' +
+        '<path d="' + pHubP1 + '" fill="none" stroke="' + p1Col + '" stroke-width="2.1" class="beam-anim ' + (isBatch ? 'fast' : '') + '"/>' +
+        (showBriefActive ? '<circle r="3" fill="' + p1Col + '" filter="url(#softGlow)"><animateMotion dur="1.15s" repeatCount="indefinite" path="' + pHubP1 + '"/></circle>' : '') +
+      '</g>' +
+
+      /* TOP FEEDBACK ARC: P0 -> Workers (Self-Heal Loop, zero crossings) */
+      '<g class="topo-edge' + edgeDim('p0-workers') + '">' +
+        '<path d="' + pHealArc + '" fill="none" stroke="' + p0Col + '" stroke-opacity="' + (showHealActive ? '0.88' : '0.28') + '" stroke-width="' + (showHealActive ? '2.1' : '1.3') + '" stroke-dasharray="5 5" marker-end="url(#arrW)"/>' +
+        (isHeal ? '<circle r="3.8" fill="' + cW + '" filter="url(#softGlow)"><animateMotion dur="1.45s" repeatCount="indefinite" path="' + pHealArc + '"/></circle>' : '') +
+        '<rect x="371" y="5" width="128" height="19" rx="9.5" fill="var(--card)" stroke="' + p0Col + '" stroke-opacity="' + (showHealActive ? '0.75' : '0.32') + '" stroke-width="1"/>' +
+        '<text x="435" y="17.8" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" font-weight="600" fill="' + (showHealActive ? p0Col : 'var(--muted-foreground)') + '">' + (isOutage ? '⛔ 熔断暂停续跑' : '⚡ 20s 断流静默续跑') + '</text>' +
+      '</g>' +
+
+      /* BOTTOM FEEDBACK ARC: P1 -> CEO (All-Settled Brief Loop, zero crossings) */
+      '<g class="topo-edge' + edgeDim('p1-ceo') + '">' +
+        '<path d="' + pBriefArc + '" fill="none" stroke="' + p1Col + '" stroke-opacity="' + (showBriefActive ? '0.88' : '0.28') + '" stroke-width="' + (showBriefActive ? '2.1' : '1.3') + '" stroke-dasharray="5 5" marker-end="url(#arrP)"/>' +
+        (isBatch ? '<circle r="3.8" fill="' + cP + '" filter="url(#softGlow)"><animateMotion dur="1.7s" repeatCount="indefinite" path="' + pBriefArc + '"/></circle>' : '') +
+        '<rect x="271" y="206" width="154" height="19" rx="9.5" fill="var(--card)" stroke="' + p1Col + '" stroke-opacity="' + (showBriefActive ? '0.78' : '0.32') + '" stroke-width="1"/>' +
+        '<text x="348" y="218.8" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" font-weight="600" fill="' + (showBriefActive ? p1Col : 'var(--muted-foreground)') + '">📬 All-Settled 一纸呈报大衍</text>' +
+      '</g>' +
 
       /* NODE 1: ⭐ 大衍战略集群 */
-      '<g class="topo-node-g" data-node="ceo" transform="translate(18, 64)">' +
-        '<rect class="node-box" width="116" height="68" rx="11" fill="var(--secondary)" stroke="' + (ui.selectedNode === 'ceo' ? 'var(--primary)' : 'var(--border)') + '" stroke-width="1.5"/>' +
-        '<text x="12" y="23" font-size="11.5" font-weight="700" fill="var(--foreground)">⭐ 大衍战略集群</text>' +
-        '<text x="12" y="41" font-size="10" font-family="var(--font-mono)" fill="var(--primary)">' + (k.ceo_bound_projects || 0) + ' 主控 · 禁自执行</text>' +
-        '<text x="12" y="56" font-size="9.5" fill="var(--muted-foreground)">冲刺 / 稳态 / 巡航调频</text>' +
+      '<g class="topo-node' + nodeDim('ceo') + '" data-node="ceo" transform="translate(10, 76)">' +
+        '<rect width="126" height="76" rx="12" fill="var(--secondary)" stroke="' + (isSelected('ceo') ? cP : 'var(--border)') + '" stroke-width="' + (isSelected('ceo') ? '1.8' : '1.2') + '"/>' +
+        '<circle cx="14" cy="17" r="3.5" fill="' + cP + '"/>' +
+        '<text x="23" y="20.5" font-size="11.5" font-weight="750" fill="var(--foreground)">大衍战略集群</text>' +
+        '<text x="12" y="42" font-size="10.5" font-family="var(--font-mono)" font-weight="700" fill="' + cP + '">' + (k.ceo_bound_projects || 0) + ' 主控 · 不下场</text>' +
+        '<text x="12" y="60" font-size="9.5" fill="var(--muted-foreground)">冲刺 / 稳态 / 巡航调频</text>' +
       '</g>' +
 
-      /* NODE 2: 持久业务专线池 */
-      '<g class="topo-node-g" data-node="workers" transform="translate(204, 64)">' +
-        '<rect class="node-box" width="120" height="68" rx="11" fill="var(--secondary)" stroke="' + (ui.selectedNode === 'workers' ? 'var(--primary)' : 'var(--border)') + '" stroke-width="1.5"/>' +
-        '<text x="12" y="23" font-size="11.5" font-weight="700" fill="var(--foreground)">持久业务专线池</text>' +
-        '<text x="12" y="41" font-size="10" font-family="var(--font-mono)" fill="var(--success)">' + (k.running_containers || 0) + ' 活跃 · 写域硬隔离</text>' +
-        '<text x="12" y="56" font-size="9.5" fill="var(--muted-foreground)">15m ACP 心跳实时追踪</text>' +
+      /* NODE 2: ⚙️ 持久业务专线 */
+      '<g class="topo-node' + nodeDim('workers') + '" data-node="workers" transform="translate(180, 76)">' +
+        '<rect width="130" height="76" rx="12" fill="var(--secondary)" stroke="' + (isSelected('workers') ? (isHeal ? cW : cOk) : 'var(--border)') + '" stroke-width="' + (isSelected('workers') ? '1.8' : '1.2') + '"/>' +
+        '<circle cx="14" cy="17" r="3.5" fill="' + (isHeal ? cW : cOk) + '"/>' +
+        '<text x="23" y="20.5" font-size="11.5" font-weight="750" fill="var(--foreground)">持久业务专线池</text>' +
+        '<text x="12" y="42" font-size="10.5" font-family="var(--font-mono)" font-weight="700" fill="' + (isHeal ? cW : cOk) + '">' + (k.running_containers || 0) + ' 活跃 · 写域隔离</text>' +
+        '<text x="12" y="60" font-size="9.5" fill="var(--muted-foreground)">15m ACP 心跳秒级追踪</text>' +
       '</g>' +
 
-      /* NODE 3: 汐衍 kqueue 内核收发室 */
-      '<g class="topo-node-g" data-node="hub" transform="translate(386, 58)">' +
-        '<rect class="node-box" width="136" height="80" rx="12" fill="var(--card)" stroke="' + (isOutage ? 'var(--destructive)' : 'var(--primary)') + '" stroke-width="1.8"/>' +
-        '<text x="12" y="24" font-size="11.5" font-weight="800" fill="var(--foreground)">汐衍 · 内核收发室</text>' +
-        '<text x="12" y="42" font-size="10" font-family="var(--font-mono)" fill="var(--primary)">kqueue + WAL 只读</text>' +
-        '<text x="12" y="57" font-size="9.5" font-family="var(--font-mono)" fill="var(--success)">&lt;0.4ms · 0 Token</text>' +
-        '<text x="12" y="71" font-size="9" fill="var(--muted-foreground)">HMAC 零信任秘书路由</text>' +
+      /* NODE 3 (CENTERPIECE): 🛡️ 汐衍 · kqueue 内核收发室 */
+      '<g class="topo-node' + nodeDim('hub') + '" data-node="hub" transform="translate(354, 68)">' +
+        '<rect width="152" height="92" rx="14" fill="var(--card)" stroke="url(#hubBorderGrad)" stroke-width="2"/>' +
+        '<rect x="10" y="10" width="132" height="19" rx="6" fill="color-mix(in srgb, var(--primary) 12%, transparent)"/>' +
+        '<text x="76" y="23" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" font-weight="700" fill="' + (isOutage ? cE : cP) + '">XIYAN KERNEL HUB</text>' +
+        '<text x="12" y="47" font-size="12" font-weight="800" fill="var(--foreground)">汐衍 · 内核收发室</text>' +
+        '<text x="12" y="65" font-size="10" font-family="var(--font-mono)" font-weight="600" fill="' + cOk + '">kqueue WAL · &lt;0.4ms</text>' +
+        '<text x="12" y="81" font-size="9.5" fill="var(--muted-foreground)">0 Token · HMAC 零信任路由</text>' +
       '</g>' +
 
-      /* NODE 4A: P0 自愈 / 熔断 */
-      '<g class="topo-node-g" data-node="p0" transform="translate(578, 16)">' +
-        '<rect class="node-box" width="112" height="44" rx="9" fill="var(--secondary)" stroke="' + p0Color + '" stroke-width="1.4"/>' +
-        '<text x="10" y="19" font-size="10.5" font-weight="700" fill="var(--foreground)">P0 断流自愈与熔断</text>' +
-        '<text x="10" y="34" font-size="9.5" font-family="var(--font-mono)" fill="' + p0Color + '">' + (isOutage ? '全局熔断保护生效' : ('20s单次续跑 · ' + (stats.auto_retries_sent || 0) + '愈')) + '</text>' +
+      /* NODE 4A (TOP): P0 断流自愈 & 熔断 */
+      '<g class="topo-node' + nodeDim('p0') + '" data-node="p0" transform="translate(554, 38)">' +
+        '<rect width="136" height="42" rx="10" fill="var(--secondary)" stroke="' + (isSelected('p0') || isHeal || isOutage ? p0Col : 'var(--border)') + '" stroke-width="' + (isSelected('p0') || isHeal || isOutage ? '1.7' : '1.2') + '"/>' +
+        '<text x="11" y="17.5" font-size="10.5" font-weight="750" fill="var(--foreground)">P0 断流自愈 &amp; 熔断</text>' +
+        '<text x="11" y="33" font-size="9.5" font-family="var(--font-mono)" font-weight="600" fill="' + p0Col + '">' + (isOutage ? '⛔ 全局熔断保护中' : ('20s单次续跑 · ' + (stats.auto_retries_sent || 0) + '愈')) + '</text>' +
       '</g>' +
 
-      /* NODE 4B: P1 90s 栅栏合批 */
-      '<g class="topo-node-g" data-node="p1" transform="translate(578, 76)">' +
-        '<rect class="node-box" width="112" height="44" rx="9" fill="var(--secondary)" stroke="' + p1Color + '" stroke-width="1.4"/>' +
-        '<text x="10" y="19" font-size="10.5" font-weight="700" fill="var(--foreground)">P1 栅栏微批汇流</text>' +
-        '<text x="10" y="34" font-size="9.5" font-family="var(--font-mono)" fill="' + p1Color + '">90s收口 · ' + (k.staging_buckets_count || 0) + '桶待呈报</text>' +
+      /* NODE 4B (MIDDLE): P2 静默防循环台账 */
+      '<g class="topo-node' + nodeDim('p2') + '" data-node="p2" transform="translate(554, 93)">' +
+        '<rect width="136" height="42" rx="10" fill="var(--secondary)" stroke="' + (isSelected('p2') ? cP : 'var(--border)') + '" stroke-width="' + (isSelected('p2') ? '1.6' : '1.1') + '"/>' +
+        '<text x="11" y="17.5" font-size="10.5" font-weight="750" fill="var(--foreground)">P2 静默防自激台账</text>' +
+        '<text x="11" y="33" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">过滤手敲/主控自循环</text>' +
       '</g>' +
 
-      /* NODE 4C: P2 静默审计 */
-      '<g class="topo-node-g" data-node="p2" transform="translate(578, 136)">' +
-        '<rect class="node-box" width="112" height="44" rx="9" fill="var(--secondary)" stroke="var(--border)" stroke-width="1.2"/>' +
-        '<text x="10" y="19" font-size="10.5" font-weight="700" fill="var(--foreground)">P2 静默防循环台账</text>' +
-        '<text x="10" y="34" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">过滤手敲与自激噪音</text>' +
+      /* NODE 4C (BOTTOM): P1 90s 栅栏合批 */
+      '<g class="topo-node' + nodeDim('p1') + '" data-node="p1" transform="translate(554, 148)">' +
+        '<rect width="136" height="42" rx="10" fill="var(--secondary)" stroke="' + (isSelected('p1') || isBatch ? p1Col : 'var(--border)') + '" stroke-width="' + (isSelected('p1') || isBatch ? '1.7' : '1.2') + '"/>' +
+        '<text x="11" y="17.5" font-size="10.5" font-weight="750" fill="var(--foreground)">P1 90s 栅栏微批汇流</text>' +
+        '<text x="11" y="33" font-size="9.5" font-family="var(--font-mono)" font-weight="600" fill="' + p1Col + '">' + (k.staging_buckets_count || 0) + ' 桶蓄水 · ' + (stats.ceo_briefs_sent || 0) + ' 封呈报</text>' +
       '</g>' +
       '</svg>';
 
     var stage = document.getElementById('topoCanvas');
     stage.innerHTML = svg;
 
-    var nodeGuides = {
-      ceo: {
-        badge: '⭐ 大衍战略控制面',
-        desc: '严格锁定「只调度、不下场改代码」硬门禁；长生命周期保留纯净战略记忆，仅接收汐衍压缩后的高信噪比阶段简报。'
-      },
-      workers: {
-        badge: '⚙️ 持久业务专线容器',
-        desc: '按稳定业务域长期复用，Git worktree 写域硬隔离；实时计算距上次工具输出的静默秒数，提前预警 15m 上游 SSE 挂死。'
-      },
-      hub: {
-        badge: '🛡️ 汐衍 · kqueue 内核收发室',
-        desc: '监听 statev2.sqlite-wal 内核 VNODE 事件：无事件时 0% CPU 休眠，有写入时 0.37ms 增量扫描，经 freshSession 无状态秘书零信任分发。'
-      },
-      p0: {
-        badge: '🔧 P0 瞬态自愈 & 5m≥3线全局熔断',
-        desc: '遇到 STREAM_IDLE_TIMEOUT 冷却 20s 双重核验状态后自动续跑 1 次（成功不吵醒大衍）；地区/参数被拒或全局断网秒推飞书+弹窗。'
-      },
-      p1: {
-        badge: '📬 P1 All-Settled 90s 栅栏汇流',
-        desc: '拦截多专线并发完结碎片消息：等同项目在跑专线全部收口静默满 90s 且大衍空闲时，合批为 1 封《阶段收口简报》（上限 3 棒/2h）。'
-      },
-      p2: {
-        badge: '📋 P2 静默台账与防乒乓死循环',
-        desc: '自动识别并排除秘书自身、大衍自身完结及主人手敲互动轮次，彻底消灭多智能体自激死循环。'
-      }
-    };
-
-    var simNarrations = {
-      heal: [
-        '【演练 1/3 · 断流感知】长视频专线运行至 22m46s，上游 SSE 静默触达 15m 阈值落盘 STREAM_IDLE_TIMEOUT，kqueue 在 26ms 内捕获！',
-        '【演练 2/3 · 冷却锁校验】汐衍收发室启动 20s 冷却锁，复核主人未手动点击重试且非全局断网，签发 HMAC 自愈指令至无状态秘书...',
-        '【演练 3/3 · 静默自愈闭环】秘书二次 t3_thread_read 校验通过，自动唤醒原专线续跑第 #7 轮！全程零打扰 ⭐ 大衍战略上下文。'
-      ],
-      batch: [
-        '【演练 1/3 · 分批入桶】项目名下 2 条并行专线率先完结，第 3 条仍在运行 —— 汐衍收发室自动拦截回执存入汇流桶，暂缓唤醒大衍...',
-        '【演练 2/3 · All-Settled 栅栏】第 3 条专线收口！全项目活跃数归零，启动 90s 静默防抖倒计时并确认 ⭐ 大衍当前空闲...',
-        '【演练 3/3 · 一纸呈报】3 条专线的交付摘要与自愈记录被蒸馏压缩为 1 封《阶段收口汇流简报》，排入大衍队列无缝接力下一棒！'
-      ],
-      outage: [
-        '【全局熔断演练】检测到 5 分钟内 ≥3 条不同项目线程连续报错！立即触发全局断网熔断盾：清空待发自动重试防雪崩，合并推送 1 张飞书告警卡。'
-      ]
-    };
-
-    var hud = document.getElementById('topoHud');
-    if (ui.simMode) {
-      var arr = simNarrations[ui.simMode] || [];
-      var msg = arr[Math.min(ui.simStep, arr.length - 1)] || '';
-      hud.innerHTML = '<span class="tag tag-warn">🎬 实时演练解说</span><span style="flex:1;font-weight:600">' + esc(msg) + '</span>';
-    } else {
-      var g = nodeGuides[ui.selectedNode] || nodeGuides.hub;
-      hud.innerHTML = '<span class="tag tag-primary">' + esc(g.badge) + '</span><span style="flex:1;color:var(--muted-foreground)">' + esc(g.desc) + '</span>';
-    }
-
-    var gs = stage.querySelectorAll('.topo-node-g');
-    for (var i = 0; i < gs.length; i++) {
-      gs[i].addEventListener('click', function() {
+    /* Bind hover causal path highlight + click lock */
+    var nodes = stage.querySelectorAll('.topo-node');
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].addEventListener('pointerenter', function() {
+        var nid = this.getAttribute('data-node');
+        if (ui.hoverNode !== nid) {
+          ui.hoverNode = nid;
+          ui.selectedNode = nid;
+          applyTopoHighlightOnly();
+          renderTopoHud(s);
+        }
+      });
+      nodes[i].addEventListener('click', function() {
         ui.selectedNode = this.getAttribute('data-node');
+        ui.hoverNode = null;
         renderTopology(activeSnap());
       });
     }
+    stage.onpointerleave = function() {
+      if (ui.hoverNode) {
+        ui.hoverNode = null;
+        applyTopoHighlightOnly();
+        renderTopoHud(s);
+      }
+    };
+
+    renderTopoHud(s);
   }
 
-  // 丝滑三次贝塞尔面积曲线 + 悬停十字准星浮窗
+  /* Lightweight DOM class toggle on hover so SVG SMIL animations NEVER stutter/restart! */
+  function applyTopoHighlightOnly() {
+    var stage = document.getElementById('topoCanvas');
+    if (!stage) return;
+    var focus = ui.hoverNode;
+    var adj = focus ? TOPO_ADJ[focus] : null;
+    var nodes = stage.querySelectorAll('.topo-node');
+    for (var i = 0; i < nodes.length; i++) {
+      var nid = nodes[i].getAttribute('data-node');
+      nodes[i].classList.toggle('dimmed', !!(adj && adj.nodes.indexOf(nid) === -1));
+    }
+    var edgeNames = ['ceo-workers', 'workers-hub', 'hub-p0', 'hub-p2', 'hub-p1', 'p0-workers', 'p1-ceo'];
+    var edges = stage.querySelectorAll('.topo-edge');
+    for (var j = 0; j < edges.length && j < edgeNames.length; j++) {
+      edges[j].classList.toggle('dimmed', !!(adj && adj.edges.indexOf(edgeNames[j]) === -1));
+    }
+  }
+
+  function renderTopoHud(s) {
+    var hud = document.getElementById('topoHud');
+    var stats = (s.watchdog && s.watchdog.stats) || {};
+    var nodeGuides = {
+      ceo: {
+        tag: '⭐ 大衍战略控制面',
+        cls: 'tag-primary',
+        desc: '硬门禁锁定<strong>「只调度、不下场写代码」</strong>；保留纯净长记忆，仅接收汐衍压缩后的高密度阶段简报。'
+      },
+      workers: {
+        tag: '⚙️ 持久业务专线池',
+        cls: 'tag-ok',
+        desc: '按稳定业务域常驻复用，<strong>Git Worktree 写域硬隔离</strong>；秒级监测距上次工具调用静默时长，提前预警 15m 断流。'
+      },
+      hub: {
+        tag: '🛡️ 汐衍 · kqueue 内核收发室',
+        cls: 'tag-primary',
+        desc: '直挂 SQLite WAL 内核事件（已扫 <strong>' + (stats.events_scanned || 0) + '</strong> 条）：静默期 <strong>0% CPU / 0 Token</strong>，有落盘 &lt;0.4ms 唤醒无状态秘书。'
+      },
+      p0: {
+        tag: '⚡ P0 瞬态自愈 & 全局熔断',
+        cls: 'tag-warn',
+        desc: '捕获 15m 超时自动冷却 <strong>20s 双重核验</strong>后单次续跑（不惊动大衍）；5 分钟 ≥3 线程故障秒触发全局熔断并推飞书。'
+      },
+      p1: {
+        tag: '📬 P1 All-Settled 90s 栅栏',
+        cls: 'tag-accent',
+        desc: '拦截多专线碎片回执：等项目内所有在跑专线全部收口且静默满 <strong>90s</strong> 后，蒸馏为 1 封《阶段简报》呈报大衍（上限 3 棒）。'
+      },
+      p2: {
+        tag: '📋 P2 静默防循环台账',
+        cls: 'tag-neutral',
+        desc: '精准剔除秘书自身、大衍主控完结与主人手敲互动轮次，彻底杜绝多智能体乒乓自激死循环。'
+      }
+    };
+
+    var simCopy = {
+      heal: [
+        '<strong>Step 1/3 · 纳秒断流捕获</strong>：专线跑至 22m46s 触发 15m SSE 静默超时，<code>kqueue</code> 在 &lt;0.4ms 内捕获 WAL 落盘！',
+        '<strong>Step 2/3 · 20s 冷却与零信任核验</strong>：复核主人未手动点 Retry 且非全局断网，签发 HMAC 自愈令至无状态秘书...',
+        '<strong>Step 3/3 · 静默自愈闭环</strong>：秘书二次读库确认后自动续跑 #7 轮！全程 <strong>0 打扰 ⭐ 大衍战略上下文</strong>。'
+      ],
+      batch: [
+        '<strong>Step 1/3 · 碎片回执拦截入桶</strong>：2 条并行专线率先完结，第 3 条仍在运行 —— 汐衍收发室自动蓄水暂缓打扰大衍...',
+        '<strong>Step 2/3 · All-Settled 90s 栅栏</strong>：第 3 条专线收口！项目活跃归零，启动 90s 静默防抖倒计时并确认大衍空闲...',
+        '<strong>Step 3/3 · 百线收口一纸呈报</strong>：3 条专线成果与自愈记录压缩为 1 封高信噪比简报，无缝排入大衍队列接力下一棒！'
+      ],
+      outage: [
+        '<strong>全局熔断盾已拉响</strong>：5 分钟内 ≥3 个项目专线连续报错！立即清空待发自动续跑防雪崩，合并推送 1 张飞书全局告警卡。'
+      ]
+    };
+
+    if (ui.simMode) {
+      var arr = simCopy[ui.simMode] || [];
+      var maxSteps = arr.length;
+      var msg = arr[Math.min(ui.simStep, maxSteps - 1)] || '';
+      var stepsHtml = '';
+      if (maxSteps > 1) {
+        stepsHtml += '<div class="scrubber">';
+        for (var st = 0; st < maxSteps; st++) {
+          stepsHtml += '<button class="step-pill' + (ui.simStep === st ? ' active' : '') + '" data-sim-step="' + st + '">0' + (st + 1) + '</button>';
+        }
+        stepsHtml += '<button class="step-pill" id="btnSimTogglePlay">' + (ui.simPlaying ? '⏸ 暂停' : '▶ 自动') + '</button>';
+        stepsHtml += '</div>';
+      } else {
+        stepsHtml = '<div class="scrubber"><button class="step-pill active-err" id="btnSimExit">↺ 返回真机</button></div>';
+      }
+      hud.innerHTML =
+        '<div class="hud-left">' +
+          '<span class="tag ' + (ui.simMode === 'outage' ? 'tag-err' : 'tag-warn') + '">🎬 交互演练</span>' +
+          '<span class="hud-desc">' + msg + '</span>' +
+        '</div>' + stepsHtml;
+
+      var spBtns = hud.querySelectorAll('[data-sim-step]');
+      for (var b = 0; b < spBtns.length; b++) {
+        spBtns[b].addEventListener('click', function() {
+          stopSimTimerOnly();
+          ui.simStep = Number(this.getAttribute('data-sim-step'));
+          renderAll();
+        });
+      }
+      var playBtn = document.getElementById('btnSimTogglePlay');
+      if (playBtn) {
+        playBtn.addEventListener('click', function() {
+          if (ui.simPlaying) { stopSimTimerOnly(); renderTopoHud(activeSnap()); }
+          else { startSimAutoAdvance(); renderTopoHud(activeSnap()); }
+        });
+      }
+      var exitBtn = document.getElementById('btnSimExit');
+      if (exitBtn) exitBtn.addEventListener('click', function() { setScenario('live'); });
+    } else {
+      var g = nodeGuides[ui.hoverNode || ui.selectedNode] || nodeGuides.hub;
+      hud.innerHTML =
+        '<div class="hud-left">' +
+          '<span class="tag ' + g.cls + '">' + esc(g.tag) + '</span>' +
+          '<span class="hud-desc">' + g.desc + '</span>' +
+        '</div>' +
+        '<span class="sec-sub">悬停任意节点高亮因果链路</span>';
+    }
+  }
+
+  /* =====================================================================
+     3. 7-Day Bezier Area Spline + Pointer-Tracking Floating Glass Tooltip
+     ===================================================================== */
   function renderSplineChart(s) {
     var data = s.daily_trend || [];
     var box = document.getElementById('splineStage');
     var tip = document.getElementById('splineTip');
     if (!data.length) return;
 
-    var maxY = 10;
-    var totalC = 0;
+    var maxY = 10, totalC = 0, totalF = 0;
     for (var i = 0; i < data.length; i++) {
-      totalC += data[i].completed || 0;
-      var v = Math.max(data[i].completed || 0, data[i].failed || 0);
-      if (v > maxY) maxY = v;
+      var c = data[i].completed || 0, f = data[i].failed || 0;
+      totalC += c; totalF += f;
+      if (ui.showCompSeries && c > maxY) maxY = c;
+      if (ui.showFailSeries && f > maxY) maxY = f;
     }
-    maxY = Math.ceil(maxY * 1.15);
-    document.getElementById('splineSummary').textContent = '7日累计 ' + totalC + ' 轮完结 · 悬停查看单日明细';
+    maxY = Math.ceil(maxY * 1.16);
+    document.getElementById('legCompTxt').textContent = '完结 ' + totalC;
+    document.getElementById('legFailTxt').textContent = '异常 ' + totalF;
+    document.getElementById('legComp').classList.toggle('off', !ui.showCompSeries);
+    document.getElementById('legFail').classList.toggle('off', !ui.showFailSeries);
 
-    var W = 380, H = 164, padL = 26, padR = 14, padT = 16, padB = 24;
+    var W = Math.max(340, Math.round(box.clientWidth || 400)), H = 172, padL = 28, padR = 14, padT = 18, padB = 24;
     var plotW = W - padL - padR, plotH = H - padT - padB;
 
-    function ptX(idx) {
-      return padL + (data.length <= 1 ? plotW / 2 : (idx / (data.length - 1)) * plotW);
-    }
-    function ptY(val) {
-      return padT + plotH - (Math.min(maxY, Math.max(0, val)) / maxY) * plotH;
-    }
+    function ptX(idx) { return padL + (data.length <= 1 ? plotW / 2 : (idx / (data.length - 1)) * plotW); }
+    function ptY(val) { return padT + plotH - (Math.min(maxY, Math.max(0, val)) / maxY) * plotH; }
 
     function smoothPath(pts) {
       if (!pts.length) return '';
       if (pts.length === 1) return 'M ' + pts[0][0] + ' ' + pts[0][1];
       var d = 'M ' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1);
       for (var k = 0; k < pts.length - 1; k++) {
-        var p0 = pts[k === 0 ? 0 : k - 1];
-        var p1 = pts[k];
-        var p2 = pts[k + 1];
-        var p3 = pts[k + 2 < pts.length ? k + 2 : k + 1];
+        var p0 = pts[k === 0 ? 0 : k - 1], p1 = pts[k], p2 = pts[k + 1], p3 = pts[k + 2 < pts.length ? k + 2 : k + 1];
         var cp1x = p1[0] + (p2[0] - p0[0]) / 6;
         var cp1y = Math.min(padT + plotH, Math.max(padT, p1[1] + (p2[1] - p0[1]) / 6));
         var cp2x = p2[0] - (p3[0] - p1[0]) / 6;
@@ -1216,29 +2320,35 @@
       var gy = padT + (g / 2) * plotH;
       var gVal = Math.round(maxY * (1 - g / 2));
       gridSvg += '<line x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '" stroke="var(--border)" stroke-dasharray="3 3" stroke-width="1"/>';
-      gridSvg += '<text x="' + (padL - 5) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="9" font-family="var(--font-mono)" fill="var(--muted-foreground)">' + gVal + '</text>';
+      gridSvg += '<text x="' + (padL - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="9" font-family="var(--font-mono)" fill="var(--muted-foreground)">' + gVal + '</text>';
     }
 
     var dotsSvg = '';
+    var colW = plotW / Math.max(1, data.length);
     for (var m = 0; m < data.length; m++) {
-      dotsSvg += '<circle cx="' + compPts[m][0].toFixed(1) + '" cy="' + compPts[m][1].toFixed(1) + '" r="3" fill="var(--card)" stroke="var(--chart-1, var(--primary))" stroke-width="2"/>';
-      dotsSvg += '<text x="' + compPts[m][0].toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">' + esc(data[m].day) + '</text>';
-      dotsSvg += '<rect class="hover-col" data-idx="' + m + '" x="' + (compPts[m][0] - plotW / data.length / 2).toFixed(1) + '" y="' + padT + '" width="' + (plotW / data.length).toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:crosshair"/>';
+      if (ui.showCompSeries) {
+        dotsSvg += '<circle class="sp-dot" data-di="' + m + '" cx="' + compPts[m][0].toFixed(1) + '" cy="' + compPts[m][1].toFixed(1) + '" r="3.2" fill="var(--card)" stroke="var(--chart-1, var(--primary))" stroke-width="2"/>';
+      }
+      dotsSvg += '<text x="' + compPts[m][0].toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">' + esc(data[m].day) + '</text>';
+      dotsSvg += '<rect class="hover-col" data-idx="' + m + '" x="' + (compPts[m][0] - colW / 2).toFixed(1) + '" y="' + padT + '" width="' + colW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:crosshair"/>';
     }
 
     var svgHtml =
-      '<svg id="splineSvg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="164" style="overflow:visible">' +
+      '<svg id="splineSvg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="172" style="overflow:visible">' +
         '<defs>' +
-          '<linearGradient id="areaPrimary" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0%" stop-color="var(--chart-1, var(--primary))" stop-opacity="0.36"/>' +
-            '<stop offset="100%" stop-color="var(--chart-1, var(--primary))" stop-opacity="0.0"/>' +
+          '<linearGradient id="areaGradV3" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="var(--chart-1, var(--primary))" stop-opacity="0.34"/>' +
+            '<stop offset="85%" stop-color="var(--chart-4, var(--accent))" stop-opacity="0.04"/>' +
+            '<stop offset="100%" stop-color="var(--chart-1, var(--primary))" stop-opacity="0"/>' +
           '</linearGradient>' +
         '</defs>' +
         gridSvg +
-        '<path d="' + areaComp + '" fill="url(#areaPrimary)"/>' +
-        '<path d="' + lineComp + '" fill="none" stroke="var(--chart-1, var(--primary))" stroke-width="2.3"/>' +
-        '<path d="' + lineFail + '" fill="none" stroke="var(--destructive)" stroke-width="1.6" stroke-dasharray="3 3"/>' +
-        '<line id="crossLine" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="var(--primary)" stroke-width="1" opacity="0"/>' +
+        (ui.showCompSeries ? '<path d="' + areaComp + '" fill="url(#areaGradV3)"/>' : '') +
+        (ui.showCompSeries ? '<path d="' + lineComp + '" fill="none" stroke="var(--chart-1, var(--primary))" stroke-width="2.4" stroke-linecap="round"/>' : '') +
+        (ui.showFailSeries ? '<path d="' + lineFail + '" fill="none" stroke="var(--destructive)" stroke-width="1.65" stroke-dasharray="3.5 3.5" opacity="0.88"/>' : '') +
+        '<line id="crossLine" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="var(--primary)" stroke-width="1" stroke-dasharray="2 2" opacity="0"/>' +
+        '<circle id="activeHalo" cx="0" cy="0" r="8" fill="var(--primary)" opacity="0"/>' +
+        '<circle id="activeCore" cx="0" cy="0" r="4" fill="var(--primary)" stroke="var(--card)" stroke-width="2" opacity="0"/>' +
         dotsSvg +
       '</svg>';
 
@@ -1248,27 +2358,44 @@
 
     var cols = box.querySelectorAll('.hover-col');
     var cross = document.getElementById('crossLine');
-    for (var c = 0; c < cols.length; c++) {
-      cols[c].addEventListener('pointerenter', function() {
+    var halo = document.getElementById('activeHalo');
+    var core = document.getElementById('activeCore');
+
+    for (var ci = 0; ci < cols.length; ci++) {
+      cols[ci].addEventListener('pointerenter', function() {
         var idx = Number(this.getAttribute('data-idx'));
         var item = data[idx];
-        var x = compPts[idx][0];
-        cross.setAttribute('x1', x);
-        cross.setAttribute('x2', x);
-        cross.setAttribute('opacity', '0.65');
+        var x = compPts[idx][0], y = compPts[idx][1];
+        cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('opacity', '0.65');
+        if (ui.showCompSeries) {
+          halo.setAttribute('cx', x); halo.setAttribute('cy', y); halo.setAttribute('opacity', '0.24');
+          core.setAttribute('cx', x); core.setAttribute('cy', y); core.setAttribute('opacity', '1');
+        }
         var tot = (item.completed || 0) + (item.failed || 0);
-        var r = tot > 0 ? ((item.completed / tot) * 100).toFixed(1) : '100.0';
-        tip.innerHTML = '<strong>' + esc(item.day) + '</strong> · 完结 <span style="color:var(--primary)">' + item.completed + '</span> · 异常 <span style="color:var(--destructive)">' + item.failed + '</span> (' + r + '%)';
+        var rate = tot > 0 ? ((item.completed / tot) * 100).toFixed(1) : '100.0';
+        tip.innerHTML =
+          '<div style="font-weight:700;margin-bottom:2px">' + esc(item.day) + ' · 成功率 <span style="color:var(--success)">' + rate + '%</span></div>' +
+          '<div>完结 <strong style="color:var(--primary)">' + item.completed + '</strong> · 异常 <strong style="color:var(--destructive)">' + item.failed + '</strong></div>';
         tip.classList.add('show');
+        var boxW = box.clientWidth || 380;
+        var tipW = tip.offsetWidth || 156;
+        var px = (x / W) * boxW;
+        var leftPos = px + 14;
+        if (leftPos + tipW > boxW - 4) leftPos = Math.max(4, px - tipW - 14);
+        tip.style.left = leftPos + 'px';
       });
     }
-    box.addEventListener('pointerleave', function() {
+    box.onpointerleave = function() {
       cross.setAttribute('opacity', '0');
+      halo.setAttribute('opacity', '0');
+      core.setAttribute('opacity', '0');
       tip.classList.remove('show');
-    });
+    };
   }
 
-  // 环形仪表盘 + 微型比例条
+  /* =====================================================================
+     4. Coupled 5-Segment Proportional Radial Donut + Interactive Taxonomy Bars
+     ===================================================================== */
   function renderDonutTaxonomy(s) {
     var items = s.error_taxonomy || [];
     var el = document.getElementById('donutStage');
@@ -1278,175 +2405,252 @@
       if (String(items[i].label).indexOf('不可重试') !== -1) fatalCount += items[i].count || 0;
     }
     var healablePct = total > 0 ? Math.round(((total - fatalCount) / total) * 100) : 100;
+    var colors = ['var(--warning)', 'var(--chart-1, var(--primary))', 'var(--chart-4, var(--accent))', 'var(--destructive)', 'var(--muted-foreground)'];
+    var shortNames = ['15m 断流超时', '会话握手失败', 'Provider 中断', '不可重试拦截', '手动/重启打断'];
+    var compactNames = ['15m断流', '握手失败', 'Provider', '不可重试', '手动打断'];
+
     var r = 45, circ = 2 * Math.PI * r;
-    var dash = ((healablePct / 100) * circ).toFixed(1);
+    var segsSvg = '';
+    var offset = 0;
+    var nonZeroCount = 0;
+    for (var nz = 0; nz < items.length; nz++) if ((items[nz].count || 0) > 0) nonZeroCount++;
+    var gap = nonZeroCount > 1 ? 3.2 : 0;
+
+    for (var j = 0; j < items.length; j++) {
+      var cnt = items[j].count || 0;
+      if (!cnt || !total) continue;
+      var arcLen = Math.max(2, (cnt / total) * circ - gap);
+      segsSvg += '<circle class="donut-seg" data-tax-idx="' + j + '" cx="60" cy="60" r="' + r + '" fill="none" stroke="' + colors[j % colors.length] + '" stroke-width="10" stroke-linecap="butt" transform="rotate(-90 60 60)" stroke-dasharray="' + arcLen.toFixed(1) + ' ' + circ.toFixed(1) + '" stroke-dashoffset="' + (-offset).toFixed(1) + '"/>';
+      offset += (cnt / total) * circ;
+    }
 
     var donutSvg =
-      '<div style="display:flex;flex-direction:column;align-items:center;gap:4px">' +
-        '<svg width="112" height="112" viewBox="0 0 112 112">' +
-          '<circle cx="56" cy="56" r="' + r + '" fill="none" stroke="var(--secondary)" stroke-width="8.5"/>' +
-          '<circle cx="56" cy="56" r="' + r + '" fill="none" stroke="var(--destructive)" stroke-width="8.5" opacity="0.32"/>' +
-          '<circle cx="56" cy="56" r="' + r + '" fill="none" stroke="var(--success)" stroke-width="8.5" stroke-linecap="round" transform="rotate(-90 56 56)" stroke-dasharray="' + dash + ' ' + circ.toFixed(1) + '"/>' +
-          '<text x="56" y="53" text-anchor="middle" font-size="18" font-weight="800" font-family="var(--font-mono)" fill="var(--foreground)">' + healablePct + '%</text>' +
-          '<text x="56" y="68" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground)">可自愈吸收</text>' +
+      '<div style="display:flex;align-items:center;justify-content:center">' +
+        '<svg width="114" height="114" viewBox="0 0 120 120">' +
+          '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="var(--secondary)" stroke-width="10"/>' +
+          segsSvg +
+          '<text id="donutMainVal" x="60" y="57" text-anchor="middle" font-size="19" font-weight="800" font-family="var(--font-mono)" fill="var(--foreground)">' + healablePct + '%</text>' +
+          '<text id="donutSubVal" x="60" y="72" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground)">可自愈吸收</text>' +
         '</svg>' +
       '</div>';
 
-    var colors = ['var(--warning)', 'var(--primary)', 'var(--chart-4, var(--accent))', 'var(--destructive)', 'var(--muted-foreground)'];
-    var bars = '<div class="micro-bars">';
-    for (var j = 0; j < items.length; j++) {
-      var cnt = items[j].count || 0;
-      var pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
-      bars += '<div>' +
-        '<div class="mbar-top"><span>' + esc(items[j].label) + '</span><span style="font-family:var(--font-mono);color:var(--muted-foreground)">' + cnt + '</span></div>' +
-        '<div class="mbar-track"><div class="mbar-fill" style="width:' + Math.max(cnt ? 4 : 0, pct) + '%;background:' + colors[j % colors.length] + '"></div></div>' +
+    var bars = '<div class="tax-list">';
+    for (var k = 0; k < items.length; k++) {
+      var c = items[k].count || 0;
+      var pct = total > 0 ? Math.round((c / total) * 100) : 0;
+      var col = colors[k % colors.length];
+      var dispLbl = shortNames[k] || items[k].label;
+      bars += '<div class="tax-row" data-tax-idx="' + k + '" title="' + esc(items[k].label) + '">' +
+        '<div class="tax-top">' +
+          '<span class="tax-name"><span class="legend-dot" style="background:' + col + '"></span>' + esc(dispLbl) + '</span>' +
+          '<span class="tax-val">' + c + ' <span class="tax-pct">(' + pct + '%)</span></span>' +
+        '</div>' +
+        '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(c ? 4 : 0, pct) + '%;background:' + col + '"></div></div>' +
       '</div>';
     }
     bars += '</div>';
     el.innerHTML = donutSvg + bars;
+
+    function syncTaxHover(idx) {
+      ui.hoverTaxIdx = idx;
+      var segs = el.querySelectorAll('.donut-seg');
+      var rows = el.querySelectorAll('.tax-row');
+      var mainTxt = document.getElementById('donutMainVal');
+      var subTxt = document.getElementById('donutSubVal');
+      for (var a = 0; a < segs.length; a++) {
+        var si = Number(segs[a].getAttribute('data-tax-idx'));
+        segs[a].setAttribute('stroke-width', idx === si ? '13.5' : '10');
+        segs[a].style.opacity = (idx === -1 || idx === si) ? '1' : '0.32';
+      }
+      for (var b = 0; b < rows.length; b++) {
+        var ri = Number(rows[b].getAttribute('data-tax-idx'));
+        rows[b].classList.toggle('hi', idx === ri);
+        rows[b].classList.toggle('dim', idx !== -1 && idx !== ri);
+      }
+      if (idx === -1) {
+        mainTxt.textContent = healablePct + '%';
+        mainTxt.setAttribute('fill', 'var(--foreground)');
+        subTxt.textContent = '可自愈吸收';
+      } else {
+        var it = items[idx] || { count: 0 };
+        var p = total > 0 ? Math.round(((it.count || 0) / total) * 100) : 0;
+        mainTxt.textContent = p + '%';
+        mainTxt.setAttribute('fill', colors[idx % colors.length]);
+        subTxt.textContent = (compactNames[idx] || '') + ' · ' + (it.count || 0) + '次';
+      }
+    }
+
+    var bindNodes = el.querySelectorAll('[data-tax-idx]');
+    for (var m = 0; m < bindNodes.length; m++) {
+      bindNodes[m].addEventListener('pointerenter', function() {
+        syncTaxHover(Number(this.getAttribute('data-tax-idx')));
+      });
+      bindNodes[m].addEventListener('click', function() {
+        var idx = Number(this.getAttribute('data-tax-idx'));
+        ui.auditSub = 'err';
+        ui.auditFilter = (idx === 3) ? 'fatal' : ((idx === 0 || idx === 1 || idx === 2) ? 'transient' : 'all');
+        switchView('failures');
+        showToast('已钻取异常谱系：' + (items[idx] ? items[idx].label : '全部'));
+      });
+    }
+    el.onpointerleave = function() { syncTaxHover(-1); };
   }
 
-  // 实时在跑容器列表（带 SVG 15m 心跳圆环 + 点击打开侧滑透视抽屉）
+  /* =====================================================================
+     5. Live Running Workers Telemetry Deck (15m Heartbeat Ring + 1s Ticks)
+     ===================================================================== */
   function renderWorkers(s) {
     var runs = s.running_runs || [];
     var nowSec = Date.now() / 1000;
     document.getElementById('workersSub').textContent = runs.length
-      ? (runs.length + ' 条专线并行运转 · 点击任意行打开深度透视舱')
-      : '0 条阻塞运行';
-    var el = document.getElementById('workersList');
+      ? (runs.length + ' 条并行运转 · 点击行打开深度透视抽屉')
+      : '0 条阻塞运行 · 全局空闲';
+    var deck = document.getElementById('workersDeck');
 
     if (!runs.length) {
-      el.innerHTML = '<div class="empty-state">当前全局 33 个项目无阻塞运行容器，所有已派发任务均已干净收口。</div>';
+      deck.innerHTML = '<div class="empty-box">当前全局 33 个项目无阻塞运行容器，所有已派发专线均已干净收口。</div>';
       return;
     }
 
     var limit = ui.expandWorkers ? runs.length : Math.min(runs.length, 4);
+    var rCirc = 2 * Math.PI * 14.5;
     var html = '';
-    var rCirc = (2 * Math.PI * 14).toFixed(1);
 
     for (var i = 0; i < limit; i++) {
       var r = runs[i];
       var elapsed = Math.max(0, nowSec - (r.started_ts || nowSec));
       var silent = Math.max(0, nowSec - (r.last_activity_ts || nowSec));
       var pct = Math.min(100, Math.round((silent / 900) * 100));
-      var strokeColor = silent >= 480 ? 'var(--destructive)' : (silent >= 150 ? 'var(--warning)' : 'var(--success)');
-      var dash = ((Math.max(6, pct) / 100) * 88).toFixed(1);
+      var strokeCol = silent >= 480 ? 'var(--destructive)' : (silent >= 150 ? 'var(--warning)' : 'var(--success)');
+      var dash = ((Math.max(7, pct) / 100) * rCirc).toFixed(1);
       var pTitle = maskProjectName(r.project_title, i);
-      var tTitle = maskText(r.thread_title);
+      var tTitle = maskThreadTitle(r.thread_title, i, pTitle);
       var stepTxt = maskText(r.last_step);
 
       html += '<div class="worker-row" data-inspect-run="' + i + '">' +
-        '<div class="ring-cell" title="距 15m ACP 断流保护阈值占比">' +
-          '<svg width="36" height="36" viewBox="0 0 36 36">' +
-            '<circle cx="18" cy="18" r="14" fill="none" stroke="var(--border)" stroke-width="3"/>' +
-            '<circle cx="18" cy="18" r="14" fill="none" stroke="' + strokeColor + '" stroke-width="3" stroke-linecap="round" transform="rotate(-90 18 18)" stroke-dasharray="' + dash + ' ' + rCirc + '"/>' +
+        '<div class="ring-box" title="距 15m ACP 断流保护阈值占比">' +
+          '<svg width="38" height="38" viewBox="0 0 38 38">' +
+            '<circle cx="19" cy="19" r="14.5" fill="none" stroke="var(--border)" stroke-width="3"/>' +
+            '<circle cx="19" cy="19" r="14.5" fill="none" stroke="' + strokeCol + '" stroke-width="3" stroke-linecap="round" transform="rotate(-90 19 19)" stroke-dasharray="' + dash + ' ' + rCirc.toFixed(1) + '"/>' +
           '</svg>' +
-          '<span class="ring-pct" style="color:' + strokeColor + '">' + pct + '%</span>' +
+          '<span class="ring-txt" style="color:' + strokeCol + '">' + pct + '%</span>' +
         '</div>' +
-        '<div class="w-main">' +
-          '<div class="w-title-line">' +
+        '<div class="w-body">' +
+          '<div class="w-line1">' +
             '<span class="tag tag-primary">' + esc(pTitle) + '</span>' +
-            '<span>' + esc(tTitle) + '</span>' +
-            (r.task_label ? '<span class="tag tag-neutral">' + esc(r.task_label) + '</span>' : '') +
+            '<span class="w-title">' + esc(tTitle) + '</span>' +
+            (r.task_label ? '<span class="tag tag-accent">' + esc(r.task_label) + '</span>' : '') +
           '</div>' +
-          '<div class="w-sub-line">静默 ' + fmtDur(silent) + '/15m · ' + esc(stepTxt) + ' · ' + esc(r.model) + '</div>' +
+          '<div class="w-line2">静默 ' + fmtDur(silent) + '/15m · ' + esc(stepTxt) + ' · ' + esc(r.model) + '</div>' +
         '</div>' +
-        '<div style="display:flex;align-items:center;gap:6px">' +
+        '<div class="w-right">' +
           '<span class="tag tag-neutral">' + esc(r.origin) + '</span>' +
           '<span class="tag ' + (silent >= 480 ? 'tag-err' : (silent >= 150 ? 'tag-warn' : 'tag-ok')) + '">' + fmtDur(elapsed) + '</span>' +
         '</div>' +
       '</div>';
     }
 
-    if (runs.length > 4 && !ui.expandWorkers) {
-      html += '<button class="glass-btn" id="btnExpandWorkers" style="justify-content:center;width:100%">展开其余 ' + (runs.length - 4) + ' 条并行作战专线 ▾</button>';
+    if (runs.length > 4) {
+      html += '<button class="pill-btn" id="btnToggleWorkers" style="justify-content:center;width:100%;height:26px">' +
+        (ui.expandWorkers ? '收起至精简视图 ▴' : ('展开全部 ' + runs.length + ' 条并发专线（含其余 ' + (runs.length - 4) + ' 条）▾')) +
+      '</button>';
     }
-    el.innerHTML = html;
+    deck.innerHTML = html;
 
-    var rows = el.querySelectorAll('[data-inspect-run]');
-    for (var k = 0; k < rows.length; k++) {
-      rows[k].addEventListener('click', function() {
+    var rows = deck.querySelectorAll('[data-inspect-run]');
+    for (var j = 0; j < rows.length; j++) {
+      rows[j].addEventListener('click', function() {
         var idx = Number(this.getAttribute('data-inspect-run'));
         openInspectorForRun(runs[idx], idx);
       });
     }
-    var exp = document.getElementById('btnExpandWorkers');
-    if (exp) {
-      exp.addEventListener('click', function() {
-        ui.expandWorkers = true;
+    var btn = document.getElementById('btnToggleWorkers');
+    if (btn) {
+      btn.addEventListener('click', function() {
+        ui.expandWorkers = !ui.expandWorkers;
         renderWorkers(activeSnap());
       });
     }
   }
 
+  /* =====================================================================
+     6. XiYan Buffer & Kernel Stream + Recent Autonomous Deliveries
+     ===================================================================== */
   function renderFeeds(s) {
     var buckets = s.staging_buckets || [];
     var retries = s.pending_retries || [];
     var stEl = document.getElementById('stagingFeed');
+    var stSub = document.getElementById('stagingSub');
 
-    if (!buckets.length && !retries.length) {
-      var hubUrl = s.watchdog && s.watchdog.hub_thread_url;
-      var ledgers = (s.recent_ledger || []).slice(0, 3);
-      var lHtml = '<div class="empty-state" style="padding:11px">收发室当前零积压 —— 实时监听 WAL 事务帧中' +
-        (hubUrl ? '<div style="margin-top:4px"><a href="' + esc(hubUrl) + '" style="color:var(--primary);font-weight:600">路由秘书 · 🏛️ 全局异常与回执收发秘书 ↗</a></div>' : '') +
-      '</div>';
-      for (var lg = 0; lg < ledgers.length; lg++) {
-        var lr = ledgers[lg];
-        var laneBadge = String(lr.lane || '').indexOf('P1') === 0
-          ? '<span class="tag tag-primary">P1 合批派发</span>'
-          : (String(lr.lane || '').indexOf('P0') === 0
-              ? '<span class="tag tag-warn">P0 自愈守护</span>'
-              : '<span class="tag tag-neutral">P2 静默过滤</span>');
-        var tStr = String(lr.logged_at || '').slice(11, 19);
-        lHtml += '<div class="feed-card" style="cursor:default">' +
-          '<div class="feed-top">' +
-            '<span>' + laneBadge + ' <strong>' + esc(maskProjectName(lr.project || '全局', lg)) + '</strong></span>' +
-            '<span class="sec-sub">' + esc(tStr) + '</span>' +
-          '</div>' +
-          '<div class="feed-body">' + esc(maskText(lr.thread_title || lr.batch_id || lr.event || '已完成三车道分流审计')) + '</div>' +
-        '</div>';
-      }
-      stEl.innerHTML = lHtml;
-    } else {
+    if (buckets.length || retries.length) {
+      stSub.textContent = (retries.length ? (retries.length + ' 待自愈 · ') : '') + (buckets.length ? (buckets.length + ' 桶蓄水倒计时') : '冷却核验中');
       var sHtml = '';
       for (var i = 0; i < retries.length; i++) {
         var pr = retries[i];
-        sHtml += '<div class="feed-card">' +
-          '<div class="feed-top">' +
-            '<strong>' + esc(maskProjectName(pr.project_title, i) + ' · ' + maskText(pr.thread_title)) + '</strong>' +
-            '<span class="tag tag-warn">' + fmtDur(pr.remaining_sec) + ' 后自愈续跑</span>' +
+        var remPct = Math.min(100, Math.max(8, Math.round(((20 - (pr.remaining_sec || 0)) / 20) * 100)));
+        sHtml += '<div class="feed-item static" style="border-color:color-mix(in srgb,var(--warning) 45%,var(--border))">' +
+          '<div class="feed-head">' +
+            '<span class="feed-title"><span class="tag tag-warn">P0 冷却锁</span><strong>' + esc(maskProjectName(pr.project_title, i)) + '</strong></span>' +
+            '<span class="tag tag-warn">' + fmtDur(pr.remaining_sec) + ' 后自愈</span>' +
           '</div>' +
-          '<div class="feed-body">' + esc(maskText(pr.message)) + '</div>' +
+          '<div class="feed-desc">' + esc(maskText(pr.message)) + '</div>' +
+          '<div class="bar-track" style="margin-top:3px"><div class="bar-fill" style="width:' + remPct + '%;background:var(--warning)"></div></div>' +
         '</div>';
       }
       for (var j = 0; j < buckets.length; j++) {
         var b = buckets[j];
         var pct = Math.round((b.progress_ratio || 0) * 100);
-        sHtml += '<div class="feed-card">' +
-          '<div class="feed-top">' +
-            '<strong>[' + esc(maskProjectName(b.project_title, j)) + '] 已拦截收拢 ' + b.completed_count + ' 条完结回执</strong>' +
-            '<span class="tag tag-primary">' + fmtDur(b.remaining_sec) + ' 后呈报大衍</span>' +
+        sHtml += '<div class="feed-item static" style="border-color:color-mix(in srgb,var(--primary) 45%,var(--border))">' +
+          '<div class="feed-head">' +
+            '<span class="feed-title"><span class="tag tag-primary">P1 栅栏桶</span><strong>' + esc(maskProjectName(b.project_title, j)) + ' (' + b.completed_count + ' 条回执)</strong></span>' +
+            '<span class="tag tag-primary">' + fmtDur(b.remaining_sec) + ' 后呈报</span>' +
           '</div>' +
-          '<div class="mbar-track"><div class="mbar-fill" style="width:' + Math.max(6, pct) + '%;background:var(--primary)"></div></div>' +
+          '<div class="feed-desc">等待全项目活跃归零并静默满 90s，将压缩为 1 封高信噪比简报呈报 ' + esc(b.ceo_title) + '</div>' +
+          '<div class="bar-track" style="margin-top:3px"><div class="bar-fill" style="width:' + Math.max(8, pct) + '%;background:var(--primary)"></div></div>' +
         '</div>';
       }
       stEl.innerHTML = sHtml;
+    } else {
+      stSub.textContent = '零积压 · WAL 实时监听';
+      var hubUrl = s.watchdog && s.watchdog.hub_thread_url;
+      var pid = s.watchdog && s.watchdog.daemon_pid;
+      var ledgers = (s.recent_ledger || []).slice(0, 3);
+      var lHtml =
+        '<div class="kernel-banner">' +
+          '<span><strong style="color:var(--success)">● 收发室零积压</strong>' + (pid ? (' · PID ' + pid) : '') + '</span>' +
+          (hubUrl ? '<a href="' + esc(hubUrl) + '" style="color:var(--primary);font-weight:700">🏛️ 汐衍收发秘书 ↗</a>' : '<span class="sec-sub">kqueue 就绪</span>') +
+        '</div>';
+      for (var lg = 0; lg < ledgers.length; lg++) {
+        var lr = ledgers[lg];
+        var lane = String(lr.lane || '');
+        var lBadge = lane.indexOf('P1') === 0 ? '<span class="tag tag-primary">P1 合批</span>'
+          : (lane.indexOf('P0') === 0 ? '<span class="tag tag-warn">P0 自愈</span>' : '<span class="tag tag-neutral">P2 降噪</span>');
+        var tStr = String(lr.logged_at || '').slice(11, 19);
+        lHtml += '<div class="feed-item static">' +
+          '<div class="feed-head">' +
+            '<span class="feed-title">' + lBadge + '<strong>' + esc(maskProjectName(lr.project || '全局', lg)) + '</strong></span>' +
+            '<span class="sec-sub">' + esc(tStr) + '</span>' +
+          '</div>' +
+          '<div class="feed-desc">' + esc(maskThreadTitle(lr.thread_title || lr.batch_id || lr.event || '已完成内核三车道审计', lg)) + '</div>' +
+        '</div>';
+      }
+      stEl.innerHTML = lHtml;
     }
 
     var comps = (s.recent_completed || []).slice(0, 3);
     var cEl = document.getElementById('completedFeed');
     if (!comps.length) {
-      cEl.innerHTML = '<div class="empty-state">暂无近期收口记录</div>';
+      cEl.innerHTML = '<div class="empty-box">暂无近期收口记录</div>';
     } else {
       var cHtml = '';
       for (var m = 0; m < comps.length; m++) {
         var c = comps[m];
-        cHtml += '<div class="feed-card" data-inspect-comp="' + m + '">' +
-          '<div class="feed-top">' +
-            '<span><span class="tag tag-ok">' + esc(maskProjectName(c.project_title, m + 3)) + '</span> <strong>' + esc(maskText(c.thread_title)) + '</strong></span>' +
-            '<span class="sec-sub">' + esc(c.completed_str) + ' · ' + esc(c.duration_str) + '</span>' +
+        cHtml += '<div class="feed-item" data-inspect-comp="' + m + '">' +
+          '<div class="feed-head">' +
+            '<span class="feed-title"><span class="tag tag-ok">' + esc(maskProjectName(c.project_title, m + 3)) + '</span><strong>' + esc(maskThreadTitle(c.thread_title, m + 3)) + '</strong></span>' +
+            '<span class="sec-sub">' + esc(c.duration_str) + '</span>' +
           '</div>' +
-          '<div class="feed-body">' + esc(maskText(c.digest)) + '</div>' +
+          '<div class="feed-desc">' + esc(maskDigest(c.digest, m)) + '</div>' +
         '</div>';
       }
       cEl.innerHTML = cHtml;
@@ -1454,23 +2658,26 @@
       for (var n = 0; n < cCards.length; n++) {
         cCards[n].addEventListener('click', function() {
           var item = comps[Number(this.getAttribute('data-inspect-comp'))];
-          openInspectorGeneric(
-            maskProjectName(item.project_title, 3),
-            maskText(item.thread_title),
-            item.url,
-            [
+          openInspector({
+            badge: maskProjectName(item.project_title, 3),
+            title: maskThreadTitle(item.thread_title, 3),
+            url: item.url,
+            kvs: [
               ['完结时间', item.completed_str],
               ['执行耗时', item.duration_str],
               ['触发来源', item.origin],
-              ['轮次序号', '#' + item.ordinal]
+              ['执行轮次', '#' + item.ordinal]
             ],
-            maskText(item.digest)
-          );
+            body: maskDigest(item.digest, 1)
+          });
         });
       }
     }
   }
 
+  /* =====================================================================
+     VIEW 2: 33-Project DaYan Cluster Matrix
+     ===================================================================== */
   function renderProjectsMatrix(s) {
     var list = s.projects || [];
     var q = (ui.matrixQuery || '').toLowerCase().trim();
@@ -1482,43 +2689,46 @@
       if (f === 'running' && !(p.running_count > 0 || p.ceo_status === 'running')) continue;
       if (f === 'staged' && !(p.staged_items_count > 0)) continue;
       if (f === 'failed' && !(p.failed_runs_24h > 0)) continue;
-      var dispName = maskProjectName(p.title, i);
+      if (f === 'cron' && !(p.scheduled_count > 0)) continue;
+      var dName = maskProjectName(p.title, i);
       if (q) {
-        var hay = (dispName + ' ' + (p.ceo_title || '') + ' ' + (p.latest_summary || '')).toLowerCase();
+        var hay = (dName + ' ' + (p.ceo_title || '') + ' ' + (p.latest_summary || '')).toLowerCase();
         if (hay.indexOf(q) === -1) continue;
       }
-      matched.push({ raw: p, idx: i, dispName: dispName });
+      matched.push({ raw: p, idx: i, dispName: dName });
     }
 
-    document.getElementById('matrixCountSub').textContent = '展示 ' + matched.length + ' / ' + list.length + ' 个自治项目集群';
+    document.getElementById('matrixCountSub').textContent = '展示 ' + matched.length + ' / ' + list.length + ' 个自治集群';
     var grid = document.getElementById('matrixGrid');
     if (!matched.length) {
-      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">没有匹配当前筛选条件的集群</div>';
+      grid.innerHTML = '<div class="empty-box" style="grid-column:1/-1">没有匹配当前筛选条件的项目集群</div>';
       return;
     }
 
     var html = '';
     for (var j = 0; j < matched.length; j++) {
       var pr = matched[j].raw;
-      var dName = matched[j].dispName;
+      var dn = matched[j].dispName;
       var activeTot = pr.running_count + (pr.ceo_status === 'running' ? 1 : 0);
-      var badge = activeTot > 0
-        ? '<span class="tag tag-primary">在跑 ' + activeTot + '</span>'
+      var statusBadge = activeTot > 0
+        ? '<span class="tag tag-primary">● 在跑 ' + activeTot + '</span>'
         : (pr.staged_items_count > 0
             ? '<span class="tag tag-warn">待汇流 ' + pr.staged_items_count + '</span>'
             : '<span class="tag tag-neutral">' + esc(pr.last_active_str) + '</span>');
+      var ceoTxt = ui.privacyMask ? ('⭐ ' + dn.split(' · ')[0] + '｜大衍') : (pr.ceo_title || '未绑定大衍');
 
-      var ceoTxt = ui.privacyMask ? ('⭐ ' + dName.split(' · ')[0] + '｜大衍') : (pr.ceo_title || '未绑大衍');
-      html += '<div class="feed-card" data-inspect-proj="' + j + '">' +
-        '<div class="feed-top">' +
-          '<strong style="font-size:13px">' + esc(dName) + '</strong>' +
-          badge +
+      html += '<div class="proj-card" data-inspect-proj="' + j + '">' +
+        '<div class="feed-head">' +
+          '<strong style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(dn) + '</strong>' +
+          statusBadge +
         '</div>' +
-        '<div style="font-size:11px;font-family:var(--font-mono);color:var(--muted-foreground)">' +
-          esc(ceoTxt) + ' · 容器 ' + pr.thread_count + ' · 脉冲 ' + pr.scheduled_count +
-          (pr.failed_runs_24h ? ' · <span style="color:var(--destructive)">24h断连 ' + pr.failed_runs_24h + '</span>' : '') +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;font-family:var(--font-mono);color:var(--muted-foreground)">' +
+          '<span>' + esc(ceoTxt) + '</span>' +
+          '<span>· 容器 ' + pr.thread_count + '</span>' +
+          (pr.completed_runs_24h ? '<span style="color:var(--success)">· 24h完结 ' + pr.completed_runs_24h + '</span>' : '') +
+          (pr.failed_runs_24h ? '<span style="color:var(--destructive)">· 异常 ' + pr.failed_runs_24h + '</span>' : '') +
         '</div>' +
-        '<div class="feed-body">' + esc(maskText(pr.latest_summary || ('最新活跃专线：' + (pr.latest_thread_title || '待命')))) + '</div>' +
+        '<div class="feed-desc">' + esc(maskDigest(pr.latest_summary || ('最新活跃专线：' + (pr.latest_thread_title || '待命')), j)) + '</div>' +
       '</div>';
     }
     grid.innerHTML = html;
@@ -1528,33 +2738,52 @@
       cards[c].addEventListener('click', function() {
         var m = matched[Number(this.getAttribute('data-inspect-proj'))];
         var pr = m.raw;
-        openInspectorGeneric(
-          m.dispName,
-          ui.privacyMask ? ('⭐ ' + m.dispName.split(' · ')[0] + '｜大衍') : (pr.ceo_title || m.dispName),
-          pr.ceo_url,
-          [
-            ['持久业务容器数', String(pr.thread_count)],
-            ['当前并行运行', String(pr.running_count)],
-            ['24h 完结轮次', String(pr.completed_runs_24h)],
+        openInspector({
+          badge: m.dispName,
+          title: ui.privacyMask ? ('⭐ ' + m.dispName.split(' · ')[0] + '｜大衍') : (pr.ceo_title || m.dispName),
+          url: pr.ceo_url,
+          kvs: [
+            ['持久业务容器', String(pr.thread_count) + ' 条'],
+            ['当前并行运行', String(pr.running_count) + ' 条'],
+            ['24h 自主完结', String(pr.completed_runs_24h) + ' 轮'],
             ['绑定定时脉冲', String(pr.scheduled_count) + ' 条'],
+            ['最近活跃时间', pr.last_active_str],
             ['工作区根路径', maskText(pr.workspace_root)]
           ],
-          maskText(pr.latest_summary || '该集群由大衍主控统一调度，写域硬隔离生效中。')
-        );
+          body: maskDigest(pr.latest_summary || '该集群由大衍主控统一调度，写域硬隔离生效中。', m.idx)
+        });
       });
     }
   }
 
+  /* =====================================================================
+     VIEW 3: Self-Heal Audit & Cron / Webhook Pulses
+     ===================================================================== */
   function renderAuditView(s) {
     var errEl = document.getElementById('auditErrList');
     var cronEl = document.getElementById('auditCronList');
+    var filterBar = document.getElementById('auditFilterBar');
     errEl.classList.toggle('hidden', ui.auditSub !== 'err');
+    filterBar.classList.toggle('hidden', ui.auditSub !== 'err');
     cronEl.classList.toggle('hidden', ui.auditSub !== 'cron');
 
+    document.getElementById('subTabErr').classList.toggle('active', ui.auditSub === 'err');
+    document.getElementById('subTabCron').classList.toggle('active', ui.auditSub === 'cron');
+
+    var efBtns = filterBar.querySelectorAll('[data-efilter]');
+    for (var eb = 0; eb < efBtns.length; eb++) {
+      efBtns[eb].classList.toggle('active', efBtns[eb].getAttribute('data-efilter') === ui.auditFilter);
+    }
+
     if (ui.auditSub === 'err') {
-      var fails = s.recent_failures || [];
+      var fails = (s.recent_failures || []).filter(function(f) {
+        if (ui.auditFilter === 'transient') return f.category === 'transient';
+        if (ui.auditFilter === 'fatal') return f.category === 'fatal';
+        if (ui.auditFilter === 'recovered') return !!f.recovered_after;
+        return true;
+      });
       if (!fails.length) {
-        errEl.innerHTML = '<div class="empty-state">零异常断连记录</div>';
+        errEl.innerHTML = '<div class="empty-box">当前筛选条件下零异常断连记录</div>';
       } else {
         var html = '';
         for (var i = 0; i < fails.length; i++) {
@@ -1563,15 +2792,15 @@
             ? '<span class="tag tag-warn">瞬态可自愈 · ' + esc(f.code) + '</span>'
             : '<span class="tag tag-err">禁重试拦截 · ' + esc(f.code) + '</span>';
           var rTag = f.recovered_after
-            ? '<span class="tag tag-ok">已恢复 (' + esc(f.current_thread_status) + ')</span>'
-            : '<span class="tag tag-neutral">停留在 ' + esc(f.current_thread_status) + '</span>';
-          html += '<div class="feed-card" data-inspect-fail="' + i + '">' +
-            '<div class="feed-top">' +
-              '<span><strong>[' + esc(maskProjectName(f.project_title, i)) + ']</strong> ' + esc(maskText(f.thread_title)) + '</span>' +
-              '<span style="display:flex;gap:5px">' + cTag + rTag + '</span>' +
+            ? '<span class="tag tag-ok">✓ 已恢复 (' + esc(f.current_thread_status) + ')</span>'
+            : '<span class="tag tag-neutral">' + esc(f.current_thread_status) + '</span>';
+          html += '<div class="feed-item" data-inspect-fail="' + i + '">' +
+            '<div class="feed-head">' +
+              '<span class="feed-title"><strong>[' + esc(maskProjectName(f.project_title, i)) + ']</strong> ' + esc(maskThreadTitle(f.thread_title, i)) + '</span>' +
+              '<span style="display:flex;gap:5px;flex-shrink:0">' + cTag + rTag + '</span>' +
             '</div>' +
-            '<div class="feed-body" style="color:var(--foreground);font-family:var(--font-mono)">' + esc(maskText(f.message)) + '</div>' +
-            '<div class="feed-body">' + esc(f.occurred_str) + ' · 已跑 ' + esc(f.duration_str) + ' ｜ 诊断：' + esc(f.diagnosis) + '</div>' +
+            '<div class="feed-desc" style="color:var(--foreground);font-family:var(--font-mono)">' + esc(maskText(f.message)) + '</div>' +
+            '<div class="feed-desc">' + esc(f.occurred_str) + ' · 中断前运行 ' + esc(f.duration_str) + ' ｜ 自治诊断：' + esc(f.diagnosis) + '</div>' +
           '</div>';
         }
         errEl.innerHTML = html;
@@ -1579,18 +2808,18 @@
         for (var k = 0; k < fCards.length; k++) {
           fCards[k].addEventListener('click', function() {
             var f = fails[Number(this.getAttribute('data-inspect-fail'))];
-            openInspectorGeneric(
-              maskProjectName(f.project_title, 1),
-              maskText(f.thread_title),
-              f.url,
-              [
+            openInspector({
+              badge: maskProjectName(f.project_title, 1),
+              title: maskThreadTitle(f.thread_title, 1),
+              url: f.url,
+              kvs: [
                 ['发生时间', f.occurred_str],
-                ['中断前已运行', f.duration_str],
+                ['中断前运行', f.duration_str],
                 ['错误分类码', f.category + ' / ' + f.code],
-                ['后续状态', f.recovered_after ? ('已恢复 (' + f.current_thread_status + ')') : f.current_thread_status]
+                ['恢复状态', f.recovered_after ? ('已恢复 (' + f.current_thread_status + ')') : f.current_thread_status]
               ],
-              '报错原文：' + maskText(f.message) + '\n\n自治诊断：' + f.diagnosis
-            );
+              body: '报错原文：\n' + maskText(f.message) + '\n\n自治诊断建议：\n' + f.diagnosis
+            });
           });
         }
       }
@@ -1599,20 +2828,26 @@
       var sHtml = '';
       for (var j = 0; j < scheds.length; j++) {
         var st = scheds[j];
-        sHtml += '<div class="feed-card">' +
-          '<div class="feed-top">' +
-            '<span><span class="tag ' + (st.enabled ? 'tag-ok' : 'tag-neutral') + '">' + (st.enabled ? '在线' : '暂停') + '</span> <strong>' + esc(maskText(st.title)) + '</strong></span>' +
+        var isWh = st.schedule_type === 'webhook';
+        sHtml += '<div class="feed-item static">' +
+          '<div class="feed-head">' +
+            '<span class="feed-title">' +
+              '<span class="tag ' + (isWh ? 'tag-accent' : (st.enabled ? 'tag-ok' : 'tag-neutral')) + '">' + (isWh ? 'WEBHOOK 0轮询' : (st.enabled ? '在线' : '暂停')) + '</span>' +
+              '<strong>' + esc(maskText(st.title)) + '</strong>' +
+            '</span>' +
             '<span class="tag ' + (st.last_run_status === 'succeeded' ? 'tag-ok' : (st.last_run_status === 'failed' ? 'tag-err' : 'tag-neutral')) + '">' + esc(st.schedule_desc) + ' · ' + esc(st.last_run_status) + '</span>' +
           '</div>' +
-          '<div class="feed-body">所属集群：' + esc(maskProjectName(st.project_title, j)) + ' · 累计触发 ' + st.run_count + ' 次 · 上次执行 ' + esc(st.last_run_str) + '</div>' +
+          '<div class="feed-desc">归属集群：' + esc(maskProjectName(st.project_title, j)) + ' · 累计触发 ' + st.run_count + ' 次 · 上次执行 ' + esc(st.last_run_str) + '</div>' +
         '</div>';
       }
-      cronEl.innerHTML = sHtml || '<div class="empty-state">暂无调度任务</div>';
+      cronEl.innerHTML = sHtml || '<div class="empty-box">暂无定时调度任务</div>';
     }
   }
 
-  // VIEW 4: 对外宣传文案包（自动带入真机实测指标，一键复制）
-  function renderPromoDeck(s) {
+  /* =====================================================================
+     VIEW 4: ✦ Promo & Recording Studio (Director Deck + Live Copywriting)
+     ===================================================================== */
+  function renderPromoStudio(s) {
     var k = s.kpis || {};
     var trend = s.daily_trend || [];
     var cSum = 0, fSum = 0;
@@ -1620,9 +2855,10 @@
     var rate = (cSum + fSum) > 0 ? ((cSum / (cSum + fSum)) * 100).toFixed(1) : '95.6';
     var pCount = k.ceo_bound_projects || 32;
 
-    var copies = [
+    var decks = [
       {
-        tag: 'X (Twitter) / 蓝V深度架构长推（Write in Public 爆款模板）',
+        tab: 'X / Twitter 爆款深度长推',
+        badge: 'Write in Public',
         body:
 '把 ' + pCount + ' 个项目的 AI 编程助手跑成「7×24 自治公司」后，我砍掉了所有定时轮询。\n\n' +
 '绝大多数 Multi-Agent 编排死在三件事上：\n' +
@@ -1632,169 +2868,243 @@
 '今天刚把「大衍 × 汐衍」双层自治架构拼上最后一块拼图：\n' +
 '• ⭐ 大衍（战略主控）：硬门禁锁定只派发不下场，冲刺/稳态/巡航三档自适应脉冲；\n' +
 '• 🛡️ 汐衍（kqueue 内核收发室）：直接挂载 SQLite WAL 内核事件，平时 0% CPU、0 Token 休眠，故障落盘 <0.4ms 唤醒；\n' +
-'• 🔧 20s 断流静默自愈 + 5m≥3线全局断网熔断防风暴；\n' +
+'• ⚡ 20s 断流静默自愈 + 5m≥3线全局断网熔断防风暴；\n' +
 '• 📬 All-Settled 90s 栅栏：同项目多条并行专线全部收口后，自动蒸馏成 1 封高密度简报呈报大衍。\n\n' +
 '过去 7 天真机实测：纳管 ' + pCount + ' 个项目集群、自主完结 ' + cSum + ' 轮交付、稳态成功率 ' + rate + '%、常态轮询消耗 0 Token。\n' +
 '一人公司的终局不是自己当客服盯 Agent，而是给 AI 建一套带内核自愈的治理秩序。'
       },
       {
-        tag: '小红书 / 视频号 / B站 60秒录屏口播分镜脚本',
+        tab: '小红书 / 视频号 60s 口播脚本',
+        badge: '配合上方 4 镜头按钮直接录屏',
         body:
-'【00:00-00:05 黄金钩子】（画面：打开本总控台，切开「宣传脱敏」，鼠标划过聚光灯卡片）\n' +
-'“一个人同时推进 ' + pCount + ' 个项目还不爆肝？今天给你们看一眼我跑在本机的 AI 自治总控台——大衍系统。”\n\n' +
-'【00:05-00:25 痛点反差】（画面：点击拓扑图上的「⭐ 大衍集群」与「汐衍 kqueue 收发室」）\n' +
-'“普通人用 Agent 是人盯机器，断线了得手动点重试；而在这套架构里，每个项目都有一位不下场写代码的『大衍 CEO』，底下挂着零轮询的内核级『汐衍收发室』，平时 0 CPU、0 Token 消耗。”\n\n' +
-'【00:25-00:45 高光交互演示】（画面：点击右上角「▶ 演练断流自愈」与「▶ 演练栅栏汇流」，展示光束回环动画）\n' +
-'“看这个拓扑光束：当一条跑了 22 分钟的专线遇到上游超时断流，收发室 1 毫秒内捕获，20 秒冷却校验后自动唤醒续跑，根本不用吵醒 CEO；等 3 条并行专线全部跑完，90 秒栅栏自动把成果压缩成一封简报呈报大衍接力下一棒！”\n\n' +
-'【00:45-01:00 数据收尾】（画面：悬停划过 7 日贝塞尔吞吐曲线，展示 ' + cSum + ' 轮完结与 ' + rate + '% 成功率）\n' +
-'“7 天自动跑完 ' + cSum + ' 轮任务，真正把单向派活变成了双向自进化闭环。”'
+'【00:00-00:10 黄金钩子】（点上方 SHOT 01：开启脱敏全景总览）\n' +
+'“一个人同时推进 ' + pCount + ' 个项目还不爆肝？今天给你们看一眼我跑在本机的 AI 自治总控台——大衍 × 汐衍系统。”\n\n' +
+'【00:10-00:28 核心黑科技】（点上方 SHOT 02：触发断流自愈光束动画）\n' +
+'“普通人用 Agent 遇到 15 分钟超时断流，没人盯着点 Retry 就直接停摆；看这个神经拓扑光束——汐衍收发室直接挂载 macOS kqueue 内核事件，不到 1 毫秒捕获断流，冷却 20 秒校验后自动续跑，全程零打扰 CEO，平时更是 0% CPU、0 Token 轮询！”\n\n' +
+'【00:28-00:46 高光闭环】（点上方 SHOT 03：演示 90s 栅栏合批）\n' +
+'“再看多条专线同时干活时怎么防刷屏：先跑完的回执会被 90 秒 All-Settled 栅栏拦截蓄水，等全项目并行专线全部收口，才自动蒸馏成一封高密度简报呈报给『⭐ 大衍主控』无缝接力下一棒！”\n\n' +
+'【00:46-01:00 硬核收尾】（点上方 SHOT 04 或悬停 7 日曲线与联动环形图）\n' +
+'“如果上游全局断网，5 分钟熔断盾一键防雪崩。过去 7 天真机自主跑完 ' + cSum + ' 轮交付，稳态成功率 ' + rate + '%——这才是真正带内核自愈的多智能体操作系统。”'
       },
       {
-        tag: 'GitHub README / 产品官网 Hero 一句话金句卡',
+        tab: '公众号 / 技术专栏架构摘要',
+        badge: 'Engineering Deep-Dive',
         body:
-'大衍 × 汐衍（DaYan × XiYan Autonomous Agent OS）\n' +
-'「执简驭繁，主控不下场；内核级 kqueue 纳秒感知，断流 20s 静默自愈，百线收口一纸呈报。」\n' +
-'— ' + pCount + ' Active AI CEOs · ' + cSum + ' Weekly Autonomous Runs · <0.4ms WAL Event Latency · 0 Idle Polling Tokens'
+'标题建议：《砍掉所有轮询 Cron：我是如何用 kqueue + SQLite WAL 打造 ' + pCount + ' 项目 0 Token 自治多智能体中台的》\n\n' +
+'核心架构三原则：\n' +
+'1. 战略与执行物理隔离（大衍模式）：主控会话仅做规划、验收与派发，写域强制隔离至独立 Git Worktree，彻底消灭上下文腐化。\n' +
+'2. 内核事件替代盲目轮询（汐衍收发室）：macOS launchd 常驻轻量守护进程监听 statev2.sqlite-wal 的 VNODE 写入事件，以 <0.4ms 延迟实现三车道分流（P0 自愈熔断 / P1 90s 栅栏合批 / P2 静默防循环）。\n' +
+'3. 零信任无状态投递（HMAC Webhook）：所有跨线程唤醒经 HMAC-SHA256 验签 + freshSession 无状态秘书二次校验状态锁后投递，单线程最多自愈 1 次、全局 5 分钟 ≥3 线程异常立即熔断。\n\n' +
+'真机运行成绩单：' + pCount + ' 个自治集群 · 7 日 ' + cSum + ' 轮自主完结 · ' + rate + '% 稳态成功率 · 0 Idle Polling Tokens。'
+      },
+      {
+        tab: 'GitHub README / 官网 Hero 金句',
+        badge: 'Hero Tagline',
+        body:
+'大衍 × 汐衍（DaYan × XiYan · Kernel-Driven Autonomous Agent OS）\n\n' +
+'「执简驭繁，主控不下场；内核级 kqueue 纳秒感知，断流 20s 静默自愈，百线收口一纸呈报。」\n\n' +
+'— ' + pCount + ' Autonomous AI CEOs · ' + cSum + ' Weekly Runs (' + rate + '% Success) · <0.4ms WAL Event Latency · 0 Idle Polling Tokens'
       }
     ];
 
-    var el = document.getElementById('promoDeck');
-    var html = '';
-    for (var c = 0; c < copies.length; c++) {
-      html += '<div class="promo-card">' +
-        '<div class="feed-top">' +
-          '<strong style="color:var(--primary)">' + esc(copies[c].tag) + '</strong>' +
-          '<button class="glass-btn" data-copy-idx="' + c + '">复制完整文案</button>' +
-        '</div>' +
-        '<pre class="promo-pre">' + esc(copies[c].body) + '</pre>' +
-      '</div>';
+    var tabsEl = document.getElementById('promoTabs');
+    var tHtml = '';
+    for (var t = 0; t < decks.length; t++) {
+      tHtml += '<button class="pill-btn' + (ui.promoIdx === t ? ' active' : '') + '" data-promo-tab="' + t + '">' + esc(decks[t].tab) + '</button>';
     }
-    el.innerHTML = html;
+    tabsEl.innerHTML = tHtml;
 
-    var btns = el.querySelectorAll('[data-copy-idx]');
-    for (var b = 0; b < btns.length; b++) {
-      btns[b].addEventListener('click', function() {
-        var btn = this;
-        var txt = copies[Number(btn.getAttribute('data-copy-idx'))].body;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt);
-        }
-        var old = btn.textContent;
-        btn.textContent = '✓ 已复制到剪贴板';
-        btn.classList.add('active');
-        setTimeout(function() { btn.textContent = old; btn.classList.remove('active'); }, 1600);
+    var cur = decks[ui.promoIdx] || decks[0];
+    document.getElementById('promoStage').innerHTML =
+      '<div class="feed-head">' +
+        '<span class="feed-title"><span class="tag tag-accent">' + esc(cur.badge) + '</span><strong>' + esc(cur.tab) + '</strong></span>' +
+        '<div style="display:flex;align-items:center;gap:6px">' +
+          '<span class="sec-sub">' + cur.body.length + ' 字</span>' +
+          '<button class="pill-btn active" id="btnCopyPromo">复制完整文案</button>' +
+        '</div>' +
+      '</div>' +
+      '<pre class="promo-pre">' + esc(cur.body) + '</pre>';
+
+    var ptBtns = tabsEl.querySelectorAll('[data-promo-tab]');
+    for (var p = 0; p < ptBtns.length; p++) {
+      ptBtns[p].addEventListener('click', function() {
+        ui.promoIdx = Number(this.getAttribute('data-promo-tab'));
+        renderPromoStudio(activeSnap());
       });
     }
-  }
-
-  // 侧滑深度透视抽屉
-  function openInspectorForRun(r, idx) {
-    var nowSec = Date.now() / 1000;
-    var elapsed = fmtDur(nowSec - (r.started_ts || nowSec));
-    var silent = fmtDur(nowSec - (r.last_activity_ts || nowSec));
-    openInspectorGeneric(
-      maskProjectName(r.project_title, idx),
-      maskText(r.thread_title),
-      r.url,
-      [
-        ['运行状态', '🟢 实时运行中 (#' + r.ordinal + ')'],
-        ['累计已跑时长', elapsed],
-        ['ACP 静默心跳', silent + ' / 15m00s 保护阈值'],
-        ['执行模型', r.model],
-        ['调度发起源', r.origin + (r.task_label ? (' · ' + r.task_label) : '')]
-      ],
-      '当前最新动作步骤：\n' + maskText(r.last_step)
-    );
-  }
-
-  function openInspectorGeneric(projTitle, threadTitle, url, kvList, bodyText) {
-    var wrap = document.getElementById('inspectorWrap');
-    var panel = document.getElementById('inspectorPanel');
-    var rowsHtml = '';
-    for (var i = 0; i < kvList.length; i++) {
-      rowsHtml += '<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:12px">' +
-        '<span style="color:var(--muted-foreground)">' + esc(kvList[i][0]) + '</span>' +
-        '<span style="font-family:var(--font-mono);font-weight:600;text-align:right">' + esc(kvList[i][1]) + '</span>' +
-      '</div>';
-    }
-    panel.innerHTML =
-      '<div style="display:flex;justify-content:space-between;align-items:center">' +
-        '<span class="tag tag-primary">' + esc(projTitle) + '</span>' +
-        '<button class="glass-btn" id="btnCloseDrawer">关闭 ✕</button>' +
-      '</div>' +
-      '<h3 style="margin:2px 0;font-size:16px;line-height:1.35">' + esc(threadTitle) + '</h3>' +
-      (url && url !== '#sim' ? '<a class="glass-btn active" href="' + esc(url) + '" style="justify-content:center;padding:8px">在 T3 Code 中直接跳转该会话 ↗</a>' : '') +
-      '<div>' + rowsHtml + '</div>' +
-      '<div class="promo-pre" style="font-size:11.5px">' + esc(bodyText) + '</div>';
-
-    wrap.classList.remove('hidden');
-    document.getElementById('btnCloseDrawer').addEventListener('click', function() {
-      wrap.classList.add('hidden');
+    document.getElementById('btnCopyPromo').addEventListener('click', function() {
+      copyText(cur.body, '✓ 已复制《' + cur.tab + '》到剪贴板');
     });
   }
 
-  // ⌘K 全局指令舱
+  /* =====================================================================
+     Spring Slide-Over Deep Inspector Drawer
+     ===================================================================== */
+  function openInspectorForRun(r, idx) {
+    var nowSec = Date.now() / 1000;
+    var elapsed = Math.max(0, nowSec - (r.started_ts || nowSec));
+    var silent = Math.max(0, nowSec - (r.last_activity_ts || nowSec));
+    var silentPct = Math.min(100, Math.round((silent / 900) * 100));
+    var mp = maskProjectName(r.project_title, idx);
+    openInspector({
+      badge: mp,
+      title: maskThreadTitle(r.thread_title, idx, mp),
+      url: r.url,
+      healthPct: silentPct,
+      healthText: '15m ACP 心跳静默度：' + fmtDur(silent) + ' / 15m00s (' + silentPct + '%)',
+      kvs: [
+        ['实时状态', '● 运行中 (#' + r.ordinal + ')'],
+        ['累计已跑时长', fmtDur(elapsed)],
+        ['执行模型', r.model],
+        ['调度发起源', r.origin + (r.task_label ? (' · ' + r.task_label) : '')]
+      ],
+      body: '当前最新工具/推理动作：\n' + maskText(r.last_step)
+    });
+  }
+
+  function openInspector(opts) {
+    var bd = document.getElementById('drawerBackdrop');
+    var sheet = document.getElementById('drawerSheet');
+    var kvHtml = '<div class="kv-grid">';
+    var kvs = opts.kvs || [];
+    for (var i = 0; i < kvs.length; i++) {
+      kvHtml += '<div class="kv-tile"><span class="kv-k">' + esc(kvs[i][0]) + '</span><span class="kv-v">' + esc(kvs[i][1]) + '</span></div>';
+    }
+    kvHtml += '</div>';
+
+    var healthHtml = '';
+    if (typeof opts.healthPct === 'number') {
+      var hCol = opts.healthPct >= 55 ? 'var(--destructive)' : (opts.healthPct >= 20 ? 'var(--warning)' : 'var(--success)');
+      healthHtml =
+        '<div class="kv-tile" style="gap:6px">' +
+          '<div style="display:flex;justify-content:space-between;font-size:11px;font-family:var(--font-mono)">' +
+            '<span>' + esc(opts.healthText) + '</span>' +
+            '<strong style="color:' + hCol + '">' + (100 - opts.healthPct) + '% 裕度</strong>' +
+          '</div>' +
+          '<div class="bar-track" style="height:6px"><div class="bar-fill" style="width:' + Math.max(4, opts.healthPct) + '%;background:' + hCol + '"></div></div>' +
+        '</div>';
+    }
+
+    var hasRealUrl = opts.url && opts.url !== '#sim';
+    sheet.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+        '<span class="tag tag-primary">' + esc(opts.badge) + '</span>' +
+        '<button class="pill-btn" id="btnCloseDrawer">关闭 ESC</button>' +
+      '</div>' +
+      '<h3 style="margin:0;font-size:16px;font-weight:800;line-height:1.35">' + esc(opts.title) + '</h3>' +
+      (hasRealUrl
+        ? '<div style="display:flex;gap:6px">' +
+            '<a class="pill-btn active" href="' + esc(opts.url) + '" style="flex:1;justify-content:center;height:32px">在 T3 Code 中跳转会话 ↗</a>' +
+            '<button class="pill-btn" id="btnCopyDeepLink" style="height:32px">复制深链</button>' +
+          '</div>'
+        : '') +
+      healthHtml +
+      kvHtml +
+      '<div class="promo-pre" style="font-size:11.5px;line-height:1.6">' + esc(opts.body) + '</div>';
+
+    bd.classList.add('open');
+    bd.setAttribute('aria-hidden', 'false');
+    document.getElementById('btnCloseDrawer').addEventListener('click', closeDrawer);
+    var cpy = document.getElementById('btnCopyDeepLink');
+    if (cpy) cpy.addEventListener('click', function() { copyText(opts.url, '✓ 已复制 T3 会话深链'); });
+  }
+
+  function closeDrawer() {
+    var bd = document.getElementById('drawerBackdrop');
+    bd.classList.remove('open');
+    bd.setAttribute('aria-hidden', 'true');
+  }
+
+  /* =====================================================================
+     ⌘K Command Palette (Full ↑/↓/Enter Keyboard Navigation)
+     ===================================================================== */
   function openCmdModal() {
     var ov = document.getElementById('cmdOverlay');
     var inp = document.getElementById('cmdInput');
-    ov.classList.remove('hidden');
+    ov.classList.add('open');
+    ov.setAttribute('aria-hidden', 'false');
     inp.value = '';
+    ui.cmdIndex = 0;
     renderCmdList('');
-    setTimeout(function() { inp.focus(); }, 20);
+    setTimeout(function() { inp.focus(); }, 25);
+  }
+
+  function closeCmdModal() {
+    var ov = document.getElementById('cmdOverlay');
+    ov.classList.remove('open');
+    ov.setAttribute('aria-hidden', 'true');
   }
 
   function renderCmdList(q) {
     var s = activeSnap();
     q = (q || '').toLowerCase().trim();
-    var entries = [
-      { label: '⚡ 动作：演练 15m 断流自愈全链路动画', sub: 'Interactive Demo', act: function() { startSim('heal'); } },
-      { label: '📬 动作：演练多专线 90s 栅栏合批呈报大衍', sub: 'Interactive Demo', act: function() { startSim('batch'); } },
-      { label: '🛡️ 开关：切换对外宣传脱敏模式 (Privacy Mask)', sub: 'Shortcut M', act: function() { togglePrivacy(); } },
-      { label: '✦ 视图：打开对外宣传文案与录屏口播脚本包', sub: 'Copywriting', act: function() { switchView('promo'); } }
+    var all = [
+      { label: '⚡ 演练：15m 断流自愈全链路动画', sub: 'Scenario', act: function() { setScenario('heal'); } },
+      { label: '📬 演练：多专线 90s 栅栏合批呈报大衍', sub: 'Scenario', act: function() { setScenario('batch'); } },
+      { label: '⛔ 演练：5m ≥3 线程全局断网熔断盾', sub: 'Scenario', act: function() { setScenario('outage'); } },
+      { label: '● 切回：真机实时 WAL 数据流', sub: 'Live', act: function() { setScenario('live'); } },
+      { label: '🛡️ 模式：切换对外宣传脱敏模式 (Privacy Mask)', sub: 'Shortcut M', act: function() { togglePrivacy(); } },
+      { label: '✦ 演播室：打开 60s 录屏导演台与文案包', sub: 'View 4', act: function() { switchView('promo'); } }
     ];
+    if (isStandalone) {
+      all.push({ label: '☀/☾ 外观：切换独立浏览器深/浅色主题', sub: 'Shortcut T', act: function() { toggleStandaloneTheme(); } });
+    }
     var projs = s.projects || [];
     for (var i = 0; i < projs.length; i++) {
       (function(p, idx) {
-        var dName = maskProjectName(p.title, idx);
-        entries.push({
-          label: '⭐ 集群：' + dName,
+        var dn = maskProjectName(p.title, idx);
+        all.push({
+          label: '⭐ 集群：' + dn,
           sub: '容器 ' + p.thread_count + (p.running_count ? (' · 在跑 ' + p.running_count) : ''),
           act: function() {
-            openInspectorGeneric(dName, p.ceo_title || dName, p.ceo_url, [['容器数', p.thread_count], ['在跑数', p.running_count]], maskText(p.latest_summary || ''));
+            openInspector({
+              badge: dn,
+              title: ui.privacyMask ? ('⭐ ' + dn.split(' · ')[0] + '｜大衍') : (p.ceo_title || dn),
+              url: p.ceo_url,
+              kvs: [['持久容器', p.thread_count], ['并行在跑', p.running_count], ['24h完结', p.completed_runs_24h], ['最近活跃', p.last_active_str]],
+              body: maskText(p.latest_summary || '该集群由大衍主控统一调度，写域硬隔离生效中。')
+            });
           }
         });
       })(projs[i], i);
     }
 
-    var out = '';
     var matched = [];
-    for (var j = 0; j < entries.length; j++) {
-      if (!q || (entries[j].label + ' ' + entries[j].sub).toLowerCase().indexOf(q) !== -1) {
-        matched.push(entries[j]);
-        if (matched.length >= 14) break;
+    for (var j = 0; j < all.length; j++) {
+      if (!q || (all[j].label + ' ' + all[j].sub).toLowerCase().indexOf(q) !== -1) {
+        matched.push(all[j]);
+        if (matched.length >= 12) break;
       }
     }
+    ui.cmdEntries = matched;
+    if (ui.cmdIndex >= matched.length) ui.cmdIndex = 0;
+
+    var out = '';
     for (var k = 0; k < matched.length; k++) {
-      out += '<div class="cmd-item" data-cmd-idx="' + k + '">' +
+      out += '<div class="cmd-item' + (k === ui.cmdIndex ? ' selected' : '') + '" data-cmd-idx="' + k + '">' +
         '<span>' + esc(matched[k].label) + '</span>' +
         '<span class="sec-sub">' + esc(matched[k].sub) + '</span>' +
       '</div>';
     }
-    var box = document.getElementById('cmdResults');
-    box.innerHTML = out || '<div class="empty-state">无匹配指令或集群</div>';
-    var items = box.querySelectorAll('[data-cmd-idx]');
+    var listEl = document.getElementById('cmdList');
+    listEl.innerHTML = out || '<div class="empty-box">未找到匹配的指令或集群</div>';
+
+    var items = listEl.querySelectorAll('[data-cmd-idx]');
     for (var m = 0; m < items.length; m++) {
       items[m].addEventListener('click', function() {
-        var fn = matched[Number(this.getAttribute('data-cmd-idx'))].act;
-        document.getElementById('cmdOverlay').classList.add('hidden');
+        var fn = ui.cmdEntries[Number(this.getAttribute('data-cmd-idx'))].act;
+        closeCmdModal();
         fn();
       });
     }
   }
 
+  /* =====================================================================
+     Navigation, Scenarios, Privacy & Theme Controllers
+     ===================================================================== */
   function switchView(v) {
     ui.activeView = v;
-    var btns = document.querySelectorAll('#mainTabs .seg-btn');
+    var btns = document.querySelectorAll('#mainTabs .seg-tab');
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle('active', btns[i].getAttribute('data-view') === v);
     }
@@ -1802,46 +3112,70 @@
     for (var j = 0; j < views.length; j++) {
       document.getElementById('view-' + views[j]).classList.toggle('hidden', views[j] !== v);
     }
+    positionTabGlider();
     renderAll();
   }
 
-  function togglePrivacy() {
-    ui.privacyMask = !ui.privacyMask;
+  function togglePrivacy(forceVal) {
+    ui.privacyMask = typeof forceVal === 'boolean' ? forceVal : !ui.privacyMask;
     var btn = document.getElementById('btnPrivacy');
     btn.classList.toggle('active', ui.privacyMask);
-    document.getElementById('privacyLabel').textContent = ui.privacyMask ? '宣传脱敏: 开' : '宣传脱敏: 关';
+    document.getElementById('privacyText').textContent = ui.privacyMask ? '脱敏中' : '脱敏演示';
+    showToast(ui.privacyMask ? '🛡️ 已开启对外宣传脱敏模式（路径/客户名已匿名化）' : '已切回本机真实项目名');
     renderAll();
   }
 
-  function startSim(mode) {
+  function toggleStandaloneTheme() {
+    if (!isStandalone) return;
+    var isLight = document.documentElement.classList.toggle('theme-light');
+    document.getElementById('themeIcon').textContent = isLight ? '☾' : '☀';
+    try { localStorage.setItem('dayan_dash_theme', isLight ? 'light' : 'dark'); } catch (e) {}
+    showToast(isLight ? '☀ 已切换至亮色画廊主题' : '☾ 已切换至曜石暗色主题');
+  }
+
+  function stopSimTimerOnly() {
     if (ui.simTimer) clearInterval(ui.simTimer);
-    ui.simMode = mode;
-    ui.simStep = 0;
-    switchView('overview');
-    document.getElementById('btnResetSim').classList.remove('hidden');
-    var simBtns = document.querySelectorAll('[data-sim]');
-    for (var i = 0; i < simBtns.length; i++) {
-      simBtns[i].classList.toggle('sim-active', simBtns[i].getAttribute('data-sim') === mode);
-    }
-    renderAll();
+    ui.simTimer = null;
+    ui.simPlaying = false;
+  }
+
+  function startSimAutoAdvance() {
+    stopSimTimerOnly();
+    if (!ui.simMode || ui.simMode === 'outage') return;
+    ui.simPlaying = true;
     ui.simTimer = setInterval(function() {
       if (ui.simStep < 2) {
         ui.simStep += 1;
         renderAll();
       } else {
-        clearInterval(ui.simTimer);
+        stopSimTimerOnly();
+        renderTopoHud(activeSnap());
       }
-    }, 2600);
+    }, 2800);
   }
 
-  function stopSim() {
-    if (ui.simTimer) clearInterval(ui.simTimer);
-    ui.simMode = null;
+  function setScenario(mode) {
+    stopSimTimerOnly();
+    ui.simMode = (mode === 'live') ? null : mode;
     ui.simStep = 0;
-    document.getElementById('btnResetSim').classList.add('hidden');
-    var simBtns = document.querySelectorAll('[data-sim]');
-    for (var i = 0; i < simBtns.length; i++) simBtns[i].classList.remove('sim-active');
-    renderAll();
+    var btns = document.querySelectorAll('#scenarioDock .sc-btn');
+    for (var i = 0; i < btns.length; i++) {
+      var m = btns[i].getAttribute('data-scenario');
+      btns[i].classList.toggle('active', m === mode);
+      btns[i].classList.toggle('sc-warn', m === mode && (mode === 'heal' || mode === 'batch'));
+      btns[i].classList.toggle('sc-err', m === mode && mode === 'outage');
+    }
+    if (ui.activeView !== 'overview') switchView('overview');
+    else renderAll();
+
+    if (ui.simMode && ui.simMode !== 'outage') {
+      startSimAutoAdvance();
+      showToast(mode === 'heal' ? '▶ 演练启动：15m 断流自愈 3 步闭环' : '▶ 演练启动：90s All-Settled 栅栏汇流');
+    } else if (ui.simMode === 'outage') {
+      showToast('⛔ 演练启动：5 分钟 ≥3 线程全局熔断盾');
+    } else {
+      showToast('● 已切回真机 WAL 实时遥测流');
+    }
   }
 
   function renderAll() {
@@ -1858,42 +3192,96 @@
     } else if (ui.activeView === 'failures') {
       renderAuditView(s);
     } else if (ui.activeView === 'promo') {
-      renderPromoDeck(s);
+      renderPromoStudio(s);
     }
     bindSpotlights();
+    ui.firstRender = false;
   }
 
-  // 事件绑定
-  var tabBtns = document.querySelectorAll('#mainTabs .seg-btn');
+  /* =====================================================================
+     Event Bindings & Global Keyboard Shortcuts
+     ===================================================================== */
+  var tabBtns = document.querySelectorAll('#mainTabs .seg-tab');
   for (var i = 0; i < tabBtns.length; i++) {
     tabBtns[i].addEventListener('click', function() { switchView(this.getAttribute('data-view')); });
   }
-  var simBtns = document.querySelectorAll('[data-sim]');
-  for (var sIdx = 0; sIdx < simBtns.length; sIdx++) {
-    simBtns[sIdx].addEventListener('click', function() { startSim(this.getAttribute('data-sim')); });
+  var scBtns = document.querySelectorAll('#scenarioDock .sc-btn');
+  for (var si = 0; si < scBtns.length; si++) {
+    scBtns[si].addEventListener('click', function() { setScenario(this.getAttribute('data-scenario')); });
   }
-  document.getElementById('btnResetSim').addEventListener('click', stopSim);
-  document.getElementById('btnPrivacy').addEventListener('click', togglePrivacy);
-  document.getElementById('btnCmdK').addEventListener('click', openCmdModal);
 
-  document.getElementById('cmdOverlay').addEventListener('click', function(e) {
-    if (e.target === this) this.classList.add('hidden');
+  document.getElementById('btnPrivacy').addEventListener('click', function() { togglePrivacy(); });
+  document.getElementById('btnCmdK').addEventListener('click', openCmdModal);
+  document.getElementById('btnTheme').addEventListener('click', toggleStandaloneTheme);
+
+  document.getElementById('legComp').addEventListener('click', function() {
+    ui.showCompSeries = !ui.showCompSeries;
+    if (!ui.showCompSeries && !ui.showFailSeries) ui.showFailSeries = true;
+    renderSplineChart(activeSnap());
   });
-  document.getElementById('inspectorWrap').addEventListener('click', function(e) {
-    if (e.target === this) this.classList.add('hidden');
+  document.getElementById('legFail').addEventListener('click', function() {
+    ui.showFailSeries = !ui.showFailSeries;
+    if (!ui.showCompSeries && !ui.showFailSeries) ui.showCompSeries = true;
+    renderSplineChart(activeSnap());
   });
-  document.getElementById('cmdInput').addEventListener('input', function() { renderCmdList(this.value); });
+
+  /* Promo Studio 4-Shot Interactive Director */
+  var shotBtns = document.querySelectorAll('[data-shot]');
+  for (var sh = 0; sh < shotBtns.length; sh++) {
+    shotBtns[sh].addEventListener('click', function() {
+      var shot = this.getAttribute('data-shot');
+      if (!ui.privacyMask) togglePrivacy(true);
+      if (shot === 'hook') { setScenario('live'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+      else if (shot === 'heal') { setScenario('heal'); }
+      else if (shot === 'batch') { setScenario('batch'); }
+      else if (shot === 'outage') { setScenario('outage'); }
+    });
+  }
+
+  document.getElementById('cmdOverlay').addEventListener('click', function(e) { if (e.target === this) closeCmdModal(); });
+  document.getElementById('drawerBackdrop').addEventListener('click', function(e) { if (e.target === this) closeDrawer(); });
+  document.getElementById('cmdInput').addEventListener('input', function() { ui.cmdIndex = 0; renderCmdList(this.value); });
 
   document.addEventListener('keydown', function(e) {
+    var cmdOpen = document.getElementById('cmdOverlay').classList.contains('open');
+    if (cmdOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        ui.cmdIndex = (ui.cmdIndex + 1) % Math.max(1, ui.cmdEntries.length);
+        renderCmdList(document.getElementById('cmdInput').value);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        ui.cmdIndex = (ui.cmdIndex - 1 + Math.max(1, ui.cmdEntries.length)) % Math.max(1, ui.cmdEntries.length);
+        renderCmdList(document.getElementById('cmdInput').value);
+      } else if (e.key === 'Enter' && ui.cmdEntries[ui.cmdIndex]) {
+        e.preventDefault();
+        var fn = ui.cmdEntries[ui.cmdIndex].act;
+        closeCmdModal();
+        fn();
+      } else if (e.key === 'Escape') {
+        closeCmdModal();
+      }
+      return;
+    }
+
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openCmdModal();
     } else if (e.key === 'Escape') {
-      document.getElementById('cmdOverlay').classList.add('hidden');
-      document.getElementById('inspectorWrap').classList.add('hidden');
-    } else if (e.key.toLowerCase() === 'm' && document.activeElement.tagName !== 'INPUT') {
+      closeDrawer();
+    } else if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+      return;
+    } else if (e.key === '/') {
+      e.preventDefault();
+      openCmdModal();
+    } else if (e.key.toLowerCase() === 'm') {
       togglePrivacy();
-    }
+    } else if (e.key.toLowerCase() === 't' && isStandalone) {
+      toggleStandaloneTheme();
+    } else if (e.key === '1') { switchView('overview'); }
+    else if (e.key === '2') { switchView('projects'); }
+    else if (e.key === '3') { switchView('failures'); }
+    else if (e.key === '4') { switchView('promo'); }
   });
 
   var mfBtns = document.querySelectorAll('[data-mfilter]');
@@ -1909,19 +3297,22 @@
     renderProjectsMatrix(activeSnap());
   });
 
-  document.getElementById('subTabErr').addEventListener('click', function() {
-    ui.auditSub = 'err';
-    this.classList.add('active');
-    document.getElementById('subTabCron').classList.remove('active');
-    renderAuditView(activeSnap());
-  });
-  document.getElementById('subTabCron').addEventListener('click', function() {
-    ui.auditSub = 'cron';
-    this.classList.add('active');
-    document.getElementById('subTabErr').classList.remove('active');
-    renderAuditView(activeSnap());
+  document.getElementById('subTabErr').addEventListener('click', function() { ui.auditSub = 'err'; renderAuditView(activeSnap()); });
+  document.getElementById('subTabCron').addEventListener('click', function() { ui.auditSub = 'cron'; renderAuditView(activeSnap()); });
+  var efBtns = document.querySelectorAll('[data-efilter]');
+  for (var ef = 0; ef < efBtns.length; ef++) {
+    efBtns[ef].addEventListener('click', function() {
+      ui.auditFilter = this.getAttribute('data-efilter');
+      renderAuditView(activeSnap());
+    });
+  }
+
+  window.addEventListener('resize', function() {
+    positionTabGlider();
+    if (ui.activeView === 'overview') renderSplineChart(activeSnap());
   });
 
+  /* Zero-Server Live Snapshot Receiver */
   window.__onT3Snapshot = function(newSnap) {
     if (!newSnap) return;
     ui.rawSnap = newSnap;
@@ -1929,15 +3320,17 @@
   };
 
   renderAll();
+  requestAnimationFrame(positionTabGlider);
 
+  /* Smooth 1s Worker Heartbeat Tick */
   setInterval(function() {
     if (ui.activeView === 'overview') {
       var s = activeSnap();
       renderWorkers(s);
-      renderHeaderAndKpis(s);
     }
   }, 1000);
 
+  /* Zero-Server 2s Live Script Polling when opened directly via file:// */
   if (window.location.protocol === 'file:') {
     setInterval(function() {
       if (ui.simMode) return;

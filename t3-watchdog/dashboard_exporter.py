@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import math
 import os
 import sqlite3
 import time
@@ -82,6 +83,7 @@ def build_live_snapshot(
     recent_failures: List[Dict[str, Any]] = []
     scheduled_list: List[Dict[str, Any]] = []
     daily_trend: List[Dict[str, Any]] = []
+    hourly_pulse: List[Dict[str, Any]] = []
     error_taxonomy: Dict[str, int] = {
         "瞬态超时 / 15m断流": 0,
         "会话握手 / 启动失败": 0,
@@ -173,12 +175,24 @@ def build_live_snapshot(
                             proj["ceo_url"] = make_url(tid)
                             proj["ceo_upgraded_crown"] = is_upgraded
 
-            # 3. 7 日趋势 + 在跑容器 + 近期完结 + 异常谱系（单次扫描 projection_runs，仅 ~1500 行极快）
+            # 3. 7 日趋势 + 24h 小时脉冲 + 在跑容器 + 近期完结 + 异常谱系（单次扫描 projection_runs，仅 ~1500 行极快）
             today_date = dt.datetime.fromtimestamp(now).date()
             day_buckets: Dict[str, Dict[str, int]] = {}
             for offset in range(6, -1, -1):
                 d_str = (today_date - dt.timedelta(days=offset)).strftime("%m-%d")
                 day_buckets[d_str] = {"completed": 0, "failed": 0}
+
+            now_hour_ts = math.floor(now / 3600.0) * 3600.0
+            hourly_buckets: List[Dict[str, Any]] = []
+            for h_off in range(23, -1, -1):
+                hts = now_hour_ts - h_off * 3600.0
+                hourly_buckets.append(
+                    {
+                        "hour": dt.datetime.fromtimestamp(hts).strftime("%H:00"),
+                        "completed": 0,
+                        "failed": 0,
+                    }
+                )
 
             if "orchestration_v2_projection_runs" in tables:
                 all_runs = conn.execute(
@@ -206,7 +220,7 @@ def build_live_snapshot(
                     model_name = str(model_sel.get("model") or r["provider"] or "antigravity")
                     umid = str(pj.get("userMessageId") or "")
 
-                    # 7 日柱状图统计
+                    # 7 日柱状图与 24h 小时脉冲统计
                     if req_ts:
                         d_key = dt.datetime.fromtimestamp(req_ts).strftime("%m-%d")
                         if d_key in day_buckets:
@@ -214,6 +228,13 @@ def build_live_snapshot(
                                 day_buckets[d_key]["completed"] += 1
                             elif status in ("failed", "interrupted"):
                                 day_buckets[d_key]["failed"] += 1
+                        h_diff = int((now_hour_ts - math.floor(req_ts / 3600.0) * 3600.0) // 3600)
+                        if 0 <= h_diff < 24:
+                            hb = hourly_buckets[23 - h_diff]
+                            if status == "completed":
+                                hb["completed"] += 1
+                            elif status in ("failed", "interrupted"):
+                                hb["failed"] += 1
 
                     # 24 小时内项目计数
                     if proj and req_ts and (now - req_ts) <= 86400:
@@ -299,7 +320,11 @@ def build_live_snapshot(
                                 digest = clean_digest(ar["txt"], max_chars=130)
                         if proj and proj["latest_summary"] is None and digest and not tmeta["is_ceo"]:
                             proj["latest_summary"] = digest
-                        if len(recent_completed) < 10 and tid != (hub_thread_id or ""):
+                        if (
+                            len(recent_completed) < 10
+                            and tid != (hub_thread_id or "")
+                            and "全局异常与回执收发秘书" not in tmeta["title"]
+                        ):
                             dur = (comp_ts - start_ts) if (comp_ts and start_ts) else None
                             recent_completed.append(
                                 {
@@ -375,6 +400,7 @@ def build_live_snapshot(
 
             for d_str, counts in day_buckets.items():
                 daily_trend.append({"day": d_str, "completed": counts["completed"], "failed": counts["failed"]})
+            hourly_pulse = hourly_buckets
 
             # 4. 定时任务全景
             if "scheduled_tasks" in tables:
@@ -545,6 +571,7 @@ def build_live_snapshot(
             "scheduled_failed": len(failed_sched),
         },
         "daily_trend": daily_trend,
+        "hourly_pulse": hourly_pulse,
         "error_taxonomy": [{"label": k, "count": v} for k, v in error_taxonomy.items()],
         "running_runs": running_runs,
         "staging_buckets": staging_buckets,
