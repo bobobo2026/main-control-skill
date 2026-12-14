@@ -349,7 +349,7 @@
       </div>
       <div class="box">
         <div class="box-header">
-          <h3 class="box-title">✅ 最新收口交付动态（Top 5）</h3>
+          <h3 class="box-title">✅ 最新收口交付动态（Top 3）</h3>
           <span class="box-sub">跨项目实时汇集</span>
         </div>
         <div class="compact-list" id="completedList"></div>
@@ -420,6 +420,7 @@
     activeTab: 'overview',
     projFilter: 'all',
     projQuery: '',
+    showAllRunning: window.location.protocol === 'file:',
     lastLoadedAt: Date.now()
   };
 
@@ -607,8 +608,9 @@
       return;
     }
 
+    var limit = state.showAllRunning ? runs.length : Math.min(runs.length, 6);
     var html = '';
-    for (var i = 0; i < runs.length; i++) {
+    for (var i = 0; i < limit; i++) {
       var r = runs[i];
       var liveElapsed = Math.max(0, nowSec - (r.started_ts || nowSec));
       var liveSilent = Math.max(0, nowSec - (r.last_activity_ts || nowSec));
@@ -638,7 +640,17 @@
         '<div class="meter-track"><div class="meter-fill" style="width:' + Math.max(2, ratio) + '%;background:' + barColor + '"></div></div>' +
       '</div>';
     }
+    if (runs.length > 6 && !state.showAllRunning) {
+      html += '<button class="tab-btn" id="expandRunsBtn" style="width:100%;text-align:center">展开其余 ' + (runs.length - 6) + ' 条活跃会话 ▾</button>';
+    }
     el.innerHTML = html;
+    var expBtn = document.getElementById('expandRunsBtn');
+    if (expBtn) {
+      expBtn.addEventListener('click', function() {
+        state.showAllRunning = true;
+        renderRunningList();
+      });
+    }
   }
 
   function renderStagingAndCompleted() {
@@ -679,7 +691,7 @@
       stagingEl.innerHTML = bHtml;
     }
 
-    var comp = (s.recent_completed || []).slice(0, 5);
+    var comp = (s.recent_completed || []).slice(0, 3);
     var compEl = document.getElementById('completedList');
     if (!comp.length) {
       compEl.innerHTML = '<div class="empty-hint">暂无近期完结记录</div>';

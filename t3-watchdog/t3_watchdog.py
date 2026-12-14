@@ -143,6 +143,8 @@ def clean_digest(text: Optional[str], max_chars: int = 260) -> str:
         if sum(len(x) for x in lines) >= max_chars + 40:
             break
     joined = " / ".join(lines)
+    joined = re.sub(r"\*\*([^*]+)\*\*", r"\1", joined)
+    joined = joined.replace("**", "").replace("`", "")
     joined = re.sub(r"\s+", " ", joined).strip()
     if len(joined) > max_chars:
         return joined[: max_chars - 1].rstrip() + "…"
