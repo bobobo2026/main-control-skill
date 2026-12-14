@@ -22,7 +22,9 @@
    - **结构化账本三件套 + 通用核算 CLI**：`ops/ceo/weekly-state.json`、`weekly-ledger.md`、`self-evolution-log.md`（严禁泄露至公开产物 `dist/`）+ 零依赖 `dsh/scripts/ceo_progress_calc.py`；
    - **RSI 四步闭环与停滞熔断**：`Measure → Diagnose → Mutate/Pivot → Codify`（满 24–48h 零增量或定时连续失败即熔断换招，沉淀 `Keep & Scale / Kill / Upgrade` 判决并反哺共享经验池）。
 6. **防 `<skills>` 预算折叠**：主控双 Skill 的 frontmatter `description` 严格控制在 110–120 UTF-8 字节内（详细规范下沉至 `references/`），避免挤占上下文预算；并配套 `t3-code/GLOBAL_AGENTS.template.md`（走独立 20,000-token `defaultRulesBudget` 通道）。
-7. **派完即止，严分「派发启动」与「业务完成」**：明确交代容器链接与任务编号，不轮询、不盯进度、不替容器验收或动手。
+7. **单棒零回调、3 行极简派发与静默推进低频冒泡（「主动推进但不啰嗦」）**：
+   - 普通单棒闭环任务默认 `terminal` 零回调（严禁写「完成后回调主控 / 发我转告用户」），完成后静默落入 `~/.t3/recent-deliverables.json` 供看板「最近交付」展示，不唤醒主控 LLM 复读；仅①显式标有 `[接力回执：relay]` 的明确下一棒接力、②异常/超时耗尽/阻塞求助、③整批里程碑收齐或需用户拍板分叉点允许唤醒主控；
+   - 主控给用户的派发回复严控 **3 行以内**（容器链接+一句话目标 / 产物查看入口 / 仅缺信息或红线时补 1 行），严禁长篇复述用户 1/2/3/4 细纲或播报无关容器进度；后台自动续派静默完成，仅在需拍板、撞墙求助、每周总复盘或无目标主动询问时冒泡。
 
 ## 目录结构
 

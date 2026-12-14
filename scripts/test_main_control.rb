@@ -671,6 +671,31 @@ end
   assert(has_switch_rule, "Per-project proactive control switch rule verified in #{rel}")
 end
 
+# 20e. Single-hop zero-callback (terminal) vs explicit [接力回执：relay], 3-line slim dispatch & silent low-frequency surfacing
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_zero_callback = txt.include?("单棒零回调") && txt.include?("[接力回执：relay]") &&
+                      txt.include?("3 行") && txt.include?("低频冒泡")
+  assert(has_zero_callback, "Zero-callback / relay / 3-line dispatch / low-frequency surfacing rule verified in #{rel}")
+end
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  assert(txt.include?("recent-deliverables.json"),
+         "Cross-module recent-deliverables.json contract referenced in #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
