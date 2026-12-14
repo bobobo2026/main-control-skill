@@ -24,11 +24,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import urlparse
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CALC_SCRIPT_PATH = REPO_ROOT / "dsh" / "scripts" / "ceo_progress_calc.py"
 DEFAULT_TZ = timezone(timedelta(hours=8))
+MAX_DELIVERABLES_PER_PROJECT = 10
 
 _CALC_MODULE: ModuleType | None = None
 _CALC_LOCK = threading.Lock()
@@ -82,6 +84,7 @@ class CollectorConfig:
     dsh_registry_path: Path | None = None
     t3_db_path: Path | None = None
     proactive_config_path: Path | None = None
+    deliverables_path: Path | None = None
     extra_scan_dirs: list[Path] | None = None
 
     @classmethod
@@ -92,6 +95,7 @@ class CollectorConfig:
         dsh_registry_path: str | Path | None = None,
         t3_db_path: str | Path | None = None,
         proactive_config_path: str | Path | None = None,
+        deliverables_path: str | Path | None = None,
         extra_scan_dirs: list[str | Path] | None = None,
     ) -> "CollectorConfig":
         home = Path.home()
@@ -128,6 +132,11 @@ class CollectorConfig:
             "MAIN_CONTROL_PROACTIVE_CONFIG",
             home / ".t3" / "project-proactive-controls.json",
         )
+        deliv_path = _pick_path(
+            deliverables_path,
+            "MAIN_CONTROL_DELIVERABLES_PATH",
+            home / ".t3" / "recent-deliverables.json",
+        )
 
         if extra_scan_dirs is not None:
             scan_dirs = [Path(p).expanduser() for p in extra_scan_dirs if str(p).strip()]
@@ -147,6 +156,7 @@ class CollectorConfig:
             dsh_registry_path=dsh_reg,
             t3_db_path=t3_db,
             proactive_config_path=proactive_cfg,
+            deliverables_path=deliv_path,
             extra_scan_dirs=scan_dirs,
         )
 
@@ -590,6 +600,191 @@ def extract_ledger_summary(ledger_path: Path) -> dict[str, Any] | None:
     }
 
 
+def sanitize_external_url(raw_url: Any) -> str | None:
+    """Strictly allow only well-formed http:// or https:// URLs (prevents XSS schemes)."""
+    if not isinstance(raw_url, str):
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return None
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None
+    if not parsed.netloc or not parsed.hostname:
+        return None
+    return cleaned
+
+
+def _parse_completed_ts(raw_ts: str) -> float:
+    if not raw_ts:
+        return 0.0
+    text = raw_ts.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return 0.0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=DEFAULT_TZ)
+    return dt.timestamp()
+
+
+def _normalize_deliverable_item(
+    raw: Any, *, source: str
+) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+
+    thread_id = str(raw.get("thread_id") or "").strip()
+    thread_title = str(raw.get("thread_title") or "").strip()
+    thread_link = sanitize_external_url(raw.get("thread_link")) or ""
+    task_id = str(raw.get("task_id") or "").strip()
+    summary = re.sub(r"\s+", " ", str(raw.get("summary") or "")).strip()
+    if len(summary) > 200:
+        summary = summary[:197] + "..."
+    completed_at = str(raw.get("completed_at") or "").strip()
+
+    safe_links: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+    raw_links = raw.get("links")
+    if isinstance(raw_links, list):
+        for entry in raw_links:
+            if not isinstance(entry, dict):
+                continue
+            safe_url = sanitize_external_url(entry.get("url"))
+            if not safe_url or safe_url in seen_urls:
+                continue
+            seen_urls.add(safe_url)
+            raw_label = re.sub(r"\s+", " ", str(entry.get("label") or "")).strip()
+            if not raw_label:
+                raw_label = urlparse(safe_url).hostname or "查看链接"
+            if len(raw_label) > 48:
+                raw_label = raw_label[:45] + "..."
+            safe_links.append({"label": raw_label, "url": safe_url})
+
+    if not summary and not task_id and not safe_links:
+        return None
+
+    return {
+        "thread_id": thread_id,
+        "thread_title": thread_title,
+        "thread_link": thread_link,
+        "task_id": task_id,
+        "summary": summary,
+        "links": safe_links,
+        "completed_at": completed_at,
+        "source": source,
+    }
+
+
+def load_recent_deliverables(
+    deliverables_path: Path | None,
+) -> tuple[dict[str, list[dict[str, Any]]], str | None]:
+    """Read `~/.t3/recent-deliverables.json` strictly read-only with graceful degradation."""
+    if deliverables_path is None or not deliverables_path.exists():
+        return {}, None
+    try:
+        raw_text = deliverables_path.read_text(encoding="utf-8")
+        if not raw_text.strip():
+            return {}, None
+        data = json.loads(raw_text)
+    except Exception as exc:
+        return {}, f"最近交付汇总文件 {deliverables_path} 解析失败（已降级为空）：{exc}"
+
+    if not isinstance(data, dict):
+        return {}, f"最近交付汇总文件 {deliverables_path} 根结构不是对象（已降级为空）"
+
+    raw_projects = data.get("projects")
+    if raw_projects is None:
+        return {}, None
+    if not isinstance(raw_projects, dict):
+        return {}, f"最近交付汇总文件 {deliverables_path} 缺少合法 projects 映射（已降级为空）"
+
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    for raw_key, raw_list in raw_projects.items():
+        if not isinstance(raw_list, list):
+            continue
+        try:
+            canon = canonical_root(raw_key)
+        except ValueError:
+            continue
+        bucket = normalized.setdefault(canon, [])
+        for item in raw_list:
+            norm = _normalize_deliverable_item(item, source="recent_deliverables")
+            if norm is not None:
+                bucket.append(norm)
+    return normalized, None
+
+
+def merge_project_deliverables(
+    shared_items: list[dict[str, Any]] | None,
+    state_raw_items: Any,
+    *,
+    limit: int = MAX_DELIVERABLES_PER_PROJECT,
+) -> list[dict[str, Any]]:
+    """Merge & deduplicate recent deliverables from shared file and weekly-state.json."""
+    combined: list[dict[str, Any]] = []
+    if shared_items:
+        combined.extend(shared_items)
+    if isinstance(state_raw_items, list):
+        for raw in state_raw_items:
+            norm = _normalize_deliverable_item(raw, source="weekly_state")
+            if norm is not None:
+                combined.append(norm)
+
+    if not combined:
+        return []
+
+    deduped: list[dict[str, Any]] = []
+    index_by_key: dict[tuple[str, ...], int] = {}
+
+    for item in combined:
+        task_lower = item["task_id"].lower()
+        summary = item["summary"]
+        thread_id = item["thread_id"]
+        completed_at = item["completed_at"]
+
+        if task_lower and summary:
+            key: tuple[str, ...] = ("task_summary", task_lower, summary)
+        elif thread_id and completed_at:
+            key = ("thread_ts", thread_id, completed_at, summary)
+        else:
+            key = ("fallback", task_lower, thread_id, completed_at, summary)
+
+        existing_idx = index_by_key.get(key)
+        if existing_idx is None:
+            index_by_key[key] = len(deduped)
+            deduped.append(
+                {
+                    **item,
+                    "links": list(item["links"]),
+                }
+            )
+            continue
+
+        existing = deduped[existing_idx]
+        seen_urls = {lnk["url"] for lnk in existing["links"]}
+        for lnk in item["links"]:
+            if lnk["url"] not in seen_urls:
+                existing["links"].append(lnk)
+                seen_urls.add(lnk["url"])
+        for field_name in ("thread_id", "thread_title", "thread_link", "task_id", "completed_at"):
+            if not existing[field_name] and item[field_name]:
+                existing[field_name] = item[field_name]
+
+    deduped.sort(
+        key=lambda d: (_parse_completed_ts(d["completed_at"]), d["completed_at"]),
+        reverse=True,
+    )
+    return deduped[:limit]
+
+
 def _format_objective_payload(
     obj: dict[str, Any], calc: ModuleType
 ) -> dict[str, Any]:
@@ -668,6 +863,7 @@ def evaluate_project(
     proactive_entry: dict[str, Any] | None,
     calc: ModuleType,
     *,
+    shared_deliverables: list[dict[str, Any]] | None = None,
     as_of_override: str | None = None,
 ) -> dict[str, Any]:
     """Read-only evaluation of one project's weekly-state.json + ledger + proactive status."""
@@ -740,6 +936,7 @@ def evaluate_project(
         )
         week_info = calc.current_calendar_week_info(as_of_dt)
         goal_status = parse_error_status or "invalid_state"
+        deliverables = merge_project_deliverables(shared_deliverables, None)
         return {
             "id": item.root,
             "name": item.display_name,
@@ -777,6 +974,7 @@ def evaluate_project(
             "stagnation_breakers_tripped": [],
             "warnings": [],
             "objectives": [],
+            "recent_deliverables": deliverables,
             "updated_at": state_mtime,
             "state_mtime": state_mtime,
             "ledger_summary": extract_ledger_summary(ledger_path),
@@ -818,6 +1016,10 @@ def evaluate_project(
         or state_mtime
         or item.registry_updated_at
     )
+    deliverables = merge_project_deliverables(
+        shared_deliverables,
+        (raw_state or {}).get("recent_deliverables"),
+    )
 
     return {
         "id": item.root,
@@ -858,6 +1060,7 @@ def evaluate_project(
         ),
         "warnings": list(summary.get("warnings") or []),
         "objectives": objectives,
+        "recent_deliverables": deliverables,
         "updated_at": recorded_updated_at,
         "state_mtime": state_mtime,
         "ledger_summary": extract_ledger_summary(ledger_path) if state_exists else None,
@@ -908,12 +1111,16 @@ def collect_dashboard_snapshot(
     proactive_map, proactive_warning = load_proactive_controls(
         config.proactive_config_path
     )
+    deliverables_map, deliverables_warning = load_recent_deliverables(
+        config.deliverables_path
+    )
 
     projects = [
         evaluate_project(
             item,
             proactive_map.get(canon),
             calc,
+            shared_deliverables=deliverables_map.get(canon),
             as_of_override=as_of_override,
         )
         for canon, item in discovered.items()
@@ -965,6 +1172,13 @@ def collect_dashboard_snapshot(
         t = p.get("cadence_tier_display") or "pending_goals"
         tier_counts[t] = tier_counts.get(t, 0) + 1
 
+    deliverables_total_count = sum(
+        len(p.get("recent_deliverables") or []) for p in projects
+    )
+    projects_with_deliverables_count = sum(
+        1 for p in projects if len(p.get("recent_deliverables") or []) > 0
+    )
+
     elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
     return {
@@ -985,6 +1199,8 @@ def collect_dashboard_snapshot(
             "completed_projects_count": completed_count,
             "stagnation_alert_projects_count": stagnation_alert_count,
             "cron_failed_projects_count": cron_failed_count,
+            "deliverables_total_count": deliverables_total_count,
+            "projects_with_deliverables_count": projects_with_deliverables_count,
             "tier_counts": tier_counts,
         },
         "projects": projects,
@@ -996,6 +1212,12 @@ def collect_dashboard_snapshot(
                 else ""
             ),
             "proactive_config_warning": proactive_warning,
+            "deliverables_path": (
+                str(config.deliverables_path)
+                if config.deliverables_path
+                else ""
+            ),
+            "deliverables_warning": deliverables_warning,
             "discovery_warnings": discovery_warnings,
             "zero_token_realtime": True,
         },

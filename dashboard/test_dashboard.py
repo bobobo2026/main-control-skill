@@ -95,6 +95,7 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         self.dsh_reg = self.base / "dsh-main-controls.json"
         self.t3_db = self.base / "statev2.sqlite"
         self.proactive_cfg = self.base / "project-proactive-controls.json"
+        self.deliverables_cfg = self.base / "recent-deliverables.json"
 
         # Active project A (with KRs + stagnation tripped + weekly-ledger.md)
         self.proj_a = self.base / "projects" / "alpha"
@@ -349,6 +350,7 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
             dsh_registry_path=self.dsh_reg,
             t3_db_path=self.t3_db,
             proactive_config_path=self.proactive_cfg,
+            deliverables_path=self.deliverables_cfg,
             extra_scan_dirs=[],
         )
 
@@ -624,6 +626,7 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
                 t3_registry_path=self.t3_reg,
                 dsh_registry_path=self.dsh_reg,
                 t3_db_path=self.t3_db,
+                deliverables_path=self.deliverables_cfg,
                 extra_scan_dirs=[],
             )
             self.assertEqual(cfg.proactive_config_path, self.proactive_cfg)
@@ -635,6 +638,197 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
                 os.environ.pop("MAIN_CONTROL_PROACTIVE_CONFIG", None)
             else:
                 os.environ["MAIN_CONTROL_PROACTIVE_CONFIG"] = old_env
+
+    def test_recent_deliverables_merge_dedup_url_sanitization_and_hot_reload(self) -> None:
+        # 1. Missing deliverables file degrades cleanly to empty lists without warning
+        snap0 = collect_dashboard_snapshot(self.config)
+        self.assertIsNone(snap0["meta"]["deliverables_warning"])
+        self.assertEqual(snap0["overview"]["deliverables_total_count"], 0)
+        for p in snap0["projects"]:
+            self.assertEqual(p["recent_deliverables"], [])
+
+        # 2. Add optional recent_deliverables inside Alpha's weekly-state.json (including a duplicate & an extra unique item)
+        alpha_state_path = self.proj_a / "ops" / "ceo" / "weekly-state.json"
+        alpha_state = json.loads(alpha_state_path.read_text(encoding="utf-8"))
+        alpha_state["recent_deliverables"] = [
+            {
+                "thread_id": "thread-1",
+                "thread_title": "alpha ｜ 增长交付",
+                "task_id": "T-261214-06",
+                "summary": "完成飞书文档导出与核验",
+                "links": [
+                    {"label": "飞书交付文档", "url": "https://my.feishu.cn/docx/doc-123"},
+                    {"label": "补充链接", "url": "http://127.0.0.1:8795/"},
+                ],
+                "completed_at": "2026-12-14T17:50:00+08:00",
+            },
+            {
+                "thread_id": "thread-2",
+                "thread_title": "alpha ｜ 旧交付",
+                "task_id": "T-261214-01",
+                "summary": "历史状态文件内补充交付",
+                "links": [
+                    {"label": "恶意协议", "url": "javascript:alert(1)"},
+                    {"label": "历史报告", "url": "https://example.com/report-1"},
+                ],
+                "completed_at": "2026-12-14T15:00:00+08:00",
+            },
+        ]
+        _write_json(alpha_state_path, alpha_state)
+
+        # 3. Write shared recent-deliverables.json using trailing slash + symlink key + dangerous XSS URLs
+        alpha_link = self.base / "alpha-symlink"
+        alpha_link.symlink_to(self.proj_a)
+        _write_json(
+            self.deliverables_cfg,
+            {
+                "version": 1,
+                "updated_at": "2026-12-14T18:00:00+08:00",
+                "projects": {
+                    str(self.proj_a) + "/": [
+                        {
+                            "thread_id": "thread-1",
+                            "thread_title": "alpha ｜ 增长交付",
+                            "thread_link": "javascript:alert('thread')",
+                            "task_id": "T-261214-06",
+                            "summary": "完成飞书文档导出与核验",
+                            "links": [
+                                {"label": "飞书交付文档", "url": "https://my.feishu.cn/docx/doc-123"},
+                                {"label": "XSS1", "url": "javascript:alert(1)"},
+                                {"label": "XSS2", "url": "JAVASCRIPT:alert(2)"},
+                                {"label": "XSS3", "url": "data:text/html,<script>alert(1)</script>"},
+                                {"label": "XSS4", "url": "vbscript:msgbox(1)"},
+                                {"label": "LOCAL", "url": "file:///etc/passwd"},
+                                {"label": "CTRL", "url": "https://example.com/bad\nline"},
+                            ],
+                            "completed_at": "2026-12-14T17:50:00+08:00",
+                        }
+                    ],
+                    str(alpha_link): [
+                        {
+                            "thread_id": "thread-3",
+                            "thread_title": "alpha ｜ 最新验收",
+                            "thread_link": "https://t3.local/thread/3",
+                            "task_id": "T-261214-09",
+                            "summary": "最新单棒交付已完成并落盘",
+                            "links": [
+                                {"label": "在线预览", "url": "https://example.org/preview?a=1&b=2"}
+                            ],
+                            "completed_at": "2026-12-14T18:05:00+08:00",
+                        }
+                    ],
+                    str(self.proj_no_state): [
+                        {
+                            "thread_id": "thread-nostate",
+                            "thread_title": "无账本 ｜ 快速排查",
+                            "task_id": "T-261214-10",
+                            "summary": "无周目标项目也展示最近交付",
+                            "links": [
+                                {"label": "排查纪要", "url": "https://example.com/debug"}
+                            ],
+                            "completed_at": "2026-12-14T18:01:00+08:00",
+                        }
+                    ],
+                },
+            },
+        )
+
+        # 4. Serve over real HTTP and verify live payload + hot-reload without restart
+        server, thread, base_url = self._start_server()
+        try:
+            st_h, _, raw_h = _http_request(f"{base_url}/api/health")
+            self.assertEqual(st_h, 200)
+            self.assertEqual(json.loads(raw_h.decode("utf-8"))["deliverables_path"], str(self.deliverables_cfg))
+
+            st_js, _, raw_js = _http_request(f"{base_url}/static/app.js")
+            self.assertEqual(st_js, 200)
+            js_src = raw_js.decode("utf-8")
+            self.assertIn("isSafeHttpUrl", js_src)
+            self.assertIn("renderRecentDeliverables", js_src)
+            self.assertIn('rel="noopener noreferrer"', js_src)
+
+            st_d1, _, raw_d1 = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st_d1, 200)
+            snap1 = json.loads(raw_d1.decode("utf-8"))
+            self.assertEqual(snap1["overview"]["projects_with_deliverables_count"], 2)
+            self.assertEqual(snap1["overview"]["deliverables_total_count"], 4)
+
+            by_root = {p["root"]: p for p in snap1["projects"]}
+            alpha_delivs = by_root[canonical_root(self.proj_a)]["recent_deliverables"]
+            # 3 deduplicated items sorted newest-first: T-261214-09 -> T-261214-06 -> T-261214-01
+            self.assertEqual([d["task_id"] for d in alpha_delivs], ["T-261214-09", "T-261214-06", "T-261214-01"])
+            self.assertEqual(alpha_delivs[0]["thread_link"], "https://t3.local/thread/3")
+
+            # Verify T-261214-06 merged links from both sources and stripped ALL unsafe schemes
+            d06 = alpha_delivs[1]
+            self.assertEqual(d06["thread_link"], "")
+            self.assertEqual(
+                [lnk["url"] for lnk in d06["links"]],
+                ["https://my.feishu.cn/docx/doc-123", "http://127.0.0.1:8795/"],
+            )
+            # Verify T-261214-01 stripped javascript: link
+            d01 = alpha_delivs[2]
+            self.assertEqual([lnk["url"] for lnk in d01["links"]], ["https://example.com/report-1"])
+
+            # Verify missing-goal project also carries recent_deliverables
+            no_state_delivs = by_root[canonical_root(self.proj_no_state)]["recent_deliverables"]
+            self.assertEqual(len(no_state_delivs), 1)
+            self.assertEqual(no_state_delivs[0]["task_id"], "T-261214-10")
+
+            # 5. Hot-reload: write a newer deliverable on disk WITHOUT restarting server
+            disk_deliv = json.loads(self.deliverables_cfg.read_text(encoding="utf-8"))
+            disk_deliv["projects"][canonical_root(self.proj_b)] = [
+                {
+                    "thread_id": "thread-beta-hot",
+                    "thread_title": "beta ｜ 热更新测试",
+                    "task_id": "T-261214-11",
+                    "summary": "无需重启服务即可实时看到新交付",
+                    "links": [{"label": "热更新产物", "url": "https://example.com/hot"}],
+                    "completed_at": "2026-12-14T18:10:00+08:00",
+                }
+            ]
+            _write_json(self.deliverables_cfg, disk_deliv)
+
+            st_d2, _, raw_d2 = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st_d2, 200)
+            snap2 = json.loads(raw_d2.decode("utf-8"))
+            beta_delivs = next(
+                p for p in snap2["projects"] if p["root"] == canonical_root(self.proj_b)
+            )["recent_deliverables"]
+            self.assertEqual(len(beta_delivs), 1)
+            self.assertEqual(beta_delivs[0]["task_id"], "T-261214-11")
+            self.assertEqual(beta_delivs[0]["links"][0]["url"], "https://example.com/hot")
+        finally:
+            self._stop_server(server, thread)
+
+    def test_recent_deliverables_corrupted_json_and_env_override(self) -> None:
+        self.deliverables_cfg.write_text("{corrupted deliverables json", encoding="utf-8")
+        old_env = os.environ.get("MAIN_CONTROL_DELIVERABLES_PATH")
+        try:
+            os.environ["MAIN_CONTROL_DELIVERABLES_PATH"] = str(self.deliverables_cfg)
+            cfg = CollectorConfig.from_env(
+                t3_registry_path=self.t3_reg,
+                dsh_registry_path=self.dsh_reg,
+                t3_db_path=self.t3_db,
+                proactive_config_path=self.proactive_cfg,
+                extra_scan_dirs=[],
+            )
+            self.assertEqual(cfg.deliverables_path, self.deliverables_cfg)
+            snap = collect_dashboard_snapshot(cfg)
+            self.assertEqual(snap["overview"]["total_projects"], 10)
+            self.assertEqual(snap["overview"]["deliverables_total_count"], 0)
+            self.assertTrue(snap["meta"]["deliverables_warning"])
+
+            # Non-object JSON root degrades gracefully as well
+            self.deliverables_cfg.write_text('["not", "an", "object"]', encoding="utf-8")
+            snap2 = collect_dashboard_snapshot(cfg)
+            self.assertEqual(snap2["overview"]["deliverables_total_count"], 0)
+            self.assertTrue(snap2["meta"]["deliverables_warning"])
+        finally:
+            if old_env is None:
+                os.environ.pop("MAIN_CONTROL_DELIVERABLES_PATH", None)
+            else:
+                os.environ["MAIN_CONTROL_DELIVERABLES_PATH"] = old_env
 
 
 if __name__ == "__main__":

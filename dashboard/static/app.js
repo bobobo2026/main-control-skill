@@ -2,6 +2,7 @@
   "use strict";
 
   const POLL_INTERVAL_MS = 8000;
+  const DEFAULT_DELIVERABLES_VISIBLE = 3;
 
   const state = {
     snapshot: null,
@@ -11,6 +12,7 @@
     autoRefresh: true,
     expandAllKRs: false,
     expandedCards: new Set(),
+    expandedDeliverables: new Set(),
     pendingRoots: new Set(),
     pollTimer: null,
     isFetching: false,
@@ -58,6 +60,21 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  function isSafeHttpUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return false;
+    const cleaned = rawUrl.trim();
+    if (!cleaned || /[\u0000-\u0020\u007f]/.test(cleaned)) return false;
+    try {
+      const parsed = new URL(cleaned);
+      return (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        Boolean(parsed.hostname)
+      );
+    } catch (_err) {
+      return false;
+    }
   }
 
   function formatPct(value, digits) {
@@ -141,6 +158,11 @@
       for (const kr of obj.key_results || []) {
         if ((kr.title || "").toLowerCase().includes(q)) return true;
       }
+    }
+    for (const deliv of project.recent_deliverables || []) {
+      if ((deliv.task_id || "").toLowerCase().includes(q)) return true;
+      if ((deliv.thread_title || "").toLowerCase().includes(q)) return true;
+      if ((deliv.summary || "").toLowerCase().includes(q)) return true;
     }
     return false;
   }
@@ -281,6 +303,94 @@
     `;
   }
 
+  function shortThreadTitle(title) {
+    const clean = String(title || "").trim();
+    if (!clean) return "";
+    const parts = clean.split(/[｜|]/);
+    if (parts.length >= 2) {
+      const tail = parts[parts.length - 1].trim();
+      if (tail) return tail;
+    }
+    return clean;
+  }
+
+  function renderRecentDeliverables(project) {
+    const allItems = Array.isArray(project.recent_deliverables)
+      ? project.recent_deliverables
+      : [];
+    if (allItems.length === 0) return "";
+
+    const showAll = state.expandedDeliverables.has(project.root);
+    const visibleItems = showAll
+      ? allItems
+      : allItems.slice(0, DEFAULT_DELIVERABLES_VISIBLE);
+
+    const rowsHtml = visibleItems
+      .map((item) => {
+        const taskBadge = item.task_id
+          ? `<span class="deliverable-task tabular">${escapeHtml(item.task_id)}</span>`
+          : "";
+        const shortTitle = shortThreadTitle(item.thread_title);
+        const containerBadge = shortTitle
+          ? `<span class="deliverable-container" title="${escapeHtml(item.thread_title)}">${escapeHtml(shortTitle)}</span>`
+          : "";
+        const timeText = item.completed_at
+          ? `<span class="deliverable-time tabular" title="${escapeHtml(shortTimestamp(item.completed_at) || item.completed_at)}">${escapeHtml(formatRelativeTime(item.completed_at))}</span>`
+          : "";
+
+        const safeLinks = (Array.isArray(item.links) ? item.links : []).filter(
+          (lnk) => lnk && isSafeHttpUrl(lnk.url)
+        );
+        const linksHtml =
+          safeLinks.length > 0
+            ? `<div class="deliverable-links">${safeLinks
+                .map(
+                  (lnk) =>
+                    `<a class="deliverable-link" href="${escapeHtml(lnk.url.trim())}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(lnk.label || "查看产物")}</a>`
+                )
+                .join("")}</div>`
+            : "";
+
+        const summaryHtml = item.summary
+          ? `<div class="deliverable-summary">${escapeHtml(item.summary)}</div>`
+          : "";
+
+        return `
+          <div class="deliverable-item">
+            <div class="deliverable-meta">
+              <div class="deliverable-tags">
+                ${taskBadge}
+                ${containerBadge}
+              </div>
+              ${timeText}
+            </div>
+            ${summaryHtml}
+            ${linksHtml}
+          </div>
+        `;
+      })
+      .join("");
+
+    const moreToggleHtml =
+      allItems.length > DEFAULT_DELIVERABLES_VISIBLE
+        ? `<button type="button" class="link-btn link-btn-xs" data-deliverables-root="${escapeHtml(project.root)}">${
+            showAll ? "收起" : `全部 ${allItems.length} 条`
+          }</button>`
+        : "";
+
+    return `
+      <div class="deliverables-section">
+        <div class="deliverables-head">
+          <span class="deliverables-title">最近交付 <span class="deliverables-count tabular">${allItems.length}</span></span>
+          ${moreToggleHtml}
+        </div>
+        <div class="deliverables-list">
+          ${rowsHtml}
+        </div>
+      </div>
+    `;
+  }
+
   function renderActiveCard(project) {
     const rate = typeof project.weighted_completion_rate === "number" ? project.weighted_completion_rate : 0;
     const clampedRate = Math.max(0, Math.min(100, rate));
@@ -413,6 +523,8 @@
 
         ${extraDetailHtml}
 
+        ${renderRecentDeliverables(project)}
+
         <div class="card-foot">
           <span class="tabular" title="${escapeHtml(project.root)}">${escapeHtml(project.week_id || project.current_iso_week)} · ${escapeHtml(updatedLabel)}</span>
           <button type="button" class="link-btn" data-expand-root="${escapeHtml(project.root)}">
@@ -466,6 +578,8 @@
         </div>
 
         ${previewHtml}
+
+        ${renderRecentDeliverables(project)}
 
         <div class="card-foot">
           <span class="card-path" title="${escapeHtml(project.root)}">${escapeHtml(project.root)}</span>
@@ -551,6 +665,9 @@
     }
     if (meta.proactive_config_warning) {
       banners.push(`<div class="banner banner-warn">${escapeHtml(meta.proactive_config_warning)}</div>`);
+    }
+    if (meta.deliverables_warning) {
+      banners.push(`<div class="banner banner-warn">${escapeHtml(meta.deliverables_warning)}</div>`);
     }
     for (const w of meta.discovery_warnings || []) {
       banners.push(`<div class="banner banner-warn">${escapeHtml(w)}</div>`);
@@ -757,6 +874,18 @@
         state.expandedCards.delete(root);
       } else {
         state.expandedCards.add(root);
+      }
+      renderProjects();
+      return;
+    }
+
+    const delivBtn = event.target.closest("[data-deliverables-root]");
+    if (delivBtn) {
+      const root = delivBtn.dataset.deliverablesRoot;
+      if (state.expandedDeliverables.has(root)) {
+        state.expandedDeliverables.delete(root);
+      } else {
+        state.expandedDeliverables.add(root);
       }
       renderProjects();
     }

@@ -175,6 +175,11 @@ class GoalsDashboardHandler(BaseHTTPRequestHandler):
                         if cfg.proactive_config_path
                         else ""
                     ),
+                    "deliverables_path": (
+                        str(cfg.deliverables_path)
+                        if cfg.deliverables_path
+                        else ""
+                    ),
                 },
             )
             return
@@ -335,6 +340,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Override shared proactive-controls JSON path.",
     )
     parser.add_argument(
+        "--deliverables-path",
+        default=None,
+        help="Override shared recent-deliverables JSON path.",
+    )
+    parser.add_argument(
         "--no-extra-scan",
         action="store_true",
         help="Disable shallow ~/Projects fallback scan.",
@@ -354,6 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         dsh_registry_path=args.dsh_registry,
         t3_db_path=args.t3_db,
         proactive_config_path=args.proactive_config,
+        deliverables_path=args.deliverables_path,
         extra_scan_dirs=[] if args.no_extra_scan else None,
     )
     server = create_server(args.host, args.port, config, quiet=args.quiet)

@@ -14,6 +14,9 @@
    - 看板每张项目卡片提供即点即生效的「主动推进」开关（`开启 / 已暂停`），通过 `POST /api/proactive` 原子写入 `~/.t3/project-proactive-controls.json`（支持 `MAIN_CONTROL_PROACTIVE_CONFIG` 环境变量覆盖）；
    - 未显式登记的项目默认 `proactive_enabled: true`（`proactive_source: "default"`），切换后记为 `explicit`；
    - 暂停主动推进的项目仍完整保留展示其本周目标与推进度，并醒目标示「已暂停主动推进」。
+4. **最近交付摘要与产物直达链接（零 Token 直读）**：
+   - 按 `os.path.realpath(project_root)` 只读聚合 `~/.t3/recent-deliverables.json`（支持 `MAIN_CONTROL_DELIVERABLES_PATH` 覆盖）与项目 `ops/ceo/weekly-state.json` 内可选的 `recent_deliverables`，合并去重后在项目卡片底部紧凑展示最新 3 条（无记录时自动隐藏）；
+   - 所有外部链接均经后端与前端双重校验，严格仅放行 `http://` 与 `https://`（拦截 `javascript:` / `data:` 等危险协议），并在新标签页安全打开。
 
 ## 快速启停
 
