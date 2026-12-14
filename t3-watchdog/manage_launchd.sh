@@ -95,13 +95,17 @@ case "${ACTION}" in
     echo "=== 引擎游标与汇流桶状态 ==="
     "${PYTHON_BIN}" "${WATCHDOG_PY}" --config "${ACTIVE_CONFIG}" --status
     ;;
+  dashboard)
+    ensure_runtime_dir
+    "${PYTHON_BIN}" "${WATCHDOG_PY}" --config "${ACTIVE_CONFIG}" --export-dashboard
+    ;;
   uninstall)
     launchctl bootout "gui/${UID_NUM}" "${PLIST_PATH}" >/dev/null 2>&1 || true
     rm -f "${PLIST_PATH}"
     echo "[t3-watchdog] 已卸载 LaunchAgent (${PLIST_PATH})。运行态目录 ${RUNTIME_DIR} 已保留（如需彻底清理可手动 rm -rf ~/.t3-watchdog）。"
     ;;
   *)
-    echo "用法: $0 {install|start|stop|restart|status|uninstall}" >&2
+    echo "用法: $0 {install|start|stop|restart|status|dashboard|uninstall}" >&2
     exit 1
     ;;
 esac

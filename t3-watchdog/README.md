@@ -31,10 +31,14 @@ python3 t3-watchdog/test_watchdog.py
 # 3. 查看守护进程、游标与各项目待汇流桶实时状态
 ./t3-watchdog/manage_launchd.sh status
 
-# 4. 验证与 T3「🏛️ 全局异常与回执收发秘书」的验签 Webhook 连通性
+# 4. 立即导出/刷新零服务实时可视化作战看板（守护进程亦会在 WAL 变更时自动秒级热更）
+./t3-watchdog/manage_launchd.sh dashboard
+# 浏览器直接打开 file:///Users/yibo/.t3-watchdog/dashboard.html 即可每 2 秒无服务热刷新
+
+# 5. 验证与 T3「🏛️ 全局异常与回执收发秘书」的验签 Webhook 连通性
 python3 t3-watchdog/t3_watchdog.py --ping-hub
 
-# 5. 暂停或彻底卸载回滚（对 ~/.t3/userdata 运行态零入侵、零残留）
+# 6. 暂停或彻底卸载回滚（对 ~/.t3/userdata 运行态零入侵、零残留）
 ./t3-watchdog/manage_launchd.sh stop
 ./t3-watchdog/manage_launchd.sh uninstall
 ```

@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>T3 CEO 全局进展与中间服务区实时作战台</title>
+<style>
+  :root.standalone-theme {
+    --background: #0d1117;
+    --foreground: #e6edf3;
+    --muted: #161b22;
+    --muted-foreground: #8b949e;
+    --card: #161b22;
+    --card-foreground: #e6edf3;
+    --secondary: #21262d;
+    --secondary-foreground: #c9d1d9;
+    --border: #30363d;
+    --ring: #58a6ff;
+    --primary: #58a6ff;
+    --primary-foreground: #0d1117;
+    --accent: #1f6feb;
+    --accent-foreground: #ffffff;
+    --accent-surface: rgba(56, 139, 253, 0.14);
+    --destructive: #f85149;
+    --destructive-foreground: #ffffff;
+    --destructive-surface: rgba(248, 81, 73, 0.14);
+    --warning: #d29922;
+    --warning-foreground: #ffffff;
+    --warning-surface: rgba(210, 153, 34, 0.15);
+    --success: #3fb950;
+    --success-foreground: #ffffff;
+    --info: #58a6ff;
+    --code-background: #0d1117;
+    --chart-1: #58a6ff;
+    --chart-2: #3fb950;
+    --chart-3: #d29922;
+    --chart-4: #a371f7;
+    --chart-5: #f85149;
+    --radius: 10px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root.standalone-theme {
+      --background: #f6f8fa;
+      --foreground: #1f2328;
+      --muted: #eaeef2;
+      --muted-foreground: #59636e;
+      --card: #ffffff;
+      --card-foreground: #1f2328;
+      --secondary: #f0f3f6;
+      --secondary-foreground: #1f2328;
+      --border: #d0d7de;
+      --ring: #0969da;
+      --primary: #0969da;
+      --primary-foreground: #ffffff;
+      --accent: #0969da;
+      --accent-foreground: #ffffff;
+      --accent-surface: rgba(9, 105, 218, 0.1);
+      --destructive: #cf222e;
+      --destructive-surface: rgba(207, 34, 46, 0.1);
+      --warning: #9a6700;
+      --warning-surface: rgba(154, 103, 0, 0.12);
+      --success: #1a7f37;
+      --info: #0969da;
+      --code-background: #f6f8fa;
+      --chart-1: #0969da;
+      --chart-2: #1a7f37;
+      --chart-3: #bf8700;
+      --chart-4: #8250df;
+      --chart-5: #cf222e;
+    }
+  }
+  :root.standalone-theme body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    max-width: 1120px;
+    margin: 20px auto;
+    padding: 0 16px 36px;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; font-family: var(--font-sans); color: var(--foreground); }
+  a { color: var(--primary); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .hub-root { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+
+  /* 顶部实时状态与导航条 */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+  }
+  .pulse-wrap { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+  .pulse-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent);
+    animation: pulseAnim 2s infinite;
+  }
+  .pulse-dot.warn { background: var(--destructive); }
+  @keyframes pulseAnim {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.9); }
+  }
+  .meta-mono { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted-foreground); font-weight: 400; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    padding: 5px 11px;
+    border-radius: calc(var(--radius) - 2px);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s ease;
+  }
+  .tab-btn.active {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+  .tab-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    background: color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+  .tab-btn.active .tab-badge {
+    background: color-mix(in srgb, var(--primary-foreground) 22%, transparent);
+  }
+
+  /* KPI 6 宫格 */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kpi-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 13px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted-foreground); font-weight: 500; }
+  .kpi-value { font-size: 22px; font-weight: 700; font-family: var(--font-mono); line-height: 1.15; }
+  .kpi-sub { font-size: 11.5px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 双栏图表区（固定像素高度遵循 html_render 规范） */
+  .charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 620px) {
+    .charts-grid { grid-template-columns: 1fr; }
+  }
+  .box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .box-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .box-title { font-size: 13.5px; font-weight: 700; margin: 0; }
+  .box-sub { font-size: 11.5px; color: var(--muted-foreground); }
+  .chart-stage { height: 158px; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
+
+  /* 徽章与进度条 */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--font-mono);
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .pill-ok { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+  .pill-warn { color: var(--warning); background: var(--warning-surface, color-mix(in srgb, var(--warning) 15%, transparent)); }
+  .pill-err { color: var(--destructive); background: var(--destructive-surface, color-mix(in srgb, var(--destructive) 15%, transparent)); }
+  .pill-info { color: var(--primary); background: var(--accent-surface, color-mix(in srgb, var(--primary) 14%, transparent)); }
+  .pill-muted { color: var(--muted-foreground); background: var(--secondary); }
+
+  /* 实时在跑列表 */
+  .run-list { display: flex; flex-direction: column; gap: 8px; }
+  .run-item {
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    border-radius: calc(var(--radius) - 2px);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .run-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .run-title { font-size: 13px; font-weight: 600; }
+  .run-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted-foreground); }
+  .meter-track {
+    width: 100%; height: 5px; border-radius: 99px;
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+    overflow: hidden;
+  }
+  .meter-fill { height: 100%; border-radius: 99px; transition: width 0.4s ease; }
+
+  /* 简明列表与表格 */
+  .compact-list { display: flex; flex-direction: column; gap: 7px; }
+  .compact-row {
+    padding: 9px 11px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .digest-txt { color: var(--muted-foreground); font-size: 11.5px; line-height: 1.45; }
+
+  /* 搜索与项目卡片矩阵 */
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .search-input {
+    flex: 1 1 180px;
+    padding: 6px 10px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+    background: var(--code-background, var(--secondary));
+    color: var(--foreground);
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .proj-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  @media (max-width: 600px) {
+    .proj-grid { grid-template-columns: 1fr; }
+  }
+  .proj-card {
+    border: 1px solid var(--border);
+    background: var(--secondary);
+    border-radius: calc(var(--radius) - 2px);
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .proj-name { font-size: 13px; font-weight: 700; }
+
+  .table-wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted-foreground); font-weight: 600; font-size: 11.5px; white-space: nowrap; }
+
+  .empty-hint {
+    padding: 14px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px dashed var(--border);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    text-align: center;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="hub-root" id="appRoot">
+  <div class="topbar">
+    <div class="pulse-wrap">
+      <span class="pulse-dot" id="liveDot"></span>
+      <span id="liveTitle">T3 CEO 实时作战与中间服务区</span>
+      <span class="meta-mono" id="liveMeta">加载中...</span>
+    </div>
+    <div class="tabs" id="tabBar">
+      <button class="tab-btn active" data-tab="overview">⚡ 实时总览</button>
+      <button class="tab-btn" data-tab="projects">👑 项目矩阵 <span class="tab-badge" id="badgeProjects">0</span></button>
+      <button class="tab-btn" data-tab="failures">🚨 异常诊断 <span class="tab-badge" id="badgeFailures">0</span></button>
+      <button class="tab-btn" data-tab="schedules">⏰ 定时与秘书 <span class="tab-badge" id="badgeSchedules">0</span></button>
+    </div>
+  </div>
+
+  <!-- TAB 1: 实时作战总览 -->
+  <div id="view-overview" class="hub-root">
+    <div class="kpi-grid" id="kpiGrid"></div>
+
+    <div class="charts-grid">
+      <div class="box">
+        <div class="box-header">
+          <h3 class="box-title">近 7 日执行轮次趋势</h3>
+          <span class="box-sub">完结 vs 异常中断</span>
+        </div>
+        <div class="chart-stage" id="trendChart"></div>
+      </div>
+      <div class="box">
+        <div class="box-header">
+          <h3 class="box-title">异常根因谱系分布</h3>
+          <span class="box-sub">瞬态可自愈 vs 禁重试</span>
+        </div>
+        <div class="chart-stage" id="taxonomyChart"></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <div class="box-header">
+        <h3 class="box-title">🔥 实时在跑容器（秒级跳表 & 15m 断流预警）</h3>
+        <span class="box-sub" id="runningHeaderSub">—</span>
+      </div>
+      <div class="run-list" id="runningList"></div>
+    </div>
+
+    <div class="charts-grid">
+      <div class="box">
+        <div class="box-header">
+          <h3 class="box-title">🏛️ 中间服务区 · 待汇流与自愈队列</h3>
+          <span class="box-sub" id="stagingHeaderSub">90s All-Settled 栅栏</span>
+        </div>
+        <div class="compact-list" id="stagingList"></div>
+      </div>
+      <div class="box">
+        <div class="box-header">
+          <h3 class="box-title">✅ 最新收口交付动态（Top 5）</h3>
+          <span class="box-sub">跨项目实时汇集</span>
+        </div>
+        <div class="compact-list" id="completedList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: 32 项目 CEO 矩阵 -->
+  <div id="view-projects" class="box hidden">
+    <div class="box-header">
+      <h3 class="box-title">👑 全量项目 CEO 矩阵与实时活跃度</h3>
+      <span class="box-sub" id="projMatrixSub">—</span>
+    </div>
+    <div class="filter-bar">
+      <input type="text" class="search-input" id="projSearch" placeholder="搜索项目名、主控或最新交付摘要..." />
+      <button class="tab-btn active" data-pfilter="all">全部</button>
+      <button class="tab-btn" data-pfilter="running">🔥 运行中</button>
+      <button class="tab-btn" data-pfilter="staged">📬 待汇流</button>
+      <button class="tab-btn" data-pfilter="failed">🚨 24h有异常</button>
+    </div>
+    <div class="proj-grid" id="projectsGrid"></div>
+  </div>
+
+  <!-- TAB 3: 异常与自愈诊断台账 -->
+  <div id="view-failures" class="box hidden">
+    <div class="box-header">
+      <h3 class="box-title">🚨 近期异常断连取证与自愈/恢复状态</h3>
+      <span class="box-sub">点击线程名可在 T3 Code 中直接跳转</span>
+    </div>
+    <div class="compact-list" id="failuresList"></div>
+  </div>
+
+  <!-- TAB 4: 定时与 Webhook 秘书调度 -->
+  <div id="view-schedules" class="box hidden">
+    <div class="box-header">
+      <h3 class="box-title">⏰ 全局定时调度与 Webhook 收发秘书状态</h3>
+      <span class="box-sub" id="schedSub">—</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>状态</th>
+            <th>项目</th>
+            <th>任务名称</th>
+            <th>触发机制</th>
+            <th>上次结果</th>
+            <th>累计次数</th>
+          </tr>
+        </thead>
+        <tbody id="schedulesTbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  // 若非 T3 内嵌环境（独立浏览器打开 file://），自动注入完整深浅自适应主题变量
+  if (!getComputedStyle(document.documentElement).getPropertyValue('--foreground').trim()) {
+    document.documentElement.classList.add('standalone-theme');
+  }
+
+  window.__T3_LIVE_SNAPSHOT__ = __INLINE_SNAPSHOT_JSON__;
+
+  var state = {
+    snap: window.__T3_LIVE_SNAPSHOT__,
+    activeTab: 'overview',
+    projFilter: 'all',
+    projQuery: '',
+    lastLoadedAt: Date.now()
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtSec(sec) {
+    sec = Math.max(0, Math.floor(Number(sec) || 0));
+    if (sec < 60) return sec + 's';
+    var m = Math.floor(sec / 60), r = sec % 60;
+    if (m < 60) return m + 'm ' + (r < 10 ? '0' : '') + r + 's';
+    var h = Math.floor(m / 60), rm = m % 60;
+    return h + 'h ' + (rm < 10 ? '0' : '') + rm + 'm';
+  }
+
+  function renderTopAndKpis() {
+    var s = state.snap;
+    if (!s) return;
+    var wd = s.watchdog || {};
+    var k = s.kpis || {};
+    var dot = document.getElementById('liveDot');
+    dot.className = wd.global_outage_active ? 'pulse-dot warn' : 'pulse-dot';
+
+    var ageSec = Math.max(0, Math.floor(Date.now() / 1000 - (s.generated_at_ts || Date.now() / 1000)));
+    document.getElementById('liveMeta').textContent =
+      'kqueue 零轮询 · WAL #' + (wd.last_sequence || 0) + ' · 快照 ' + (s.generated_at_iso || '').slice(11) +
+      (window.location.protocol === 'file:' ? ' (2s自动热更 · 延迟 ' + ageSec + 's)' : '');
+
+    document.getElementById('badgeProjects').textContent = k.total_projects || 0;
+    document.getElementById('badgeFailures').textContent = (s.recent_failures || []).length;
+    document.getElementById('badgeSchedules').textContent = k.scheduled_enabled || 0;
+
+    var trend7 = s.daily_trend || [];
+    var sumComp = 0, sumFail = 0;
+    for (var i = 0; i < trend7.length; i++) {
+      sumComp += trend7[i].completed || 0;
+      sumFail += trend7[i].failed || 0;
+    }
+    var rate = (sumComp + sumFail) > 0 ? ((sumComp / (sumComp + sumFail)) * 100).toFixed(1) : '100.0';
+    var stats = wd.stats || {};
+
+    var outageText = wd.global_outage_active
+      ? '🚨 全局熔断中 (' + wd.global_outage_remaining_sec + 's)'
+      : '🟢 链路健康 · 0熔断';
+
+    var cards = [
+      {
+        label: '🔥 实时在跑容器',
+        val: String(k.running_containers || 0),
+        color: (k.running_containers > 0) ? 'var(--primary)' : 'var(--success)',
+        sub: k.running_containers > 0 ? ('最长静默 ' + fmtSec(k.max_silent_sec) + ' / 15m阈值') : '当前全局无阻塞在跑容器'
+      },
+      {
+        label: '🏛️ 中间服务区待办',
+        val: (k.staging_buckets_count || 0) + ' 桶 / ' + (k.pending_retries_count || 0) + ' 愈',
+        color: (k.staging_buckets_count + k.pending_retries_count) > 0 ? 'var(--warning)' : 'var(--foreground)',
+        sub: '栅栏 ' + (wd.all_settled_quiet_seconds || 90) + 's · 已呈报 ' + (stats.ceo_briefs_sent || 0) + ' 批简报'
+      },
+      {
+        label: '🔧 异常自愈与防风暴',
+        val: (stats.auto_retries_sent || 0) + ' 愈 / ' + (stats.fatal_alerts_sent || 0) + ' 警',
+        color: wd.global_outage_active ? 'var(--destructive)' : 'var(--success)',
+        sub: outageText
+      },
+      {
+        label: '👑 CEO 纳管项目矩阵',
+        val: (k.ceo_bound_projects || 0) + ' / ' + (k.total_projects || 0),
+        color: 'var(--foreground)',
+        sub: '已升级 ⭐👑 主控: ' + (k.crown_upgraded_projects || 0) + ' 个'
+      },
+      {
+        label: '📈 近 7 日完结成功率',
+        val: rate + '%',
+        color: 'var(--chart-2, var(--success))',
+        sub: '成功 ' + sumComp + ' 轮 · 异常/中断 ' + sumFail + ' 轮'
+      },
+      {
+        label: '⏰ 启用定时与秘书',
+        val: String(k.scheduled_enabled || 0),
+        color: (k.scheduled_failed > 0) ? 'var(--warning)' : 'var(--foreground)',
+        sub: (wd.webhook_configured ? 'Webhook秘书在线' : '秘书未配') + ' · 上次失败 ' + (k.scheduled_failed || 0) + ' 条'
+      }
+    ];
+
+    var html = '';
+    for (var c = 0; c < cards.length; c++) {
+      html += '<div class="kpi-card">' +
+        '<div class="kpi-label">' + esc(cards[c].label) + '</div>' +
+        '<div class="kpi-value" style="color:' + cards[c].color + '">' + esc(cards[c].val) + '</div>' +
+        '<div class="kpi-sub">' + esc(cards[c].sub) + '</div>' +
+      '</div>';
+    }
+    document.getElementById('kpiGrid').innerHTML = html;
+  }
+
+  function renderTrendChart() {
+    var data = (state.snap && state.snap.daily_trend) || [];
+    var el = document.getElementById('trendChart');
+    if (!data.length) { el.innerHTML = '<div class="empty-hint">暂无趋势数据</div>'; return; }
+
+    var maxVal = 1;
+    for (var i = 0; i < data.length; i++) {
+      var tot = (data[i].completed || 0) + (data[i].failed || 0);
+      if (tot > maxVal) maxVal = tot;
+    }
+
+    var w = 320, h = 150, padB = 22, padT = 18, usableH = h - padB - padT;
+    var step = w / data.length;
+    var barW = Math.min(24, step * 0.54);
+    var svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="150" style="overflow:visible">';
+
+    for (var j = 0; j < data.length; j++) {
+      var d = data[j];
+      var cVal = d.completed || 0;
+      var fVal = d.failed || 0;
+      var cH = Math.round((cVal / maxVal) * usableH);
+      var fH = Math.round((fVal / maxVal) * usableH);
+      if (cVal > 0 && cH < 3) cH = 3;
+      if (fVal > 0 && fH < 3) fH = 3;
+
+      var x = j * step + (step - barW) / 2;
+      var yComp = h - padB - cH;
+      var yFail = yComp - fH;
+
+      svg += '<rect x="' + x.toFixed(1) + '" y="' + (padT) + '" width="' + barW.toFixed(1) + '" height="' + usableH + '" rx="3" fill="var(--secondary)" opacity="0.55"/>';
+      if (cH > 0) {
+        svg += '<rect x="' + x.toFixed(1) + '" y="' + yComp + '" width="' + barW.toFixed(1) + '" height="' + cH + '" rx="3" fill="var(--chart-1, var(--primary))"/>';
+      }
+      if (fH > 0) {
+        svg += '<rect x="' + x.toFixed(1) + '" y="' + yFail + '" width="' + barW.toFixed(1) + '" height="' + fH + '" rx="2" fill="var(--destructive)"/>';
+      }
+      var total = cVal + fVal;
+      if (total > 0) {
+        svg += '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (Math.min(yComp, yFail) - 4) + '" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground)" font-family="var(--font-mono)">' + cVal + (fVal ? ('/' + fVal) : '') + '</text>';
+      }
+      svg += '<text x="' + (x + barW / 2).toFixed(1) + '" y="' + (h - 6) + '" text-anchor="middle" font-size="10" fill="var(--muted-foreground)" font-family="var(--font-mono)">' + esc(d.day) + '</text>';
+    }
+    svg += '</svg>';
+    el.innerHTML = svg;
+  }
+
+  function renderTaxonomyChart() {
+    var items = (state.snap && state.snap.error_taxonomy) || [];
+    var el = document.getElementById('taxonomyChart');
+    var total = 0;
+    for (var i = 0; i < items.length; i++) total += items[i].count || 0;
+    if (!total) { el.innerHTML = '<div class="empty-hint">零历史异常记录</div>'; return; }
+
+    var colors = [
+      'var(--warning)',
+      'var(--chart-1, var(--primary))',
+      'var(--chart-4, var(--accent))',
+      'var(--destructive)',
+      'var(--muted-foreground)'
+    ];
+    var html = '<div style="display:flex;flex-direction:column;gap:7px;justify-content:center;height:150px">';
+    for (var j = 0; j < items.length; j++) {
+      var pct = Math.round((items[j].count / total) * 100);
+      html += '<div>' +
+        '<div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px">' +
+          '<span>' + esc(items[j].label) + '</span>' +
+          '<span style="font-family:var(--font-mono);color:var(--muted-foreground)">' + items[j].count + ' (' + pct + '%)</span>' +
+        '</div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + Math.max(pct, items[j].count ? 3 : 0) + '%;background:' + colors[j % colors.length] + '"></div></div>' +
+      '</div>';
+    }
+    html += '</div>';
+    el.innerHTML = html;
+  }
+
+  function renderRunningList() {
+    var runs = (state.snap && state.snap.running_runs) || [];
+    var nowSec = Date.now() / 1000;
+    var sub = document.getElementById('runningHeaderSub');
+    var el = document.getElementById('runningList');
+    sub.textContent = runs.length ? ('当前 ' + runs.length + ' 条活跃会话 · 满 15m 静默自动触发续跑自愈') : '全部空闲';
+
+    if (!runs.length) {
+      el.innerHTML = '<div class="empty-hint">🟢 当前跨 32 个项目无正在运行的阻塞容器，所有已派发任务均已收口。</div>';
+      return;
+    }
+
+    var html = '';
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i];
+      var liveElapsed = Math.max(0, nowSec - (r.started_ts || nowSec));
+      var liveSilent = Math.max(0, nowSec - (r.last_activity_ts || nowSec));
+      var ratio = Math.min(100, Math.round((liveSilent / 900) * 100));
+      var barColor = liveSilent >= 480 ? 'var(--destructive)' : (liveSilent >= 150 ? 'var(--warning)' : 'var(--success)');
+      var healthLabel = liveSilent >= 480 ? '⚠️ 上游长静默预警' : (liveSilent >= 150 ? '⏳ 深度思考/等待响应' : '🟢 流式输出活跃');
+
+      html += '<div class="run-item">' +
+        '<div class="run-top">' +
+          '<div class="run-title">' +
+            '<span class="pill pill-info">' + esc(r.project_title) + '</span> ' +
+            '<a href="' + esc(r.url) + '">' + esc(r.thread_title) + '</a>' +
+            (r.task_label ? ' <span class="pill pill-muted">' + esc(r.task_label) + '</span>' : '') +
+          '</div>' +
+          '<div style="display:flex;gap:5px;align-items:center">' +
+            '<span class="pill pill-muted">' + esc(r.origin) + '</span>' +
+            '<span class="pill ' + (liveSilent >= 480 ? 'pill-err' : (liveSilent >= 150 ? 'pill-warn' : 'pill-ok')) + '">' +
+              '已跑 ' + fmtSec(liveElapsed) +
+            '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="run-meta">' +
+          '<span>' + healthLabel + '（距上次事件 ' + fmtSec(liveSilent) + ' / 15m00s）</span>' +
+          '<span>· 最新动作: ' + esc(r.last_step) + '</span>' +
+          '<span>· ' + esc(r.model) + ' (#' + r.ordinal + ')</span>' +
+        '</div>' +
+        '<div class="meter-track"><div class="meter-fill" style="width:' + Math.max(2, ratio) + '%;background:' + barColor + '"></div></div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function renderStagingAndCompleted() {
+    var s = state.snap || {};
+    var buckets = s.staging_buckets || [];
+    var retries = s.pending_retries || [];
+    var stagingEl = document.getElementById('stagingList');
+
+    if (!buckets.length && !retries.length) {
+      var hubUrl = s.watchdog && s.watchdog.hub_thread_url;
+      stagingEl.innerHTML = '<div class="empty-hint">' +
+        '🟢 收发室队列清空（无积压待汇流桶 / 无待续跑故障）' +
+        (hubUrl ? '<br/><span style="font-size:11px">路由秘书：<a href="' + esc(hubUrl) + '">🏛️ 全局异常与回执收发秘书</a> 在线待命</span>' : '') +
+      '</div>';
+    } else {
+      var bHtml = '';
+      for (var i = 0; i < retries.length; i++) {
+        var pr = retries[i];
+        bHtml += '<div class="compact-row">' +
+          '<div class="row-head">' +
+            '<strong>🔧 待自动续跑: <a href="' + esc(pr.url) + '">' + esc(pr.project_title + ' / ' + pr.thread_title) + '</a></strong>' +
+            '<span class="pill pill-warn">' + fmtSec(pr.remaining_sec) + ' 后触发</span>' +
+          '</div>' +
+          '<div class="digest-txt"><code>' + esc(pr.code) + '</code> ' + esc(pr.message) + '</div>' +
+        '</div>';
+      }
+      for (var j = 0; j < buckets.length; j++) {
+        var b = buckets[j];
+        var pct = Math.round((b.progress_ratio || 0) * 100);
+        bHtml += '<div class="compact-row">' +
+          '<div class="row-head">' +
+            '<strong>📬 [' + esc(b.project_title) + '] 已攒 ' + b.completed_count + ' 条完结成果</strong>' +
+            '<span class="pill ' + (b.urgent ? 'pill-err' : 'pill-info') + '">剩余 ' + fmtSec(b.remaining_sec) + ' 呈报主控</span>' +
+          '</div>' +
+          '<div class="meter-track"><div class="meter-fill" style="width:' + Math.max(4, pct) + '%;background:var(--primary)"></div></div>' +
+        '</div>';
+      }
+      stagingEl.innerHTML = bHtml;
+    }
+
+    var comp = (s.recent_completed || []).slice(0, 5);
+    var compEl = document.getElementById('completedList');
+    if (!comp.length) {
+      compEl.innerHTML = '<div class="empty-hint">暂无近期完结记录</div>';
+    } else {
+      var cHtml = '';
+      for (var k = 0; k < comp.length; k++) {
+        var item = comp[k];
+        cHtml += '<div class="compact-row">' +
+          '<div class="row-head">' +
+            '<span><span class="pill pill-ok">' + esc(item.project_title) + '</span> <a href="' + esc(item.url) + '"><strong>' + esc(item.thread_title) + '</strong></a></span>' +
+            '<span class="meta-mono">' + esc(item.completed_str) + ' · ' + esc(item.duration_str) + '</span>' +
+          '</div>' +
+          '<div class="digest-txt">' + esc(item.digest) + '</div>' +
+        '</div>';
+      }
+      compEl.innerHTML = cHtml;
+    }
+  }
+
+  function renderProjectsTab() {
+    var list = (state.snap && state.snap.projects) || [];
+    var q = (state.projQuery || '').toLowerCase().trim();
+    var f = state.projFilter;
+
+    var filtered = [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (f === 'running' && !(p.running_count > 0 || p.ceo_status === 'running')) continue;
+      if (f === 'staged' && !(p.staged_items_count > 0)) continue;
+      if (f === 'failed' && !(p.failed_runs_24h > 0)) continue;
+      if (q) {
+        var hay = (p.title + ' ' + (p.ceo_title || '') + ' ' + (p.latest_summary || '') + ' ' + (p.latest_thread_title || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) continue;
+      }
+      filtered.push(p);
+    }
+
+    document.getElementById('projMatrixSub').textContent = '匹配 ' + filtered.length + ' / ' + list.length + ' 个项目';
+    var el = document.getElementById('projectsGrid');
+    if (!filtered.length) {
+      el.innerHTML = '<div class="empty-hint" style="grid-column:1/-1">无符合当前筛选条件的项目</div>';
+      return;
+    }
+
+    var html = '';
+    for (var j = 0; j < filtered.length; j++) {
+      var pr = filtered[j];
+      var statusPill = (pr.running_count > 0 || pr.ceo_status === 'running')
+        ? '<span class="pill pill-info">🔥 在跑 ' + (pr.running_count + (pr.ceo_status === 'running' ? 1 : 0)) + '</span>'
+        : (pr.staged_items_count > 0
+            ? '<span class="pill pill-warn">📬 待汇流 ' + pr.staged_items_count + '</span>'
+            : '<span class="pill pill-muted">空闲 · ' + esc(pr.last_active_str) + '</span>');
+
+      var ceoLine = pr.ceo_url
+        ? ('主控: <a href="' + esc(pr.ceo_url) + '">' + esc(pr.ceo_title) + '</a>')
+        : '<span style="color:var(--warning)">未绑定 ⭐ 主控</span>';
+
+      html += '<div class="proj-card">' +
+        '<div class="row-head">' +
+          '<span class="proj-name">' + esc(pr.title) + '</span>' +
+          statusPill +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--muted-foreground)">' +
+          ceoLine + ' · 容器 ' + pr.thread_count + ' · 定时 ' + pr.scheduled_count +
+          (pr.failed_runs_24h ? (' · <span style="color:var(--destructive)">24h异常 ' + pr.failed_runs_24h + '</span>') : '') +
+        '</div>' +
+        '<div class="digest-txt">' + esc(pr.latest_summary || ('最近活跃线程：' + (pr.latest_thread_title || '无'))) + '</div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function renderFailuresTab() {
+    var fails = (state.snap && state.snap.recent_failures) || [];
+    var el = document.getElementById('failuresList');
+    if (!fails.length) {
+      el.innerHTML = '<div class="empty-hint">暂无异常断连记录</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < fails.length; i++) {
+      var f = fails[i];
+      var catBadge = f.category === 'transient'
+        ? '<span class="pill pill-warn">瞬态可自愈 · ' + esc(f.code) + '</span>'
+        : (f.category === 'fatal'
+            ? '<span class="pill pill-err">禁重试致命 · ' + esc(f.code) + '</span>'
+            : '<span class="pill pill-muted">' + esc(f.code) + '</span>');
+      var recBadge = f.recovered_after
+        ? '<span class="pill pill-ok">后续已恢复 (' + esc(f.current_thread_status) + ')</span>'
+        : '<span class="pill pill-err">当前停留在 ' + esc(f.current_thread_status) + '</span>';
+
+      html += '<div class="compact-row">' +
+        '<div class="row-head">' +
+          '<span><strong>[' + esc(f.project_title) + ']</strong> <a href="' + esc(f.url) + '">' + esc(f.thread_title) + '</a> <span class="meta-mono">(#' + f.ordinal + ')</span></span>' +
+          '<span style="display:flex;gap:5px;flex-wrap:wrap">' + catBadge + recBadge + '</span>' +
+        '</div>' +
+        '<div class="digest-txt" style="color:var(--foreground)"><code>' + esc(f.message) + '</code></div>' +
+        '<div class="digest-txt">🕒 ' + esc(f.occurred_str) + ' · 已跑 ' + esc(f.duration_str) + ' ｜ 💡 诊断：' + esc(f.diagnosis) + '</div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function renderSchedulesTab() {
+    var list = (state.snap && state.snap.scheduled_tasks) || [];
+    document.getElementById('schedSub').textContent = '共 ' + list.length + ' 条任务（含事件驱动 Webhook 秘书）';
+    var tbody = document.getElementById('schedulesTbody');
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-hint">暂无定时任务</td></tr>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var st = list[i];
+      var enPill = st.enabled ? '<span class="pill pill-ok">启用</span>' : '<span class="pill pill-muted">暂停</span>';
+      var resCls = st.last_run_status === 'succeeded' ? 'pill-ok' : (st.last_run_status === 'failed' ? 'pill-err' : 'pill-muted');
+      var titleHtml = st.thread_url ? ('<a href="' + esc(st.thread_url) + '">' + esc(st.title) + '</a>') : esc(st.title);
+      html += '<tr>' +
+        '<td>' + enPill + '</td>' +
+        '<td>' + esc(st.project_title) + '</td>' +
+        '<td><strong>' + titleHtml + '</strong></td>' +
+        '<td><span class="meta-mono">' + esc(st.schedule_desc) + '</span></td>' +
+        '<td><span class="pill ' + resCls + '">' + esc(st.last_run_status) + '</span> <span class="meta-mono">' + esc(st.last_run_str) + '</span></td>' +
+        '<td class="meta-mono">' + st.run_count + '</td>' +
+      '</tr>';
+    }
+    tbody.innerHTML = html;
+  }
+
+  function renderAll() {
+    renderTopAndKpis();
+    if (state.activeTab === 'overview') {
+      renderTrendChart();
+      renderTaxonomyChart();
+      renderRunningList();
+      renderStagingAndCompleted();
+    } else if (state.activeTab === 'projects') {
+      renderProjectsTab();
+    } else if (state.activeTab === 'failures') {
+      renderFailuresTab();
+    } else if (state.activeTab === 'schedules') {
+      renderSchedulesTab();
+    }
+  }
+
+  // Tab 切换交互
+  var tabBtns = document.querySelectorAll('#tabBar .tab-btn');
+  for (var i = 0; i < tabBtns.length; i++) {
+    tabBtns[i].addEventListener('click', function() {
+      var target = this.getAttribute('data-tab');
+      state.activeTab = target;
+      for (var j = 0; j < tabBtns.length; j++) {
+        tabBtns[j].classList.toggle('active', tabBtns[j].getAttribute('data-tab') === target);
+      }
+      var views = ['overview', 'projects', 'failures', 'schedules'];
+      for (var k = 0; k < views.length; k++) {
+        document.getElementById('view-' + views[k]).classList.toggle('hidden', views[k] !== target);
+      }
+      renderAll();
+    });
+  }
+
+  // 项目矩阵筛选交互
+  var pFilterBtns = document.querySelectorAll('[data-pfilter]');
+  for (var m = 0; m < pFilterBtns.length; m++) {
+    pFilterBtns[m].addEventListener('click', function() {
+      state.projFilter = this.getAttribute('data-pfilter');
+      for (var n = 0; n < pFilterBtns.length; n++) {
+        pFilterBtns[n].classList.toggle('active', pFilterBtns[n] === this);
+      }
+      renderProjectsTab();
+    });
+  }
+  var searchEl = document.getElementById('projSearch');
+  if (searchEl) {
+    searchEl.addEventListener('input', function() {
+      state.projQuery = this.value || '';
+      renderProjectsTab();
+    });
+  }
+
+  // 接收 live-snapshot.js 零服务热注入回调
+  window.__onT3Snapshot = function(newSnap) {
+    if (!newSnap) return;
+    state.snap = newSnap;
+    state.lastLoadedAt = Date.now();
+    renderAll();
+  };
+
+  renderAll();
+
+  // 前端 1 秒平滑跳表（实时更新在跑容器已跑秒数与 15m 静默进度条）
+  setInterval(function() {
+    if (state.activeTab === 'overview') {
+      renderRunningList();
+      renderTopAndKpis();
+    }
+  }, 1000);
+
+  // 在本地 file:// 打开时，每 2 秒通过无 CORS 的动态 <script> 标签热拉取 kqueue 导出的 live-snapshot.js
+  if (window.location.protocol === 'file:') {
+    setInterval(function() {
+      var old = document.getElementById('t3LiveScriptLoader');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      var sc = document.createElement('script');
+      sc.id = 't3LiveScriptLoader';
+      sc.src = './live-snapshot.js?t=' + Date.now();
+      sc.async = true;
+      sc.onerror = function() { if (sc.parentNode) sc.parentNode.removeChild(sc); };
+      document.body.appendChild(sc);
+    }, 2000);
+  }
+})();
+</script>
+</body>
+</html>

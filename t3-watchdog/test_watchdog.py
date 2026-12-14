@@ -474,6 +474,17 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 4)
 
+        # 验证实时 HTML 看板与 live-snapshot.js 原子导出且不含敏感密钥
+        html_path = self.engine.export_dashboard(force=True)
+        self.assertIsNotNone(html_path)
+        self.assertTrue(html_path.is_file())
+        js_path = self.fx.runtime / "live-snapshot.js"
+        self.assertTrue(js_path.is_file())
+        html_text = html_path.read_text(encoding="utf-8")
+        self.assertIn("Claude视频中国风", html_text)
+        self.assertNotIn("mocksecret", html_text)
+        self.assertNotIn("relay.t3.codes/v1/hooks/mock", html_text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -94,6 +94,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "feishu_user_open_id": "ou_b04e549945dc1d79910183ad1ba0a482",
     "lark_cli_bin": "/opt/homebrew/bin/lark-cli",
     "webhook_enabled": True,
+    "dashboard_enabled": True,
+    "dashboard_min_interval_seconds": 1.5,
 }
 
 
@@ -400,6 +402,9 @@ class T3WatchdogEngine:
         self.environment_id = self._read_environment_id()
         self.hub_thread_id = self._discover_hub_thread_id()
         self.state = self._load_state()
+        self.template_path = Path(__file__).resolve().parent / "dashboard_template.html"
+        self.last_dashboard_export_at = 0.0
+        self.last_html_bake_at = 0.0
 
     def _read_environment_id(self) -> str:
         try:
@@ -678,7 +683,40 @@ class T3WatchdogEngine:
             self._process_webhook_retry_queue(conn)
 
         self.save_state()
+        if self.config.get("dashboard_enabled", True):
+            self.export_dashboard(force=False)
         return {"scanned": scanned, "last_sequence": last_seq}
+
+    def export_dashboard(self, force: bool = False) -> Optional[Path]:
+        now = self.now_fn()
+        min_interval = float(self.config.get("dashboard_min_interval_seconds", 1.5))
+        if not force and (now - self.last_dashboard_export_at) < min_interval:
+            return None
+        try:
+            from dashboard_exporter import build_live_snapshot, export_dashboard_files
+
+            creds = self.notifier.load_webhook_credentials()
+            snap = build_live_snapshot(
+                db_path=self.db_path,
+                runtime_dir=self.runtime_dir,
+                environment_id=self.environment_id,
+                watchdog_state=self.state,
+                watchdog_config=self.config,
+                hub_thread_id=self.hub_thread_id,
+                webhook_configured=creds is not None,
+                daemon_pid=os.getpid(),
+                now_ts=now,
+            )
+            html_file = self.runtime_dir / "dashboard.html"
+            bake_tpl = self.template_path if (force or not html_file.is_file() or (now - self.last_html_bake_at) >= 15.0) else Path("/nonexistent")
+            html_path, _ = export_dashboard_files(bake_tpl, self.runtime_dir, snap)
+            self.last_dashboard_export_at = now
+            if bake_tpl == self.template_path:
+                self.last_html_bake_at = now
+            return html_path
+        except Exception as exc:
+            self.logger.warning("导出实时看板快照异常: %s", exc)
+            return None
 
     def _handle_run_created(self, conn: sqlite3.Connection, thread_id: str, payload: Dict[str, Any]) -> None:
         # 只要该线程有新 run 启动，取消尚在冷却等待中的旧自动重试
@@ -1578,6 +1616,7 @@ def run_kqueue_daemon(engine: T3WatchdogEngine) -> None:
                 logger.warning("挂载 kqueue 失败 [%s]: %s", path, exc)
 
     sync_watches()
+    engine.export_dashboard(force=True)
     debounce_sec = max(0.05, float(engine.config.get("debounce_ms", 500)) / 1000.0)
     logger.info("t3-watchdog 守护进程已就绪（零轮询 kqueue 模式，debounce=%.2fs）", debounce_sec)
 
@@ -1644,6 +1683,7 @@ def main() -> int:
     parser.add_argument("--status", action="store_true", help="输出当前游标、待汇流桶与统计状态 JSON")
     parser.add_argument("--ping-hub", action="store_true", help="向 T3 全局收发秘书发送一次验签 noop_ping 自检")
     parser.add_argument("--test-macos-notify", action="store_true", help="测试本地 macOS 系统弹窗通知")
+    parser.add_argument("--export-dashboard", action="store_true", help="立即导出最新实时 HTML 看板与 live-snapshot.js")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -1698,6 +1738,12 @@ def main() -> int:
         )
         print(json.dumps({"ping_ok": ok, "batch_id": batch_id, "detail": detail}, ensure_ascii=False))
         return 0 if ok else 1
+
+    if args.export_dashboard:
+        engine.ensure_cursor_initialized()
+        p = engine.export_dashboard(force=True)
+        print(json.dumps({"dashboard_html": str(p), "live_snapshot_js": str(engine.runtime_dir / "live-snapshot.js")}, ensure_ascii=False))
+        return 0 if p else 1
 
     if args.once:
         res = engine.poll_once()
