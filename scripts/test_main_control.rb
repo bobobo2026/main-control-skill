@@ -671,7 +671,28 @@ end
   assert(has_switch_rule, "Per-project proactive control switch rule verified in #{rel}")
 end
 
-# 20e. Single-hop zero-callback (terminal) vs explicit [接力回执：relay], 3-line slim dispatch & silent low-frequency surfacing
+# 20e. Identity-driven Executive CEO framing, anti-bureaucracy lean SKILL.md & cross-module relay/deliverables contracts
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_ceo_identity = txt.include?("执行 CEO") && txt.include?("老板") &&
+                     (txt.include?("独立判断") || txt.include?("独立思考")) &&
+                     (txt.include?("不背死板模板") || txt.include?("不搞死板话术模板") || txt.include?("不是把 CEO 变成复读机") || txt.include?("而非死板模板"))
+  assert(has_ceo_identity, "Identity-driven Executive CEO framing (principles over rigid templates) verified in #{rel}")
+end
+
+dsh_lines = dsh_skill_txt.lines.length
+has_micromanage = dsh_skill_txt.include?("压缩至 3 行以内") ||
+                  dsh_skill_txt.include?("严控 3 行以内") ||
+                  dsh_skill_txt.include?("第 1 行：")
+assert(dsh_lines < 160 && !has_micromanage,
+       "dsh/SKILL.md stays lean & de-bureaucratized (#{dsh_lines} lines < 160, no rigid line-count micromanagement)")
+
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -681,9 +702,8 @@ end
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_zero_callback = txt.include?("单棒零回调") && txt.include?("[接力回执：relay]") &&
-                      txt.include?("3 行") && txt.include?("低频冒泡")
-  assert(has_zero_callback, "Zero-callback / relay / 3-line dispatch / low-frequency surfacing rule verified in #{rel}")
+  has_relay_contract = txt.include?("单棒") && txt.include?("零回调") && txt.include?("[接力回执：relay]")
+  assert(has_relay_contract, "Single-hop zero-callback (terminal) vs explicit [接力回执：relay] contract verified in #{rel}")
 end
 [
   "dsh/SKILL.md",
