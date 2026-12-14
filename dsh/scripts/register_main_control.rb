@@ -15,7 +15,7 @@
 #       downstream dual-backend routers (e.g. sync_registry.py) are never polluted.
 #
 # Usage:
-#   ruby register_main_control.rb [project_root] [--name "项目名"] [--title "⭐ 项目名｜主控"]
+#   ruby register_main_control.rb [project_root] [--name "项目名"] [--title "⭐👑 项目名｜主控"]
 #                                 [--runtime t3|dsh] [--thread-id ID | --session-id ID]
 #                                 [--auto-create|--no-auto-create] [--allow-missing-root]
 #   ruby register_main_control.rb --unbind [project_root] [--runtime t3|dsh]
@@ -228,7 +228,7 @@ if unbind
 end
 
 project_name = force_utf8(name && !name.empty? ? name : (exact ? exact["project"] : File.basename(root)))
-canonical_title = force_utf8(title && !title.empty? ? title : "⭐ #{project_name}｜主控")
+canonical_title = force_utf8(title && !title.empty? ? title : "⭐👑 #{project_name}｜主控")
 
 entry =
   if exact
