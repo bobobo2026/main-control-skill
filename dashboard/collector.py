@@ -1,0 +1,1002 @@
+#!/usr/bin/env python3
+"""Read-only multi-project weekly goal aggregator & proactive-control store.
+
+Strictly read-only with respect to all external business repositories (`ops/ceo/*`).
+Directly imports and reuses `dsh/scripts/ceo_progress_calc.py` for completion-rate,
+goal-readiness, stagnation-breaker, and adaptive-cadence calculations.
+
+Proactive toggle state is persisted atomically to the shared control file:
+`~/.t3/project-proactive-controls.json` (overridable via `MAIN_CONTROL_PROACTIVE_CONFIG`).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CALC_SCRIPT_PATH = REPO_ROOT / "dsh" / "scripts" / "ceo_progress_calc.py"
+DEFAULT_TZ = timezone(timedelta(hours=8))
+
+_CALC_MODULE: ModuleType | None = None
+_CALC_LOCK = threading.Lock()
+_PROACTIVE_WRITE_LOCK = threading.Lock()
+
+GOAL_STATUS_SHORT_LABELS: dict[str, str] = {
+    "active": "推进中",
+    "missing_state_file": "缺少账本",
+    "empty_goals": "目标为空",
+    "stale_week": "滞后旧周",
+    "unconfirmed_goals": "待确认",
+    "invalid_json": "JSON 损坏",
+    "invalid_state": "账本格式异常",
+}
+
+CADENCE_SHORT_LABELS: dict[str, str] = {
+    "sprint": "Sprint 冲刺",
+    "cruise": "Cruise 稳态",
+    "autopilot": "Autopilot 巡航",
+    "pending_goals": "待定目标",
+    "paused": "已暂停",
+}
+
+SOURCE_LABELS: dict[str, str] = {
+    "t3_registry": "T3 主控",
+    "dsh_registry": "DSH 主控",
+    "t3_project": "T3 项目",
+    "local_scan": "本地发现",
+}
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+
+
+class UnmanagedProjectError(ValueError):
+    """Raised when attempting to toggle proactive control for an unknown project path."""
+
+
+class InvalidProactivePayloadError(ValueError):
+    """Raised when proactive update parameters fail validation."""
+
+
+class ProactiveConfigError(RuntimeError):
+    """Raised when the shared proactive controls file is corrupted during a write."""
+
+
+@dataclass
+class CollectorConfig:
+    """Paths and discovery options for the dashboard collector."""
+
+    t3_registry_path: Path | None = None
+    dsh_registry_path: Path | None = None
+    t3_db_path: Path | None = None
+    proactive_config_path: Path | None = None
+    extra_scan_dirs: list[Path] | None = None
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        t3_registry_path: str | Path | None = None,
+        dsh_registry_path: str | Path | None = None,
+        t3_db_path: str | Path | None = None,
+        proactive_config_path: str | Path | None = None,
+        extra_scan_dirs: list[str | Path] | None = None,
+    ) -> "CollectorConfig":
+        home = Path.home()
+
+        def _pick_path(
+            explicit: str | Path | None, env_key: str, default: Path
+        ) -> Path | None:
+            if explicit is not None:
+                text = str(explicit).strip()
+                return Path(text).expanduser() if text else None
+            env_val = os.environ.get(env_key)
+            if env_val is not None:
+                text = env_val.strip()
+                return Path(text).expanduser() if text else None
+            return default
+
+        t3_reg = _pick_path(
+            t3_registry_path,
+            "GOALS_DASHBOARD_T3_REGISTRY",
+            home / ".t3" / "project-main-controls.json",
+        )
+        dsh_reg = _pick_path(
+            dsh_registry_path,
+            "GOALS_DASHBOARD_DSH_REGISTRY",
+            home / ".dsh" / "project-main-controls.json",
+        )
+        t3_db = _pick_path(
+            t3_db_path,
+            "GOALS_DASHBOARD_T3_DB",
+            home / ".t3" / "userdata" / "statev2.sqlite",
+        )
+        proactive_cfg = _pick_path(
+            proactive_config_path,
+            "MAIN_CONTROL_PROACTIVE_CONFIG",
+            home / ".t3" / "project-proactive-controls.json",
+        )
+
+        if extra_scan_dirs is not None:
+            scan_dirs = [Path(p).expanduser() for p in extra_scan_dirs if str(p).strip()]
+        else:
+            env_scan = os.environ.get("GOALS_DASHBOARD_EXTRA_SCAN_DIRS")
+            if env_scan is not None:
+                scan_dirs = [
+                    Path(p.strip()).expanduser()
+                    for p in env_scan.split(":")
+                    if p.strip()
+                ]
+            else:
+                scan_dirs = [home / "Projects"]
+
+        return cls(
+            t3_registry_path=t3_reg,
+            dsh_registry_path=dsh_reg,
+            t3_db_path=t3_db,
+            proactive_config_path=proactive_cfg,
+            extra_scan_dirs=scan_dirs,
+        )
+
+
+@dataclass
+class DiscoveredProject:
+    """Merged metadata for a single canonical project root."""
+
+    root: str
+    display_name: str
+    sources: list[str] = field(default_factory=list)
+    registry_updated_at: str | None = None
+    main_thread_id: str | None = None
+    main_session_id: str | None = None
+    _name_priority: int = 99
+
+
+def load_calc_module() -> ModuleType:
+    """Load `dsh/scripts/ceo_progress_calc.py` read-only as a Python module."""
+    global _CALC_MODULE
+    if _CALC_MODULE is not None:
+        return _CALC_MODULE
+    with _CALC_LOCK:
+        if _CALC_MODULE is not None:
+            return _CALC_MODULE
+        if not CALC_SCRIPT_PATH.exists():
+            raise FileNotFoundError(
+                f"Expected progress calculator at {CALC_SCRIPT_PATH}"
+            )
+        spec = importlib.util.spec_from_file_location(
+            "ceo_progress_calc_readonly", str(CALC_SCRIPT_PATH)
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load spec from {CALC_SCRIPT_PATH}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _CALC_MODULE = mod
+        return mod
+
+
+def canonical_root(path: str | Path) -> str:
+    """Normalize a project root path via `os.path.realpath` and strip trailing `/`."""
+    raw = str(path).strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("Invalid project path")
+    expanded = os.path.expanduser(raw)
+    real = os.path.realpath(expanded)
+    if len(real) > 1:
+        real = real.rstrip("/")
+    return real
+
+
+def now_iso_local() -> str:
+    """Return current local ISO-8601 timestamp (+08:00 default)."""
+    return datetime.now(DEFAULT_TZ).isoformat(timespec="seconds")
+
+
+def _register_candidate(
+    registry: dict[str, DiscoveredProject],
+    raw_root: str,
+    name: str,
+    source: str,
+    name_priority: int,
+    *,
+    registry_updated_at: str | None = None,
+    main_thread_id: str | None = None,
+    main_session_id: str | None = None,
+) -> None:
+    try:
+        canon = canonical_root(raw_root)
+    except ValueError:
+        return
+    clean_name = (name or "").strip() or Path(canon).name or canon
+
+    existing = registry.get(canon)
+    if existing is None:
+        registry[canon] = DiscoveredProject(
+            root=canon,
+            display_name=clean_name,
+            sources=[source],
+            registry_updated_at=registry_updated_at or None,
+            main_thread_id=main_thread_id or None,
+            main_session_id=main_session_id or None,
+            _name_priority=name_priority if (name or "").strip() else 99,
+        )
+        return
+
+    if source not in existing.sources:
+        existing.sources.append(source)
+    if (name or "").strip() and name_priority < existing._name_priority:
+        existing.display_name = clean_name
+        existing._name_priority = name_priority
+    if main_thread_id and not existing.main_thread_id:
+        existing.main_thread_id = main_thread_id
+    if main_session_id and not existing.main_session_id:
+        existing.main_session_id = main_session_id
+    if registry_updated_at and (
+        not existing.registry_updated_at or registry_updated_at > existing.registry_updated_at
+    ):
+        existing.registry_updated_at = registry_updated_at
+
+
+def _read_registry_json(
+    path: Path | None,
+    source: str,
+    name_priority: int,
+    registry: dict[str, DiscoveredProject],
+    warnings: list[str],
+) -> None:
+    if path is None or not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        warnings.append(f"读取注册表 {path} 失败：{exc}")
+        return
+    items = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        warnings.append(f"注册表 {path} 缺少 projects 列表")
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("enabled") is False:
+            continue
+        raw_root = str(item.get("root") or "").strip()
+        if not raw_root:
+            continue
+        _register_candidate(
+            registry,
+            raw_root,
+            str(item.get("project") or ""),
+            source,
+            name_priority,
+            registry_updated_at=str(item.get("updated_at") or "") or None,
+            main_thread_id=str(item.get("main_thread_id") or "") or None,
+            main_session_id=str(item.get("main_session_id") or "") or None,
+        )
+
+
+def _read_t3_sqlite_projects(
+    db_path: Path | None,
+    registry: dict[str, DiscoveredProject],
+    warnings: list[str],
+) -> None:
+    if db_path is None or not db_path.exists():
+        return
+    scratch_canon = canonical_root(Path.home() / ".t3" / "scratch")
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.5)
+        rows = conn.execute(
+            """
+            SELECT title, workspace_root
+            FROM projection_projects
+            WHERE deleted_at IS NULL AND archived_at IS NULL
+            """
+        ).fetchall()
+    except Exception as exc:
+        warnings.append(f"只读查询 T3 项目库 {db_path} 失败：{exc}")
+        return
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    for title, workspace_root in rows:
+        raw_root = str(workspace_root or "").strip()
+        if not raw_root:
+            continue
+        try:
+            canon = canonical_root(raw_root)
+        except ValueError:
+            continue
+        if canon == scratch_canon:
+            continue
+        state_file = Path(canon) / "ops" / "ceo" / "weekly-state.json"
+        if canon in registry or state_file.exists():
+            _register_candidate(
+                registry,
+                canon,
+                str(title or ""),
+                "t3_project",
+                name_priority=2,
+            )
+
+
+def _scan_extra_dirs_for_weekly_state(
+    scan_dirs: list[Path] | None,
+    registry: dict[str, DiscoveredProject],
+) -> None:
+    if not scan_dirs:
+        return
+    for base in scan_dirs:
+        if not base.exists() or not base.is_dir():
+            continue
+        try:
+            children = list(base.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            state_file = child / "ops" / "ceo" / "weekly-state.json"
+            if state_file.exists():
+                _register_candidate(
+                    registry,
+                    str(child),
+                    child.name,
+                    "local_scan",
+                    name_priority=5,
+                )
+
+
+def discover_projects(
+    config: CollectorConfig,
+) -> tuple[dict[str, DiscoveredProject], list[str]]:
+    """Discover and deduplicate managed projects across T3/DSH registries & T3 projects."""
+    registry: dict[str, DiscoveredProject] = {}
+    warnings: list[str] = []
+
+    _read_registry_json(
+        config.t3_registry_path, "t3_registry", 1, registry, warnings
+    )
+    _read_registry_json(
+        config.dsh_registry_path, "dsh_registry", 3, registry, warnings
+    )
+    _read_t3_sqlite_projects(config.t3_db_path, registry, warnings)
+    _scan_extra_dirs_for_weekly_state(config.extra_scan_dirs, registry)
+
+    return registry, warnings
+
+
+def load_proactive_controls(
+    config_path: Path | None,
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Load `~/.t3/project-proactive-controls.json` read-only, normalizing keys."""
+    if config_path is None or not config_path.exists():
+        return {}, None
+    try:
+        raw_text = config_path.read_text(encoding="utf-8")
+        if not raw_text.strip():
+            return {}, None
+        data = json.loads(raw_text)
+    except Exception as exc:
+        return {}, f"主动推进控制文件 {config_path} 解析失败（已回退默认开启）：{exc}"
+
+    if not isinstance(data, dict):
+        return {}, f"主动推进控制文件 {config_path} 根结构不是对象（已回退默认开启）"
+
+    raw_projects = data.get("projects")
+    if raw_projects is None:
+        return {}, None
+    if not isinstance(raw_projects, dict):
+        return {}, f"主动推进控制文件 {config_path} 缺少合法 projects 映射（已回退默认开启）"
+
+    normalized: dict[str, dict[str, Any]] = {}
+    for raw_key, entry in raw_projects.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            canon = canonical_root(raw_key)
+        except ValueError:
+            continue
+        if isinstance(entry.get("proactive_enabled"), bool):
+            normalized[canon] = dict(entry)
+    return normalized, None
+
+
+def set_proactive_control(
+    config: CollectorConfig,
+    project_root: str,
+    proactive_enabled: bool,
+    *,
+    updated_by: str = "goals-dashboard",
+) -> dict[str, Any]:
+    """Validate and atomically update a managed project's proactive toggle."""
+    if not isinstance(project_root, str) or not project_root.strip():
+        raise InvalidProactivePayloadError("project_root 必须为非空路径字符串")
+    if not isinstance(proactive_enabled, bool):
+        raise InvalidProactivePayloadError("proactive_enabled 必须为布尔值 true 或 false")
+    if config.proactive_config_path is None:
+        raise ProactiveConfigError("未配置主动推进控制文件路径")
+
+    try:
+        canon = canonical_root(project_root)
+    except ValueError as exc:
+        raise InvalidProactivePayloadError(f"project_root 路径非法：{exc}") from exc
+
+    discovered, _ = discover_projects(config)
+    target = discovered.get(canon)
+    if target is None:
+        raise UnmanagedProjectError(
+            f"路径未在受管项目清单中，拒绝写入：{canon}"
+        )
+
+    config_path = config.proactive_config_path
+    now_iso = now_iso_local()
+
+    with _PROACTIVE_WRITE_LOCK:
+        projects_map: dict[str, dict[str, Any]] = {}
+        if config_path.exists():
+            raw_text = config_path.read_text(encoding="utf-8")
+            if raw_text.strip():
+                try:
+                    existing = json.loads(raw_text)
+                except Exception as exc:
+                    raise ProactiveConfigError(
+                        f"现有控制文件 {config_path} JSON 损坏，已中止写入以防覆盖：{exc}"
+                    ) from exc
+                if not isinstance(existing, dict):
+                    raise ProactiveConfigError(
+                        f"现有控制文件 {config_path} 根结构非法，已中止写入"
+                    )
+                raw_projects = existing.get("projects") or {}
+                if not isinstance(raw_projects, dict):
+                    raise ProactiveConfigError(
+                        f"现有控制文件 {config_path} projects 字段非法，已中止写入"
+                    )
+                for k, v in raw_projects.items():
+                    if not isinstance(v, dict):
+                        continue
+                    try:
+                        ck = canonical_root(k)
+                    except ValueError:
+                        continue
+                    projects_map[ck] = dict(v)
+
+        entry = dict(projects_map.get(canon) or {})
+        entry["project_name"] = target.display_name
+        entry["proactive_enabled"] = proactive_enabled
+        entry["updated_at"] = now_iso
+        entry["updated_by"] = updated_by
+        projects_map[canon] = entry
+
+        payload = {
+            "version": 1,
+            "updated_at": now_iso,
+            "projects": projects_map,
+        }
+
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(config_path.parent),
+                prefix=".project-proactive-controls.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = tmp_file.name
+                json.dump(payload, tmp_file, ensure_ascii=False, indent=2)
+                tmp_file.write("\n")
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+            os.replace(tmp_path, config_path)
+            tmp_path = None
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+    return {
+        "project_root": canon,
+        "project_name": target.display_name,
+        "proactive_enabled": proactive_enabled,
+        "proactive_source": "explicit",
+        "updated_at": now_iso,
+        "updated_by": updated_by,
+        "config_path": str(config_path),
+    }
+
+
+def _clean_md_line(text: str) -> str:
+    s = _MD_LINK_RE.sub(r"\1", text)
+    s = s.replace("**", "").replace("__", "").replace("`", "")
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > 180:
+        s = s[:177] + "..."
+    return s
+
+
+def extract_ledger_summary(ledger_path: Path) -> dict[str, Any] | None:
+    """Read-only extraction of the latest section heading & key bullets from weekly-ledger.md."""
+    if not ledger_path.exists() or not ledger_path.is_file():
+        return None
+    try:
+        with ledger_path.open("r", encoding="utf-8", errors="replace") as fh:
+            content = fh.read(131072)
+    except OSError:
+        return None
+    if not content.strip():
+        return None
+
+    lines = content.splitlines()
+    section_starts = [
+        idx for idx, line in enumerate(lines) if line.startswith("## ")
+    ]
+    start_idx = section_starts[-1] if section_starts else 0
+    section_lines = lines[start_idx:]
+
+    heading = ""
+    highlights: list[str] = []
+    for raw in section_lines:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("## ") and not heading:
+            heading = _clean_md_line(stripped[3:])
+            continue
+        if stripped.startswith(("#", ">", "|", "---", "```")):
+            continue
+        if stripped.startswith(("- ", "* ")):
+            cleaned = _clean_md_line(stripped[2:])
+        else:
+            cleaned = _clean_md_line(stripped)
+        if cleaned:
+            highlights.append(cleaned)
+        if len(highlights) >= 4:
+            break
+
+    if not heading and not highlights:
+        return None
+    try:
+        mtime_iso = datetime.fromtimestamp(
+            ledger_path.stat().st_mtime, tz=DEFAULT_TZ
+        ).isoformat(timespec="seconds")
+    except OSError:
+        mtime_iso = None
+    return {
+        "heading": heading or "最新台账摘要",
+        "highlights": highlights,
+        "mtime": mtime_iso,
+        "path": str(ledger_path),
+    }
+
+
+def _format_objective_payload(
+    obj: dict[str, Any], calc: ModuleType
+) -> dict[str, Any]:
+    weight = float(obj.get("weight", 0.0))
+    krs_raw = obj.get("key_results") or []
+    krs_out: list[dict[str, Any]] = []
+    completed_krs = 0
+    for kr in krs_raw:
+        if not isinstance(kr, dict):
+            continue
+        kr_rate = float(kr.get("completion_rate", 0.0))
+        if kr_rate >= 100.0:
+            completed_krs += 1
+        unit = str(kr.get("unit") or "").strip()
+        base_str = calc.format_num(kr.get("baseline", 0))
+        curr_str = calc.format_num(kr.get("current", 0))
+        target_str = calc.format_num(kr.get("target", 0))
+        unit_suffix = f" {unit}" if unit else ""
+        krs_out.append(
+            {
+                "id": str(kr.get("id") or ""),
+                "title": str(kr.get("title") or ""),
+                "metric": str(kr.get("metric") or ""),
+                "weight": float(kr.get("weight", 0.0)),
+                "weight_pct": round(float(kr.get("weight", 0.0)) * 100.0, 1),
+                "baseline": kr.get("baseline", 0),
+                "target": kr.get("target", 0),
+                "current": kr.get("current", 0),
+                "unit": unit,
+                "value_text": f"{curr_str} / {target_str}{unit_suffix}",
+                "baseline_text": f"{base_str}{unit_suffix}",
+                "completion_rate": round(kr_rate, 2),
+                "evidence": str(kr.get("evidence") or "").strip(),
+            }
+        )
+
+    unit = str(obj.get("unit") or "").strip()
+    scoring_mode = str(obj.get("scoring_mode") or ("key_results" if krs_out else "direct"))
+    obj_rate = float(obj.get("completion_rate", 0.0))
+
+    if krs_out and unit in ("", "kr_weighted_pct", "%"):
+        value_text = f"{completed_krs}/{len(krs_out)} KR 达标"
+    else:
+        curr_str = calc.format_num(obj.get("current", 0))
+        target_str = calc.format_num(obj.get("target", 100))
+        unit_suffix = f" {unit}" if unit and unit != "kr_weighted_pct" else ""
+        value_text = f"{curr_str} / {target_str}{unit_suffix}"
+
+    tracker = dict(obj.get("stagnation_tracker") or {})
+    return {
+        "id": str(obj.get("id") or "?"),
+        "title": str(obj.get("title") or "(未命名目标)"),
+        "weight": weight,
+        "weight_pct": round(weight * 100.0, 1),
+        "scoring_mode": scoring_mode,
+        "baseline": obj.get("baseline", 0),
+        "target": obj.get("target", 100),
+        "current": obj.get("current", 0),
+        "unit": unit,
+        "value_text": value_text,
+        "completion_rate": round(obj_rate, 2),
+        "weighted_contribution": round(float(obj.get("weighted_contribution", 0.0)), 2),
+        "stagnation": {
+            "breaker_status": str(tracker.get("breaker_status") or "observing"),
+            "stagnation_hours": float(tracker.get("stagnation_hours", 0.0)),
+            "observation_window_hours": float(tracker.get("observation_window_hours", 48.0)),
+            "strategy_name": str(tracker.get("strategy_name") or ""),
+            "pivot_plan": str(tracker.get("pivot_plan") or ""),
+        },
+        "key_results": krs_out,
+    }
+
+
+def evaluate_project(
+    item: DiscoveredProject,
+    proactive_entry: dict[str, Any] | None,
+    calc: ModuleType,
+    *,
+    as_of_override: str | None = None,
+) -> dict[str, Any]:
+    """Read-only evaluation of one project's weekly-state.json + ledger + proactive status."""
+    root_path = Path(item.root)
+    root_exists = root_path.exists()
+    state_path = root_path / "ops" / "ceo" / "weekly-state.json"
+    ledger_path = root_path / "ops" / "ceo" / "weekly-ledger.md"
+
+    if proactive_entry is not None and isinstance(
+        proactive_entry.get("proactive_enabled"), bool
+    ):
+        proactive_enabled = proactive_entry["proactive_enabled"]
+        proactive_source = "explicit"
+        proactive_updated_at = proactive_entry.get("updated_at")
+        proactive_updated_by = proactive_entry.get("updated_by")
+    else:
+        proactive_enabled = True
+        proactive_source = "default"
+        proactive_updated_at = None
+        proactive_updated_by = None
+
+    state_exists = state_path.exists()
+    state_mtime: str | None = None
+    if state_exists:
+        try:
+            state_mtime = datetime.fromtimestamp(
+                state_path.stat().st_mtime, tz=DEFAULT_TZ
+            ).isoformat(timespec="seconds")
+        except OSError:
+            state_mtime = None
+
+    raw_state: dict[str, Any] | None = None
+    error_detail: str | None = None
+    parse_error_status: str | None = None
+    result: dict[str, Any] | None = None
+
+    if not state_exists:
+        result = calc.build_missing_state_result(
+            state_path, as_of_override=as_of_override
+        )
+    else:
+        try:
+            raw_text = state_path.read_text(encoding="utf-8")
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            parse_error_status = "invalid_json"
+            error_detail = f"weekly-state.json JSON 解析失败（第 {exc.lineno} 行第 {exc.colno} 列）：{exc.msg}"
+        except Exception as exc:
+            parse_error_status = "invalid_json"
+            error_detail = f"读取 weekly-state.json 失败：{exc}"
+        else:
+            if not isinstance(parsed, dict):
+                parse_error_status = "invalid_state"
+                error_detail = "weekly-state.json 根节点必须为 JSON 对象"
+            else:
+                raw_state = parsed
+                try:
+                    result, _warnings = calc.evaluate_state(
+                        raw_state, as_of_override=as_of_override
+                    )
+                except Exception as exc:
+                    parse_error_status = "invalid_state"
+                    error_detail = f"weekly-state.json 结构或指标字段异常：{exc}"
+
+    if parse_error_status is not None or result is None:
+        as_of_dt = (
+            calc.parse_iso_datetime(as_of_override, DEFAULT_TZ)
+            if as_of_override
+            else datetime.now(DEFAULT_TZ)
+        )
+        week_info = calc.current_calendar_week_info(as_of_dt)
+        goal_status = parse_error_status or "invalid_state"
+        return {
+            "id": item.root,
+            "name": item.display_name,
+            "state_project_slug": "",
+            "root": item.root,
+            "root_exists": root_exists,
+            "state_path": str(state_path),
+            "state_exists": state_exists,
+            "sources": item.sources,
+            "source_labels": [SOURCE_LABELS.get(s, s) for s in item.sources],
+            "goals_ready": False,
+            "goal_status": goal_status,
+            "goal_status_short": GOAL_STATUS_SHORT_LABELS.get(goal_status, goal_status),
+            "goal_status_label": error_detail or "账本文件损坏或格式无效",
+            "goal_issues": [goal_status],
+            "goal_issue_reasons": [error_detail or "账本文件损坏或格式无效"],
+            "error_detail": error_detail,
+            "week_id": "",
+            "period": "",
+            "current_iso_week": week_info["iso_week"],
+            "current_week_period": week_info["period"],
+            "phase": "",
+            "week_status": "",
+            "delivery_mode": "",
+            "weighted_completion_rate": None,
+            "elapsed_week_ratio": week_info["elapsed_week_ratio"],
+            "schedule_delta": None,
+            "current_cadence_tier": "",
+            "recommended_cadence_tier": "pending_goals",
+            "cadence_tier_display": "pending_goals",
+            "cadence_tier_label": CADENCE_SHORT_LABELS["pending_goals"],
+            "cadence_change_needed": False,
+            "tier_reasons": [error_detail or "请先修复 ops/ceo/weekly-state.json"],
+            "ops_health": {},
+            "stagnation_breakers_tripped": [],
+            "warnings": [],
+            "objectives": [],
+            "updated_at": state_mtime,
+            "state_mtime": state_mtime,
+            "ledger_summary": extract_ledger_summary(ledger_path),
+            "proactive_enabled": proactive_enabled,
+            "proactive_source": proactive_source,
+            "proactive_updated_at": proactive_updated_at,
+            "proactive_updated_by": proactive_updated_by,
+        }
+
+    summary = result.get("summary") or {}
+    goal_status = str(summary.get("goal_status") or "missing_state_file")
+    goals_ready = bool(summary.get("goals_ready"))
+    goal_issues = list(summary.get("goal_issues") or [])
+    goal_reasons = list(summary.get("goal_issue_reasons") or [])
+    if not root_exists and goal_status == "missing_state_file":
+        goal_reasons = [f"项目目录不存在：{item.root}"]
+
+    state_slug = str(summary.get("project") or (raw_state or {}).get("project") or "").strip()
+    display_name = item.display_name
+    if item._name_priority >= 5 and raw_state:
+        state_name = str(raw_state.get("project_name") or raw_state.get("project") or "").strip()
+        if state_name:
+            display_name = state_name
+
+    cur_tier = str(summary.get("current_cadence_tier") or "").strip()
+    rec_tier = str(summary.get("recommended_cadence_tier") or "pending_goals").strip()
+    effective_tier = cur_tier or rec_tier or "pending_goals"
+    if not goals_ready and effective_tier not in ("sprint", "cruise", "autopilot", "paused"):
+        effective_tier = "pending_goals"
+
+    objectives = [
+        _format_objective_payload(obj, calc)
+        for obj in (result.get("objectives") or [])
+        if isinstance(obj, dict)
+    ]
+
+    recorded_updated_at = (
+        str((raw_state or {}).get("updated_at") or "").strip()
+        or state_mtime
+        or item.registry_updated_at
+    )
+
+    return {
+        "id": item.root,
+        "name": display_name,
+        "state_project_slug": state_slug,
+        "root": item.root,
+        "root_exists": root_exists,
+        "state_path": str(state_path),
+        "state_exists": state_exists,
+        "sources": item.sources,
+        "source_labels": [SOURCE_LABELS.get(s, s) for s in item.sources],
+        "goals_ready": goals_ready,
+        "goal_status": goal_status,
+        "goal_status_short": GOAL_STATUS_SHORT_LABELS.get(goal_status, goal_status),
+        "goal_status_label": calc.GOAL_STATUS_LABELS.get(goal_status, goal_status),
+        "goal_issues": goal_issues,
+        "goal_issue_reasons": goal_reasons,
+        "error_detail": None,
+        "week_id": str(summary.get("week_id") or ""),
+        "period": str(summary.get("period") or ""),
+        "current_iso_week": str(summary.get("current_iso_week") or ""),
+        "current_week_period": str(summary.get("current_week_period") or ""),
+        "phase": str(summary.get("phase") or ""),
+        "week_status": str((raw_state or {}).get("week_status") or ""),
+        "delivery_mode": str((raw_state or {}).get("delivery_mode") or ""),
+        "weighted_completion_rate": summary.get("weighted_completion_rate"),
+        "elapsed_week_ratio": summary.get("elapsed_week_ratio"),
+        "schedule_delta": summary.get("schedule_delta"),
+        "current_cadence_tier": cur_tier,
+        "recommended_cadence_tier": rec_tier,
+        "cadence_tier_display": effective_tier,
+        "cadence_tier_label": CADENCE_SHORT_LABELS.get(effective_tier, effective_tier),
+        "cadence_change_needed": bool(summary.get("cadence_change_needed")),
+        "tier_reasons": list(summary.get("tier_reasons") or []),
+        "ops_health": dict(summary.get("ops_health") or {}),
+        "stagnation_breakers_tripped": list(
+            summary.get("stagnation_breakers_tripped") or []
+        ),
+        "warnings": list(summary.get("warnings") or []),
+        "objectives": objectives,
+        "updated_at": recorded_updated_at,
+        "state_mtime": state_mtime,
+        "ledger_summary": extract_ledger_summary(ledger_path) if state_exists else None,
+        "proactive_enabled": proactive_enabled,
+        "proactive_source": proactive_source,
+        "proactive_updated_at": proactive_updated_at,
+        "proactive_updated_by": proactive_updated_by,
+    }
+
+
+def _default_project_sort_key(project: dict[str, Any]) -> tuple[Any, ...]:
+    goals_ready = project["goals_ready"]
+    proactive_rank = 0 if project["proactive_enabled"] else 1
+    if goals_ready:
+        rate = project.get("weighted_completion_rate")
+        rate_val = float(rate) if isinstance(rate, (int, float)) else -1.0
+        return (0, proactive_rank, -rate_val, project["name"].lower())
+
+    status_order = {
+        "invalid_json": 0,
+        "invalid_state": 1,
+        "stale_week": 2,
+        "unconfirmed_goals": 3,
+        "empty_goals": 4,
+        "missing_state_file": 5,
+    }
+    st_rank = status_order.get(project["goal_status"], 9)
+    return (1, st_rank, proactive_rank, project["name"].lower())
+
+
+def collect_dashboard_snapshot(
+    config: CollectorConfig,
+    *,
+    as_of_override: str | None = None,
+) -> dict[str, Any]:
+    """Collect a fresh, zero-cache real-time snapshot across all discovered projects."""
+    started = time.perf_counter()
+    calc = load_calc_module()
+
+    as_of_dt = (
+        calc.parse_iso_datetime(as_of_override, DEFAULT_TZ)
+        if as_of_override
+        else datetime.now(DEFAULT_TZ)
+    )
+    week_info = calc.current_calendar_week_info(as_of_dt)
+
+    discovered, discovery_warnings = discover_projects(config)
+    proactive_map, proactive_warning = load_proactive_controls(
+        config.proactive_config_path
+    )
+
+    projects = [
+        evaluate_project(
+            item,
+            proactive_map.get(canon),
+            calc,
+            as_of_override=as_of_override,
+        )
+        for canon, item in discovered.items()
+    ]
+    projects.sort(key=_default_project_sort_key)
+
+    active_projects = [p for p in projects if p["goals_ready"]]
+    missing_projects = [p for p in projects if not p["goals_ready"]]
+    proactive_enabled_count = sum(1 for p in projects if p["proactive_enabled"])
+    proactive_paused_count = len(projects) - proactive_enabled_count
+    active_proactive_count = sum(
+        1 for p in active_projects if p["proactive_enabled"]
+    )
+
+    active_rates = [
+        float(p["weighted_completion_rate"])
+        for p in active_projects
+        if isinstance(p.get("weighted_completion_rate"), (int, float))
+    ]
+    avg_rate = round(sum(active_rates) / len(active_rates), 2) if active_rates else None
+    completed_count = sum(1 for r in active_rates if r >= 100.0)
+    stagnation_alert_count = sum(
+        1 for p in projects if len(p.get("stagnation_breakers_tripped") or []) > 0
+    )
+    def _safe_int(val: Any) -> int:
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return 0
+
+    cron_failed_count = sum(
+        1
+        for p in projects
+        if _safe_int((p.get("ops_health") or {}).get("cron_failed")) > 0
+    )
+
+    missing_breakdown: dict[str, int] = {}
+    for p in missing_projects:
+        st = p["goal_status"]
+        missing_breakdown[st] = missing_breakdown.get(st, 0) + 1
+
+    tier_counts: dict[str, int] = {
+        "sprint": 0,
+        "cruise": 0,
+        "autopilot": 0,
+        "pending_goals": 0,
+    }
+    for p in projects:
+        t = p.get("cadence_tier_display") or "pending_goals"
+        tier_counts[t] = tier_counts.get(t, 0) + 1
+
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+
+    return {
+        "schema_version": "1.0",
+        "overview": {
+            "generated_at": as_of_dt.isoformat(timespec="seconds"),
+            "current_iso_week": week_info["iso_week"],
+            "current_week_period": week_info["period"],
+            "elapsed_week_ratio": week_info["elapsed_week_ratio"],
+            "total_projects": len(projects),
+            "active_goals_count": len(active_projects),
+            "missing_goals_count": len(missing_projects),
+            "missing_breakdown": missing_breakdown,
+            "proactive_enabled_count": proactive_enabled_count,
+            "proactive_paused_count": proactive_paused_count,
+            "active_proactive_count": active_proactive_count,
+            "average_completion_rate": avg_rate,
+            "completed_projects_count": completed_count,
+            "stagnation_alert_projects_count": stagnation_alert_count,
+            "cron_failed_projects_count": cron_failed_count,
+            "tier_counts": tier_counts,
+        },
+        "projects": projects,
+        "meta": {
+            "collector_ms": elapsed_ms,
+            "proactive_config_path": (
+                str(config.proactive_config_path)
+                if config.proactive_config_path
+                else ""
+            ),
+            "proactive_config_warning": proactive_warning,
+            "discovery_warnings": discovery_warnings,
+            "zero_token_realtime": True,
+        },
+    }

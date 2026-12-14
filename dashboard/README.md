@@ -1,0 +1,70 @@
+# 跨项目周目标与推进度实时看板（`dashboard/`）
+
+零重依赖、零 LLM Token 消耗的本机实时 Web 看板，用于一眼查看所有受管项目本周的目标、各子目标/KR 推进度，并一键控制每个项目是否开启主动推进。
+
+## 核心能力
+
+1. **自动发现并合并去重项目（只读外部仓）**：
+   - 自动读取 `~/.t3/project-main-controls.json`、`~/.dsh/project-main-controls.json`、`~/.t3/userdata/statev2.sqlite`（只读 `mode=ro`，纳入含 `ops/ceo/weekly-state.json` 的 T3 项目）以及 `~/Projects/*/ops/ceo/weekly-state.json`；
+   - 按 `os.path.realpath(root)` 规范化去重，绝不修改任何外部业务仓库文件。
+2. **口径单一真值源**：
+   - 直接只读导入本仓 [`dsh/scripts/ceo_progress_calc.py`](../dsh/scripts/ceo_progress_calc.py) 计算：当前自然周 `week_id`、各目标与 KR 完成率 `%`、周加权总完成率 `%`、时间进度偏差、停滞熔断状态、调频档位（`sprint` / `cruise` / `autopilot`）及「本周未设目标」状态（缺失账本 / 滞后旧周 / 目标为空 / 未确认 / 损坏 JSON）。
+   - 同时只读提取各项目 `ops/ceo/weekly-ledger.md` 最新一节摘要。
+3. **每项目主动推进开关（共享原子持久化）**：
+   - 看板每张项目卡片提供即点即生效的「主动推进」开关（`开启 / 已暂停`），通过 `POST /api/proactive` 原子写入 `~/.t3/project-proactive-controls.json`（支持 `MAIN_CONTROL_PROACTIVE_CONFIG` 环境变量覆盖）；
+   - 未显式登记的项目默认 `proactive_enabled: true`（`proactive_source: "default"`），切换后记为 `explicit`；
+   - 暂停主动推进的项目仍完整保留展示其本周目标与推进度，并醒目标示「已暂停主动推进」。
+
+## 快速启停
+
+默认仅监听 `127.0.0.1:8795`：
+
+```bash
+# 启动后台服务并校验健康检查
+./dashboard/manage_dashboard.sh start
+
+# 查看状态与健康检查
+./dashboard/manage_dashboard.sh status
+
+# 查看最近日志
+./dashboard/manage_dashboard.sh logs
+
+# 停止 / 重启
+./dashboard/manage_dashboard.sh stop
+./dashboard/manage_dashboard.sh restart
+```
+
+浏览器直接访问：<http://127.0.0.1:8795/>
+
+如需更换端口：
+
+```bash
+GOALS_DASHBOARD_PORT=8796 ./dashboard/manage_dashboard.sh start
+```
+
+### 可选：macOS `launchd` 开机常驻与一键卸载
+
+与 `com.t3code.error-watchdog` 完全隔离，使用独立标签 `com.t3code.weekly-goals-dashboard`：
+
+```bash
+# 安装并拉起常驻 LaunchAgent
+./dashboard/manage_dashboard.sh install-launchd
+
+# 一键停止并卸载 LaunchAgent
+./dashboard/manage_dashboard.sh uninstall-launchd
+```
+
+## 本地 API
+
+| 路由 | 方法 | 说明 |
+| :--- | :--- | :--- |
+| `/` | `GET` | 单页实时看板界面（前端默认每 8 秒自动刷新，支持手动立即刷新） |
+| `/api/health` | `GET` | 服务健康状态与共享控制文件路径 |
+| `/api/dashboard` | `GET` | 实时直读磁盘返回总览统计与全量项目目标/进度快照（`Cache-Control: no-store`） |
+| `/api/proactive` | `POST` | 切换受管项目主动推进开关，Body: `{"project_root": "...", "proactive_enabled": true\|false}` |
+
+## 自动化测试
+
+```bash
+python3 -m unittest discover -s dashboard -p "test_*.py" -v
+```

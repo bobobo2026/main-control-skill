@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>跨项目周目标与推进度实时看板</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">◎</div>
+        <div>
+          <h1 class="brand-title">跨项目周目标与推进度实时看板</h1>
+          <div class="brand-sub">
+            <span id="week-badge" class="pill pill-week">加载当前自然周…</span>
+            <span id="elapsed-badge" class="pill pill-neutral">周时间进度 —</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="live-status" id="live-status" title="直接读取本地磁盘 JSON，零 LLM Token 消耗">
+          <span class="live-dot" id="live-dot"></span>
+          <span id="live-label">实时直读 · 0 Token</span>
+          <span class="sep">·</span>
+          <span id="last-sync">同步中…</span>
+        </div>
+        <button type="button" class="btn btn-ghost" id="btn-auto-refresh" title="切换自动轮询刷新">
+          自动刷新: 开 (8s)
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-refresh">
+          立即刷新
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="banner-area" class="banner-area" hidden></div>
+
+    <section class="overview-grid" aria-label="顶部总览">
+      <button type="button" class="kpi-card" data-filter-jump="all">
+        <div class="kpi-label">监控项目总数</div>
+        <div class="kpi-value tabular" id="kpi-total">—</div>
+        <div class="kpi-foot" id="kpi-total-foot">自动聚合 T3 / DSH 注册表与本地项目</div>
+      </button>
+
+      <button type="button" class="kpi-card kpi-card-active" data-filter-jump="active">
+        <div class="kpi-label">已定本周目标 · 整体推进</div>
+        <div class="kpi-value-row">
+          <span class="kpi-value tabular" id="kpi-active-count">—</span>
+          <span class="kpi-unit">个项目</span>
+          <span class="kpi-avg tabular" id="kpi-avg-rate">—%</span>
+        </div>
+        <div class="kpi-mini-bar" aria-hidden="true">
+          <div class="kpi-mini-fill" id="kpi-avg-fill" style="width:0%"></div>
+          <div class="kpi-mini-marker" id="kpi-elapsed-marker" style="left:0%" title="当前自然周时间进度"></div>
+        </div>
+        <div class="kpi-foot" id="kpi-active-foot">平均加权完成率 · 含达成与告警统计</div>
+      </button>
+
+      <button type="button" class="kpi-card kpi-card-warn" data-filter-jump="missing_goals">
+        <div class="kpi-label">本周未设目标</div>
+        <div class="kpi-value tabular" id="kpi-missing-count">—</div>
+        <div class="kpi-foot" id="kpi-missing-foot">缺少账本 / 滞后旧周 / 目标为空 / 待确认</div>
+      </button>
+
+      <div class="kpi-card kpi-card-proactive">
+        <div class="kpi-label">主动推进控制（共享配置）</div>
+        <div class="proactive-split">
+          <button type="button" class="split-pill split-on" data-filter-jump="proactive_on">
+            <span class="split-name">主动推进中</span>
+            <strong class="split-num tabular" id="kpi-proactive-on">—</strong>
+          </button>
+          <button type="button" class="split-pill split-off" data-filter-jump="proactive_paused">
+            <span class="split-name">已暂停</span>
+            <strong class="split-num tabular" id="kpi-proactive-paused">—</strong>
+          </button>
+        </div>
+        <div class="kpi-foot" id="kpi-proactive-foot">每张卡片支持一键开关，立即持久生效</div>
+      </div>
+    </section>
+
+    <section class="toolbar" aria-label="筛选与排序">
+      <div class="filter-tabs" role="tablist" aria-label="项目状态筛选">
+        <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true">
+          全部 <span class="tab-count tabular" id="cnt-all">0</span>
+        </button>
+        <button type="button" class="tab" data-filter="active" role="tab" aria-selected="false">
+          推进中 <span class="tab-count tabular" id="cnt-active">0</span>
+        </button>
+        <button type="button" class="tab" data-filter="missing_goals" role="tab" aria-selected="false">
+          本周未设目标 <span class="tab-count tabular" id="cnt-missing">0</span>
+        </button>
+        <span class="tab-divider" aria-hidden="true"></span>
+        <button type="button" class="tab" data-filter="proactive_on" role="tab" aria-selected="false">
+          主动推进中 <span class="tab-count tabular" id="cnt-proactive-on">0</span>
+        </button>
+        <button type="button" class="tab" data-filter="proactive_paused" role="tab" aria-selected="false">
+          已暂停 <span class="tab-count tabular" id="cnt-proactive-paused">0</span>
+        </button>
+      </div>
+
+      <div class="toolbar-right">
+        <label class="search-wrap">
+          <span class="sr-only">搜索项目或目标</span>
+          <input
+            type="search"
+            id="search-input"
+            class="search-input"
+            placeholder="搜索项目名、目标或 KR…"
+            autocomplete="off"
+          >
+        </label>
+        <select id="sort-select" class="select-input" aria-label="排序方式">
+          <option value="default">排序：默认推荐</option>
+          <option value="rate_desc">排序：进度从高到低</option>
+          <option value="rate_asc">排序：进度从低到高</option>
+          <option value="updated_desc">排序：最近更新</option>
+          <option value="name_asc">排序：项目名称</option>
+        </select>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-all-krs">
+          展开全部 KR
+        </button>
+      </div>
+    </section>
+
+    <div id="content-root" class="content-root">
+      <div class="empty-state">正在读取本地项目周目标数据…</div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>本地只读外部项目 <code>ops/ceo/weekly-state.json</code> · 口径复用 <code>dsh/scripts/ceo_progress_calc.py</code></span>
+      <span id="footer-meta" class="tabular"></span>
+    </div>
+  </footer>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
