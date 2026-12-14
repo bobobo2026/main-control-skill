@@ -850,6 +850,24 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(items[0]["task_id"], "T-261214-81")
         self.assertEqual(items[0]["links"][0]["url"], "https://spacebit.cn/matrix-demo/v2/")
 
+    def test_legacy_non_relay_bucket_in_state_is_silenced_on_flush(self) -> None:
+        now = self.clock()
+        self.engine.state["project_buckets"]["proj-cn"] = {
+            "project_id": "proj-cn",
+            "project_title": "Claude视频中国风",
+            "ceo_thread_id": "ceo-cn",
+            "ceo_title": "⭐ Claude视频中国风｜大衍",
+            "first_at": now - 100,
+            "last_at": now - 100,
+            "next_check_at": now - 10,
+            "urgent": False,
+            "items": [{"thread_id": "worker-ze", "thread_title": "专线 · 泽", "digest": "旧版单棒"}],
+            "failures": [],
+        }
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        self.assertNotIn("proj-cn", self.engine.state["project_buckets"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

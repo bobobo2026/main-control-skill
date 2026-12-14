@@ -1934,6 +1934,23 @@ class T3WatchdogEngine:
                 bucket["next_check_at"] = max(now + 1.0, due_at)
                 continue
 
+            # 2.4 静默过滤闸二次兜底：若为非异常桶且开启仅接力唤醒，剔除升级前遗留的非 relay 条目
+            if not is_urgent and bool(self.config.get("relay_only_completion_wakeup", True)):
+                relay_items = [it for it in (bucket.get("items") or []) if it.get("is_relay")]
+                if not relay_items:
+                    self.append_ledger(
+                        {
+                            "lane": "P2_silent_completed",
+                            "event": "legacy_non_relay_bucket_silenced",
+                            "project": bucket["project_title"],
+                            "completed_count": len(bucket.get("items") or []),
+                        }
+                    )
+                    self.logger.info("静默过滤闸：丢弃非显式接力旧汇流桶 [%s]，不唤醒主控", bucket["project_title"])
+                    self.state["project_buckets"].pop(project_id, None)
+                    continue
+                bucket["items"] = relay_items
+
             # 2.5 若为非异常接力桶，派发前再次核查项目主动推进开关（防止等待 90s 期间主人已关闭开关）
             if not is_urgent:
                 bucket_root = bucket.get("workspace_root")
