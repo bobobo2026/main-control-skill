@@ -516,6 +516,24 @@ assert(rsi_ref_txt.include?("Measure") && rsi_ref_txt.include?("Diagnose") &&
   assert(has_missing_goal_rule, "Missing weekly-goal ask-and-propose rule verified in #{rel}")
 end
 
+# 20c. Core Executive CEO Doctrine consistency (owner sets goal, CEO owns all execution)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_core_doctrine = txt.include?("随时复盘") && txt.include?("灵活变通") &&
+                      (txt.include?("果断凌厉") || txt.include?("decisively")) &&
+                      (txt.include?("全权定夺") || txt.include?("owns 100% of execution"))
+  assert(has_core_doctrine, "Core Executive CEO doctrine verified in #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
