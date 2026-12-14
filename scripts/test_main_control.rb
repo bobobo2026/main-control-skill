@@ -1,7 +1,9 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Focused verification suite for main-control-skill governance & scripts.
+# Focused verification suite for main-control-skill governance, dual-runtime
+# scripts, RSI Executive CEO progress calculator, and global symlink alignment.
+#
 # Run:
 #   ruby scripts/test_main_control.rb                 # verify repo files & scripts in isolated temp dirs
 #   ruby scripts/test_main_control.rb --check-runtime # also verify ~/.dsh/skills & 5 global skill symlink roots
@@ -15,6 +17,7 @@ REPO_ROOT = File.expand_path("..", __dir__)
 ROLE_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/main_control_role.rb")
 REG_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/register_main_control.rb")
 PREFLIGHT_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/worktree_preflight.rb")
+CEO_CALC_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/ceo_progress_calc.py")
 CHECK_RUNTIME = ARGV.include?("--check-runtime")
 
 $passed = 0
@@ -39,6 +42,15 @@ def run_ruby(script, args = [], env = {})
   }.merge(env)
   stdout, stderr, status = Open3.capture3(clean_env, "ruby", script, *args)
   [stdout, stderr, status.exitstatus]
+end
+
+def run_ceo_calc(state_hash, tmp_dir, filename, extra_args = [])
+  path = File.join(tmp_dir, filename)
+  File.write(path, JSON.pretty_generate(state_hash))
+  stdout, stderr, status = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT, "--state", path, *extra_args
+  )
+  [stdout, stderr, status.exitstatus, path]
 end
 
 Dir.mktmpdir("mcs-test-") do |tmp|
@@ -124,7 +136,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   assert(uc == 0 && auc == 0 && au_data["role"] == "unconfigured" && au_data["reason"] == "main_control_unbound",
          "Unbound T3 entry returns role=unconfigured (main_control_unbound), never role=execution")
 
-  # 7. Legacy DSH pollution detection (simulating Xingtu mcp:launch:... in ~/.dsh/project-main-controls.json)
+  # 7. Legacy DSH pollution detection
   File.write(dsh_reg, JSON.pretty_generate(
     version: 1,
     projects: [
@@ -149,7 +161,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          poll_data["polluted_matches_current_thread"] == true,
          "T3 role detection flags legacy DSH registry polluted with a T3 thread id")
 
-  # 8. DSH runtime with empty main_session_id -> unconfigured (NOT role=execution!)
+  # 8. DSH runtime with empty main_session_id -> unconfigured
   File.write(dsh_reg, JSON.pretty_generate(
     version: 1,
     projects: [
@@ -183,9 +195,182 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          "worktree_preflight reports isolated=true on main-control-skill git repo")
   assert(pnc == 0 && JSON.parse(pf_non)["isolated"] == false && JSON.parse(pf_non)["head_state"] == "not_git_work_tree",
          "worktree_preflight reports not_git_work_tree on non-git directory")
+
+  # --- RSI Executive CEO Calculator (`ceo_progress_calc.py`) Tests ------------
+
+  # 11. Sprint via zero_to_one + lower-is-better KR + zero-baseline invariant + write-back
+  state_sprint_z2o = {
+    schema_version: "1.0",
+    project: "demo-z2o",
+    week_id: "W51",
+    start_date: "2026-12-14",
+    end_date: "2026-12-20",
+    timezone: "+08:00",
+    phase: "zero_to_one",
+    cadence_tier: "sprint",
+    ops_health: { cron_total: 4, cron_succeeded: 4, cron_failed: 0, automation_zero_faults: true, external_guard_status: "7/7 PASS" },
+    objectives: [
+      {
+        id: "O1",
+        title: "破零转化",
+        weight: 0.6,
+        scoring_mode: "key_results",
+        baseline: 0,
+        target: 100,
+        key_results: [
+          { id: "O1-KR1", title: "留资破零", weight: 0.5, baseline: 0, target: 1, current: 0 },
+          { id: "O1-KR2", title: "高意向互动超额测试", weight: 0.5, baseline: 0, target: 5, current: 8 }
+        ],
+        stagnation_tracker: {
+          strategy_name: "策略A",
+          last_delta_at: "2026-12-12T10:00:00+08:00",
+          observation_window_hours: 48,
+          delta_in_window: 0,
+          pivot_plan: "切换高杠杆工具页"
+        }
+      },
+      {
+        id: "O2",
+        title: "定时止血与零故障",
+        weight: 0.4,
+        scoring_mode: "key_results",
+        baseline: 0,
+        target: 100,
+        key_results: [
+          { id: "O2-KR1", title: "失败定时清零(降向指标)", weight: 0.5, baseline: 4, target: 0, current: 2 },
+          { id: "O2-KR2", title: "零错误不变量(0->0)", weight: 0.5, baseline: 0, target: 0, current: 0 }
+        ],
+        stagnation_tracker: {
+          strategy_name: "活跃窗口排班",
+          last_delta_at: "2026-12-14T12:00:00+08:00",
+          observation_window_hours: 24,
+          delta_in_window: 2
+        }
+      }
+    ],
+    history: []
+  }
+  o_z2o, e_z2o, c_z2o, p_z2o = run_ceo_calc(
+    state_sprint_z2o, tmp, "z2o.json",
+    ["--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json", "--write-back"]
+  )
+  z2o_sum = JSON.parse(o_z2o)
+  # O1 = (0% * 0.5 + 100%[clamped from 160%] * 0.5) = 50%; O2 = (50% * 0.5 + 100% * 0.5) = 75%
+  # Weighted = 0.6*50 + 0.4*75 = 60.0%
+  assert(c_z2o == 0 && z2o_sum["weighted_completion_rate"] == 60.0 &&
+         z2o_sum["recommended_cadence_tier"] == "sprint" &&
+         z2o_sum["stagnation_breakers_tripped"].length == 1 &&
+         z2o_sum["stagnation_breakers_tripped"][0]["objective_id"] == "O1",
+         "ceo_progress_calc handles zero_to_one sprint, lower-is-better KR, 0->0 invariant, clamping & stagnation breaker (#{e_z2o.strip})")
+
+  wb = JSON.parse(File.read(p_z2o))
+  assert(wb["summary"]["weighted_completion_rate"] == 60.0 && wb["objectives"][0]["stagnation_tracker"]["breaker_status"] == "tripped",
+         "ceo_progress_calc --write-back persists recomputed summary and tripped breaker status")
+
+  # 12. Overachievement opt-in flag vs negative clamping
+  o_over, _, c_over, _ = run_ceo_calc(
+    state_sprint_z2o, tmp, "over.json",
+    ["--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--allow-overachievement", "--format", "json"]
+  )
+  # O1 = (0*0.5 + 160*0.5) = 80%; O2 = 75%; Weighted = 0.6*80 + 0.4*75 = 78.0%
+  assert(c_over == 0 && JSON.parse(o_over)["weighted_completion_rate"] == 78.0,
+         "ceo_progress_calc --allow-overachievement uncaps KR completion above 100%")
+
+  # 13. Sprint triggered by schedule_delta < -15% in growth phase
+  state_lag = {
+    schema_version: "1.0",
+    project: "demo-lag",
+    week_id: "W52",
+    start_date: "2026-12-14",
+    end_date: "2026-12-20",
+    timezone: "+08:00",
+    phase: "growth",
+    cadence_tier: "cruise",
+    ops_health: { cron_total: 4, cron_succeeded: 4, cron_failed: 0, automation_zero_faults: true },
+    objectives: [
+      { id: "O1", title: "增长目标", weight: 1.0, baseline: 0, target: 100, current: 30,
+        stagnation_tracker: { observation_window_hours: 48, delta_in_window: 5 } }
+    ],
+    history: []
+  }
+  # At Dec 18 12:00 (4.5/7 days = 64.29% elapsed), 30% - 64.29% = -34.29% < -15% -> sprint!
+  o_lag, _, c_lag, _ = run_ceo_calc(
+    state_lag, tmp, "lag.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  lag_sum = JSON.parse(o_lag)
+  assert(c_lag == 0 && lag_sum["recommended_cadence_tier"] == "sprint" && lag_sum["cadence_change_needed"] == true &&
+         lag_sum["schedule_delta"] < -15.0,
+         "ceo_progress_calc upgrades to sprint when schedule_delta < -15%")
+
+  # 14. Sprint triggered by cron_failed > 0 even when progress is ahead of schedule
+  state_cron_fail = Marshal.load(Marshal.dump(state_lag))
+  state_cron_fail[:objectives][0][:current] = 95
+  state_cron_fail[:ops_health][:cron_failed] = 1
+  state_cron_fail[:ops_health][:cron_succeeded] = 3
+  state_cron_fail[:ops_health][:automation_zero_faults] = false
+  o_cf, _, c_cf, _ = run_ceo_calc(
+    state_cron_fail, tmp, "cron_fail.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  assert(c_cf == 0 && JSON.parse(o_cf)["recommended_cadence_tier"] == "sprint",
+         "ceo_progress_calc forces sprint when cron_failed > 0 despite high completion")
+
+  # 15. Cruise when growth phase, within +-15%, cron_failed=0, < 2 qualifying weeks
+  state_cruise = Marshal.load(Marshal.dump(state_lag))
+  state_cruise[:objectives][0][:current] = 60
+  o_cr, _, c_cr, _ = run_ceo_calc(
+    state_cruise, tmp, "cruise.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  assert(c_cr == 0 && JSON.parse(o_cr)["recommended_cadence_tier"] == "cruise",
+         "ceo_progress_calc recommends cruise when on-track (+-15%) and cron_failed=0")
+
+  # 16. Autopilot when 2 consecutive weeks >= 85% via --finalize-week and zero faults
+  state_auto = Marshal.load(Marshal.dump(state_lag))
+  state_auto[:objectives][0][:current] = 90
+  state_auto[:history] = [
+    { week_id: "W51", weighted_completion_rate: 88.5, cron_failed: 0, automation_zero_faults: true }
+  ]
+  o_ap, _, c_ap, _ = run_ceo_calc(
+    state_auto, tmp, "auto.json",
+    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"]
+  )
+  assert(c_ap == 0 && JSON.parse(o_ap)["recommended_cadence_tier"] == "autopilot",
+         "ceo_progress_calc recommends autopilot after 2 consecutive >=85% zero-fault weeks")
+
+  # 17. Tripped stagnation breaker blocks downgrade to autopilot
+  state_auto_tripped = Marshal.load(Marshal.dump(state_auto))
+  state_auto_tripped[:objectives][0][:stagnation_tracker] = {
+    strategy_name: "停滞策略",
+    last_delta_at: "2026-12-17T00:00:00+08:00",
+    observation_window_hours: 48,
+    delta_in_window: 0
+  }
+  o_apt, _, c_apt, _ = run_ceo_calc(
+    state_auto_tripped, tmp, "auto_tripped.json",
+    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"]
+  )
+  assert(c_apt == 0 && JSON.parse(o_apt)["recommended_cadence_tier"] == "cruise" &&
+         JSON.parse(o_apt)["stagnation_breakers_tripped"].length == 1,
+         "ceo_progress_calc prevents autopilot downgrade when stagnation circuit breaker is tripped")
+
+  # 18. Strict weight validation rejects non-1.0 objective weights + Markdown output renders cleanly
+  state_bad_w = Marshal.load(Marshal.dump(state_cruise))
+  state_bad_w[:objectives][0][:weight] = 0.7
+  _obw, ebw, cbw, _ = run_ceo_calc(state_bad_w, tmp, "bad_w.json", ["--strict", "--format", "json"])
+  assert(cbw != 0 && ebw.include?("weights sum to"),
+         "ceo_progress_calc --strict rejects objective weights not summing to 1.0")
+
+  o_md, _, c_md, _ = run_ceo_calc(
+    state_sprint_z2o, tmp, "md.json",
+    ["--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "markdown"]
+  )
+  assert(c_md == 0 && o_md.include?("weighted_completion_rate") && o_md.include?("停滞熔断告警") && o_md.include?("7/7 PASS"),
+         "ceo_progress_calc renders complete Markdown progress, KR & stagnation alert tables")
 end
 
-# 11. Rule consistency & zero leftover secondary confirmation wording across all repo skills/docs
+# 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
 rule_files = [
   File.join(REPO_ROOT, "dsh/SKILL.md"),
   File.join(REPO_ROOT, "dsh-anywhere/SKILL.md"),
@@ -196,7 +381,6 @@ rule_files.each do |path|
   txt = File.read(path, encoding: Encoding::UTF_8)
   has_plan_gate = txt.include?("Plan → Execute") || txt.include?("Plan -> Execute")
   has_auto_bind = txt.include?("一步自动绑定") || txt.include?("一步到位自动")
-  # Ensure old instruction telling the agent to ask before binding is gone
   bad_old_rule = txt.include?("只有用户明确说「绑吧」才跑") ||
                  txt.include?("用户一句「好/可以/绑吧」→ 立刻跑") ||
                  txt.include?("在同一条回复里问一句「是否要把本项目绑定为主控会话？」")
@@ -204,7 +388,24 @@ rule_files.each do |path|
          "Rule consistency verified for #{path.sub(REPO_ROOT + '/', '')}")
 end
 
-# 12. Antigravity <skills> byte-budget ranking check (must beat 378B cutoff with wide margin)
+# 20. RSI Executive CEO governance coverage in dsh/SKILL.md + references
+dsh_skill_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
+rsi_ref_txt = File.read(File.join(REPO_ROOT, "dsh/references/executive-ceo-rsi.md"), encoding: Encoding::UTF_8)
+tpl_ref_txt = File.read(File.join(REPO_ROOT, "dsh/references/ceo-ledger-templates.md"), encoding: Encoding::UTF_8)
+assert(dsh_skill_txt.include?("RSI 自进化执行 CEO") &&
+       dsh_skill_txt.include?("list_scheduled_tasks") &&
+       dsh_skill_txt.include?("schedule_task") &&
+       dsh_skill_txt.include?("ceo_progress_calc.py") &&
+       dsh_skill_txt.include?("ops/ceo/weekly-state.json") &&
+       dsh_skill_txt.include?("egress-reply"),
+       "dsh/SKILL.md integrates RSI Executive CEO governance while preserving all baselines")
+assert(rsi_ref_txt.include?("Measure") && rsi_ref_txt.include?("Diagnose") &&
+       rsi_ref_txt.include?("Mutate") && rsi_ref_txt.include?("Codify") &&
+       rsi_ref_txt.include?("sprint") && rsi_ref_txt.include?("cruise") && rsi_ref_txt.include?("autopilot") &&
+       tpl_ref_txt.include?("weekly-state.json") && tpl_ref_txt.include?("self-evolution-log.md"),
+       "dsh/references/ contains complete RSI 4-step SOP, 3-tier cadence & 3-file ledger templates")
+
+# 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
   ["dsh-main-control", File.join(REPO_ROOT, "dsh/SKILL.md")],
@@ -216,14 +417,14 @@ path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config
   rendered = "- #{sname} (#{path_prefix}/#{sname}/SKILL.md): #{desc}"
   line_bytes = rendered.bytesize
   assert(!desc.empty? && line_bytes < 320,
-         "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, guaranteed inside top-8 user budget)")
+         "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, compact & budget-safe)")
 end
 
-# 13. Optional live runtime & 5-directory symlink audit
+# 22. Optional live runtime & 5-directory symlink audit (+ no split dsh-executive-ceo-rsi)
 if CHECK_RUNTIME
   sync_script = File.join(REPO_ROOT, "scripts/sync_skills.sh")
   out, err, code = Open3.capture3("bash", sync_script, "--check")
-  assert(code == 0, "Runtime ~/.dsh/skills & all 5 global skill symlink roots are 100% synced (#{err.strip})")
+  assert(code == 0, "Runtime ~/.dsh/skills (incl. references & ceo_progress_calc.py) & 5 symlink roots are 100% synced (#{err.strip})")
   puts out if code != 0
 end
 

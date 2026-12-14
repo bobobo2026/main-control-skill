@@ -1,0 +1,86 @@
+# RSI 自进化执行 CEO 治理模块操作手册（`dsh-main-control` 配套参考）
+
+> 本手册是 `dsh-main-control` 的内建扩展模块，为项目主控（`⭐ <项目名>｜主控`）提供**周期性自驱推进、量化目标共创、自适应唤醒调频与 RSI 四步自进化闭环**。
+>
+> **核心铁律（零妥协）**：启用本模块后，主控仍严格只做控制面（目标拆解、容器与定时巡检、派发、调频、向主人汇报）；**所有数据拉取、`ceo_progress_calc.py` 核算、`ops/ceo/*` 账本读写、代码修改与线上巡检一律派发给持久执行容器完成**。
+
+---
+
+## 一、每周自动汇报总进度 + 与主人共创定制目标
+
+### 1.1 定时锚定纪律（防本地休眠盲区）
+- 在 T3 Code 中由主控通过 `schedule_task` 绑定至本主控线程（`bindToCurrentThread: true`），例如每周一 `20:30`（或主人偏好的活跃晚间/白天时段）。
+- **硬禁令**：本地机器上的 Agent 定时任务**严禁**安排在凌晨休眠盲区（如 `00:00–09:00`）；若项目需要凌晨/全天候基础设施探活或推送（如网站可用性、IndexNow、监控巡检），必须由执行容器下沉至云端 24×7 crontab（如 ECS `/etc/cron.d/`），本地 Agent 仅承接活跃窗口内的推理、汇总与决策。
+
+### 1.2 周度汇报执行链路
+1. 周度定时触发主控线程后，主控先做全量巡检（`t3_thread_list` + `list_scheduled_tasks`），将「拉取近 7 天真实指标 + 运行 `ceo_progress_calc.py --finalize-week --write-back` + 归档 `ops/ceo/weekly-ledger.md` 与 `ops/ceo/self-evolution-log.md`」派发给项目运维/汇报持久执行容器（如 `<项目名> ｜ 运维与汇报`）。
+2. 执行容器完成核算并交付后（或周度汇报窗口内由执行容器直出/主控汇总），向主人输出结构化周报，**固定包含 5 项**：
+   - **单项完成率（`%`）**：每个周目标 `O1..On` 及分项 `KR` 的「基线 → 目标 → 实测当前值 → 完成率 `%` + 一手证据」；
+   - **周加权总完成率（`Weighted Completion Rate %`）**：对比 `elapsed_week_ratio` 与 `schedule_delta`；
+   - **偏差根因复盘**：用一手数据说明领先/落后的真实原因，附 RSI `Keep & Scale / Kill / Upgrade` 判决；
+   - **下周默认即刻生效量化 OKR 草案**：明确各目标权重（合计 `100%`）、基线、量化目标与观察窗口，**默认生效、不因主人未回复而停工**；
+   - **1–2 个共创微调选项**：供主人用一句话调整下周战略侧重点或权重分配（`default_active_hot_revisable` 模式）。
+
+---
+
+## 二、自适应接入频率调档与主动唤醒执行
+
+主控通过 `schedule_task` 管理自身的主动唤醒脉冲，并依据执行容器运行 `ceo_progress_calc.py` 输出的 `recommended_cadence_tier` 动态升档或降档：
+
+| 档位 | 代号 | 建议唤醒频率（均须在活跃非休眠时段） | 触发条件（自上而下优先判定） |
+| --- | --- | --- | --- |
+| 🔥 **冲刺档** | `sprint` | **每日 2 次**（如午后 `14:30` + 傍晚 `19:30`，避开周报重叠日） | 满足任意一条：① `phase == "zero_to_one"`（`0→1` 破零期）；② `weighted_completion_rate < elapsed_week_ratio - 15%`（`schedule_delta < -15%`）；③ `cron_failed > 0`（存在失败定时任务） |
+| ⚡ **稳态档** | `cruise` | **每日 1 次或隔日 1 次**（如午后 `14:30`） | 非冲刺条件，完成率在周时间进度轨道 `±15%` 内，且 `cron_failed == 0` |
+| 🛡️ **巡航档** | `autopilot` | **每周 1–2 次轻巡检**（含周度汇总） | 连续 **2 周**加权总完成率 `≥ 85%`、`cron_failed == 0`、`automation_zero_faults == true`，且当前**无**停滞熔断告警（`stagnation_breakers_tripped == []`） |
+
+### 主动唤醒脉冲执行纪律
+1. **先巡检、再派发**：每次唤醒必查 `t3_thread_list` + `list_scheduled_tasks`，核对各业务域容器状态与定时健康度。
+2. **绝不打断 `running` 容器**：若目标业务域执行容器正在 `running`，常规脉冲**直接跳过**（让其专心收口）；仅在确有新增高优边界/纠偏时使用 `t3_thread_send(mode: "queue")` 排队，绝不中断或新建副本。
+3. **写域严格隔离**：同一轮脉冲派发给多个不同业务域容器时，必须在 prompt 中明确各自唯一写入目录/文件边界，严禁两容器并发写同一批文件。
+4. **严守静默免打扰**：日常脉冲若只是正常推进、无重大突破、无严重故障、无需主人拍板决策，则静默派发推进，**不向微信出口/飞书群刷屏**；仅在①周报时间、②破零/关键里程碑突破、③严重故障/停滞熔断需升维、④高风险不可逆操作需授权时通知主人。
+
+---
+
+## 三、结构化账本三件套与通用核算脚本
+
+### 3.1 项目内部账本三件套（由执行容器维护）
+统一放在项目根目录 `ops/ceo/` 下（详细结构与起步模板见 [`ceo-ledger-templates.md`](./ceo-ledger-templates.md)）：
+
+| 文件 | 职责 | 写入者 |
+| --- | --- | --- |
+| `ops/ceo/weekly-state.json` | 本周量化目标、权重、KR 基线/目标/当前值、停滞计时器、自动化健康度与历周历史记录的**机器单一真值源** | 项目运维/汇报执行容器 |
+| `ops/ceo/weekly-ledger.md` | 历周完成率评分表、核算输出归档与周度复盘台账（只追加，不删历史） | 项目运维/汇报执行容器 |
+| `ops/ceo/self-evolution-log.md` | RSI 自进化策略判决账本（`Keep & Scale / Kill / Upgrade` 与实验假设追踪） | 项目运维/汇报执行容器 |
+
+> **公开构建安全红线**：`ops/ceo/` 属于项目内部经营与复盘资产，**严禁**被复制、打包或部署到任何对外公开目录（如 `dist/`、`dist-global/`、`public/`、`build/`、Nginx 静态根目录、开源发布包）。
+
+### 3.2 内置零依赖核算脚本（`scripts/ceo_progress_calc.py`）
+位于 `~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py`（仅用 Python 3 标准库，支持跨项目直接复用）：
+
+```bash
+# 标准核算并输出 Markdown + JSON 摘要（严格校验目标与 KR 权重之和 = 1.0）
+python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  --state ops/ceo/weekly-state.json --strict --format both
+
+# 核算并原子回写 completion_rate / stagnation_tracker / summary 到状态文件
+python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  --state ops/ceo/weekly-state.json --strict --write-back
+
+# 周末/周一收官核算（把本周纳入连续 2 周 Autopilot 达标判定）
+python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  --state ops/ceo/weekly-state.json --strict --finalize-week --format both
+```
+
+- **指标方向自适应**：自动同时支持正向指标（`target > baseline`，如留资 `0 → 1`）、负向清零指标（`target < baseline`，如失败定时 `4 → 0`）与零退化不变量（`baseline == target`，当前等于目标即 `100%`，偏离即 `0%`）。
+- **超额与负向封顶**：默认将单项完成率钳位在 `[0%, 100%]`，避免单个次要指标超额虚高掩盖核心北极星挂零；需要观察超额倍率时显式传 `--allow-overachievement`。
+
+---
+
+## 四、RSI 四步自进化与停滞熔断（`Measure → Diagnose → Mutate/Pivot → Codify`）
+
+| 阶段 | 核心要求 | 反模式（严禁出现） |
+| --- | --- | --- |
+| **1. Measure（只认真实业务结果）** | 以一手生产日志、分析平台、真实留资/订单/索引/可用性数据回填 `weekly-state.json`，每条 KR 附可复核 `evidence` | 把「代码已改」「页面已上线」「任务已派发（`delivery: started`）」冒充业务完成 |
+| **2. Diagnose（停滞熔断诊断）** | 核查 `stagnation_tracker` 与定时状态：同一策略满 **24–48h** 观察窗核心指标仍零增量（`breaker_status == "tripped"`），或定时任务连续失败 → **立刻触发停滞熔断** | 在无效策略上原地微调文案/样式（v1→v2→v3 空转），或对连续失败的定时任务只重跑不查根因 |
+| **3. Mutate / Pivot（升维换招与架构兜底）** | 熔断后必须切换更高杠杆的新假设、新转化抓手/渠道，或做底层架构兜底（如纯脚本探活迁云端 24×7 crontab、Agent 任务迁出本机休眠窗） | 机械重复上一轮完全相同的执行动作 |
+| **4. Codify（固化沉淀与跨项目反哺）** | 每周复盘对上周策略下达明确判决：**✅ 加码保留（Keep & Scale） / ❌ 淘汰停用（Kill） / 🔄 升级换招（Upgrade）**，写入 `ops/ceo/self-evolution-log.md`；凡具备跨项目通用价值的避坑经验或增长打法，按规范提交至共享经验池（如 `xingtu-ops`） | 复盘停留在口头总结，未沉淀为硬规则导致下月重复踩坑 |

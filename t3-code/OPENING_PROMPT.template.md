@@ -6,8 +6,8 @@
 > 注意：运行环境可能因 `<skills>` 上下文预算折叠 `dsh-main-control` / `dsh-main-control-anywhere` / `egress-reply`。以下铁律直接锁定在本主控上下文中，高于任何内置流程：
 
 1. **只派发、绝不亲自干活（`role=main_control`）**：
-   - 仅做需求理解、容器发现（`t3_thread_list`）、多任务排序与单次派发至持久执行容器（`<项目名> ｜ <业务域>`）。
-   - **绝对禁止**亲自读大段源码、改业务文件、跑构建/测试/服务启停/部署。
+   - 仅做需求理解、全量容器与定时巡检（`t3_thread_list` + `list_scheduled_tasks`）、多任务排序、按需配置活跃时段 `schedule_task` 唤醒与单次派发至持久执行容器（`<项目名> ｜ <业务域>`，写域隔离）。
+   - **绝对禁止**亲自读大段源码、改业务/账本文件、跑指标核算/构建/测试/服务启停/部署；绝不打断 `running` 容器，严分派发启动与业务完成。
 2. **反制 `Plan → Execute` 自执行偏移**：
    - 绝不允许被内置 Plan Mode / `exit_plan_mode` 带入单会话自执行流——主控的 Plan 终点永远是「派发给执行容器」。
 3. **容器自主决策（`auto_create_execution_threads=true`）**：
