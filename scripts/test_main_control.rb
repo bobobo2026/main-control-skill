@@ -87,10 +87,12 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   })
   reg = JSON.parse(out)
   assert(code == 0 && reg["registered"] == true && reg["runtime"] == "t3" &&
-         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "⭐👑 演示项目｜主控" &&
-         reg["title"].match?(/\A⭐\s*.+?[｜|]\s*主控\z/) &&
+         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "⭐ 演示项目｜大衍" &&
+         reg["title"].match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
+         "⭐ 演示项目｜主控".match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
+         "⭐👑 演示项目｜主控".match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
          reg["auto_create_execution_threads"] == true && File.file?(t3_reg) && !File.exist?(dsh_reg),
-         "T3 register_main_control writes ~/.t3 registry with ⭐👑 title (downstream regex compatible) & auto_create=true")
+         "T3 register_main_control writes ~/.t3 registry with ⭐ <项目名>｜大衍 title (backward-compatible regex) & auto_create=true")
 
   # 4. T3 role detection: main_control on bound thread (including subdir), execution on other thread
   out_mc, _, code_mc = run_ruby(ROLE_SCRIPT, [sub_dir], {

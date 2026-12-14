@@ -166,11 +166,12 @@ def build_live_snapshot(
                         if uts > proj["last_active_ts"]:
                             proj["last_active_ts"] = uts
                             proj["latest_thread_title"] = ttitle
-                        if is_ceo and (proj["ceo_thread_id"] is None or "👑" in ttitle):
+                        is_upgraded = ("大衍" in ttitle) or ("👑" in ttitle)
+                        if is_ceo and (proj["ceo_thread_id"] is None or is_upgraded):
                             proj["ceo_thread_id"] = tid
                             proj["ceo_title"] = ttitle
                             proj["ceo_url"] = make_url(tid)
-                            proj["ceo_upgraded_crown"] = "👑" in ttitle
+                            proj["ceo_upgraded_crown"] = is_upgraded
 
             # 3. 7 日趋势 + 在跑容器 + 近期完结 + 异常谱系（单次扫描 projection_runs，仅 ~1500 行极快）
             today_date = dt.datetime.fromtimestamp(now).date()
@@ -434,7 +435,7 @@ def build_live_snapshot(
             {
                 "project_id": pid,
                 "project_title": b.get("project_title") or pid,
-                "ceo_title": b.get("ceo_title") or "主控",
+                "ceo_title": b.get("ceo_title") or "大衍",
                 "ceo_url": make_url(b["ceo_thread_id"]) if b.get("ceo_thread_id") else None,
                 "urgent": bool(b.get("urgent")),
                 "completed_count": len(b.get("items") or []),

@@ -14,7 +14,7 @@ t3_watchdog.py — T3 Code 零轮询事件驱动中间服务区（异常自愈 +
      5 分钟 ≥3 线程全局断网熔断时，秒级推送 macOS 系统弹窗 + 飞书私聊告警 + 上报对应项目 CEO。
    - P1 阶段收口微批汇流：仅针对主控 MCP 派发的业务执行容器（排除秘书自身、主控自身、定时任务与主人手敲互动），
      按项目开启 All-Settled 90s 静默栅栏（或 10min 防饿死上限），趁 CEO 空闲时打包为 1 条高密度
-     《阶段收口汇流简报》排入 `⭐👑 <项目名>｜主控` 队列。
+     《阶段收口汇流简报》排入 `⭐ <项目名>｜大衍` 队列。
    - P2 静默台账：例行定时任务正常完结、人工对话轮次与已自愈事件静默记入 `~/.t3-watchdog/ledger/`。
 """
 
@@ -40,7 +40,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-CEO_TITLE_RE = re.compile(r"^⭐(?:👑)?\s*.+?[｜|]\s*主控\s*$")
+CEO_TITLE_RE = re.compile(r"^⭐(?:👑)?\s*.+?[｜|]\s*(?:大衍|主控)\s*$")
 TASK_ID_RE = re.compile(r"\b(T-\d{6}-\d{2}[A-Za-z0-9_-]*)\b")
 TICKET_ID_RE = re.compile(r"外部工单号[：:]\s*(D-[A-Za-z0-9_-]+)")
 
@@ -516,7 +516,7 @@ class T3WatchdogEngine:
             except Exception as exc:
                 self.logger.debug("解析注册表失败: %s", exc)
 
-        # 2. 回退查 statev2.sqlite 同项目下的 ⭐/⭐👑 主控线程
+        # 2. 回退查 statev2.sqlite 同项目下的 ⭐ 大衍 / 旧版 ⭐/⭐👑 主控线程
         rows = conn.execute(
             """
             SELECT thread_id, title

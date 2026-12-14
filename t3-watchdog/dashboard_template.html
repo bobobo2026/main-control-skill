@@ -491,10 +491,10 @@
         sub: outageText
       },
       {
-        label: '👑 CEO 纳管项目矩阵',
+        label: '⭐ 大衍纳管项目矩阵',
         val: (k.ceo_bound_projects || 0) + ' / ' + (k.total_projects || 0),
         color: 'var(--foreground)',
-        sub: '已升级 ⭐👑 主控: ' + (k.crown_upgraded_projects || 0) + ' 个'
+        sub: '已升级 ⭐ 大衍: ' + (k.crown_upgraded_projects || 0) + ' 个'
       },
       {
         label: '📈 近 7 日完结成功率',
@@ -746,8 +746,8 @@
             : '<span class="pill pill-muted">空闲 · ' + esc(pr.last_active_str) + '</span>');
 
       var ceoLine = pr.ceo_url
-        ? ('主控: <a href="' + esc(pr.ceo_url) + '">' + esc(pr.ceo_title) + '</a>')
-        : '<span style="color:var(--warning)">未绑定 ⭐ 主控</span>';
+        ? ('大衍: <a href="' + esc(pr.ceo_url) + '">' + esc(pr.ceo_title) + '</a>')
+        : '<span style="color:var(--warning)">未绑定 ⭐ 大衍</span>';
 
       html += '<div class="proj-card">' +
         '<div class="row-head">' +

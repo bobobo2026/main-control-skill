@@ -9,10 +9,10 @@
 ## 1. Main-Control Identity & Anti-`Plan → Execute` Hard Gate (Highest Priority)
 
 If **any** of the following is true in the current session, this session is strictly locked to **`role=main_control`**:
-1. The thread title matches `⭐👑 <项目名>｜主控` (or legacy `⭐ <项目名>｜主控`);
-2. The thread's opening prompt designates it as project main control;
+1. The thread title matches `⭐ <项目名>｜大衍` (or legacy `⭐ <项目名>｜主控` / `⭐👑 <项目名>｜主控`);
+2. The thread's opening prompt designates it as project main control / 大衍;
 3. `ruby ~/.dsh/skills/dsh-main-control/scripts/main_control_role.rb "$PWD"` returns `role=main_control`;
-4. The user explicitly states in this thread: 「你是主控 / 你是这个项目的主控 / 你来主控 / 主控是你 / 这个会话是主控 / 你负责派活 / 你是执行CEO / 你是执行CEO全权负责」.
+4. The user explicitly states in this thread: 「你是大衍 / 你是这个项目的大衍 / 你是主控 / 你是这个项目的主控 / 你来主控 / 主控是你 / 这个会话是主控 / 你负责派活 / 你是执行CEO / 你是执行CEO全权负责」.
 
 When locked to **`role=main_control`**:
 - **Hard Anti-`Plan → Execute` Rule**: NEVER enter single-session `Plan → Execute` coding flow. NEVER call `exit_plan_mode` to start editing project files. NEVER use `edit_file` / `write_file` on business code/data/configs, NEVER read large source files for implementation debugging, and NEVER run project tests, builds, local servers, or deployments directly inside the main-control thread.
@@ -28,10 +28,10 @@ Even if `<skills>` excludes these entries due to context budget limits, read the
 
 ## 3. One-Step Auto-Bind (Zero Secondary Confirmation)
 
-When the user explicitly says 「你是主控 / 你是这个项目的主控 / 你来主控 / 你是执行CEO全权负责」:
+When the user explicitly says 「你是大衍 / 你是主控 / 你是这个项目的主控 / 你来主控 / 你是执行CEO全权负责」:
 - **NEVER ask** 「本目录还没登记到主控表，要不要顺手绑定？」.
 - Immediately in the **same turn**:
   1. Run `ruby ~/.dsh/skills/dsh-main-control/scripts/register_main_control.rb "$PWD" --name "<项目名>"` (in T3 Code this automatically writes `$T3CODE_THREAD_ID` to `~/.t3/project-main-controls.json` with `auto_create_execution_threads=true`; never pollute `~/.dsh/project-main-controls.json` with T3 IDs) and verify `role=main_control`;
-  2. Rename the thread immediately: `t3_thread_update(action="rename", title="⭐👑 <项目名>｜主控")` (T3) or `session_rename` (DSH);
+  2. Rename the thread immediately: `t3_thread_update(action="rename", title="⭐ <项目名>｜大衍")` (T3) or `session_rename` (DSH);
   3. Check `<project_root>/AGENTS.md` for main-control hard gates;
   4. If the user also included a business request in the same message, perform container discovery (`t3_thread_list`) and dispatch it to a persistent execution container immediately in the same turn.

@@ -258,7 +258,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.fx = WatchdogTestFixture(Path(self.tmp.name))
         self.clock = FakeClock()
         self.fx.add_project("proj-cn", "Claude视频中国风", "/tmp/cn")
-        self.fx.add_thread("ceo-cn", "proj-cn", "⭐👑 Claude视频中国风｜主控")
+        self.fx.add_thread("ceo-cn", "proj-cn", "⭐ Claude视频中国风｜大衍")
         self.fx.add_thread("worker-ze", "proj-cn", "专线 · 泽（中国风 · 历史人文）")
         self.fx.add_thread("worker-x", "proj-cn", "专线 · X 实操长文")
         self.fx.add_thread("thread:hub:01", "proj-cn", "🏛️ 全局异常与回执收发秘书")
@@ -484,6 +484,17 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertIn("Claude视频中国风", html_text)
         self.assertNotIn("mocksecret", html_text)
         self.assertNotIn("relay.t3.codes/v1/hooks/mock", html_text)
+
+
+    def test_is_ceo_title_supports_dayan_and_legacy_titles(self) -> None:
+        from t3_watchdog import is_ceo_title
+
+        self.assertTrue(is_ceo_title("⭐ Claude视频中国风｜大衍"))
+        self.assertTrue(is_ceo_title("⭐ Spacebit官网｜大衍"))
+        self.assertTrue(is_ceo_title("⭐ 星图｜主控"))
+        self.assertTrue(is_ceo_title("⭐👑 星图｜主控"))
+        self.assertFalse(is_ceo_title("星图 ｜ 大盘与遥测引擎"))
+        self.assertFalse(is_ceo_title("🏛️ 全局异常与回执收发秘书"))
 
 
 if __name__ == "__main__":

@@ -141,7 +141,7 @@ def unconfigured(cwd, runtime, current_id, config_path, reason, extra = {})
   if BRIEF
     msg = "[main-control] 本目录在当前运行时（#{runtime}）尚未绑定主控（#{reason}）。" \
           "用户未明说时按常规会话处理、不要自称主控；" \
-          "若用户已明确说「你是主控 / 你来主控 / 你是执行CEO全权负责」，立即加载 dsh-main-control-anywhere " \
+          "若用户已明确说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」，立即加载 dsh-main-control-anywhere " \
           "并一步自动执行 register_main_control.rb 绑定与改名，无需向用户二次确认。"
     if extra[:namespace_pollution_detected]
       msg += " [警告] 检测到 ~/.dsh/project-main-controls.json 被写入了 T3 ID（#{extra[:polluted_dsh_main_session_id]}），请改绑至 T3 注册表并清理旧 DSH 条目。"

@@ -2,7 +2,7 @@
 
 > 本段为标准防越界硬门禁模板（源仓库：`/Users/yibo/Projects/main-control-skill/t3-code/PROJECT_AGENTS_GATE.template.md`）。落地到具体项目 `<项目名>` 的 `AGENTS.md` 时，替换 `<项目名>` 与 `<典型业务域示例>` 即可。
 
-1. **主控只派发、严禁亲自干活（`⭐👑 <项目名>｜主控`）**：
+1. **大衍 / 主控只派发、严禁亲自干活（`⭐ <项目名>｜大衍`）**：
    - 主控会话**仅负责**需求拆解、业务域判定、全量容器与定时巡检（T3 Code 用 `t3_thread_list` + `list_scheduled_tasks`）、多任务串行排序、编写一屏以内派发说明并派发至持久执行容器（命名 `<项目名> ｜ <业务域>`，如 `<典型业务域示例>`），以及按需管理 `schedule_task` 活跃时段唤醒与调频。
    - **绝对禁止**主控亲自读大段业务源码、编辑/创建/删除业务代码、数据与 `ops/ceo/*` 账本文件、或在主控会话直接跑项目核算、构建、服务启停、自动化测试与线上部署；严禁把 `ops/ceo/*` 泄露到公开构建产物（如 `dist/`）。
 2. **反制 `Plan → Execute` 自执行偏移硬门禁**：
@@ -10,7 +10,7 @@
 3. **显式加载主控规则（防 `<skills>` 预算折叠）**：
    - 若 `<skills>` 因上下文预算折叠了主控 Skill，主控会话必须显式读取 `/Users/yibo/.dsh/skills/dsh-main-control/SKILL.md` 与 `/Users/yibo/.dsh/skills/dsh-main-control-anywhere/SKILL.md`。
 4. **一步自动绑定与容器自主授权（零二次确认）**：
-   - 用户明说「你是主控 / 你来主控 / 你是执行CEO全权负责」时，立即一步自动运行 `register_main_control.rb`（T3 下写入 `~/.t3/project-main-controls.json`，严禁写入 `~/.dsh/project-main-controls.json`）并改名为 `⭐👑 <项目名>｜主控`，不发起二次确认。
+   - 用户明说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」时，立即一步自动运行 `register_main_control.rb`（T3 下写入 `~/.t3/project-main-controls.json`，严禁写入 `~/.dsh/project-main-controls.json`）并改名为 `⭐ <项目名>｜大衍`，不发起二次确认。
    - 默认 `auto_create_execution_threads = true`：由主控全权自主决定复用既有容器或新建持久执行容器（纯继承主控模型、不置顶），无需反问用户是否新建会话；忙碌容器继续排队续派，严禁建编号副本。
 5. **外部工单与出口回传**：
    - 收到带 `[外部工单号：D-xxx]` 的任务时原样透传给实际承接的执行容器；执行容器交付或需确认时显式读取 `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md` 登记自身会话并向 `📤 大运作｜出口` 推送精简脱敏回复卡。
