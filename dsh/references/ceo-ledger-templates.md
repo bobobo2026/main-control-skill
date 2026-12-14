@@ -11,6 +11,7 @@
   "schema_version": "1.0",
   "project": "<project-slug>",
   "owner_coplanning_mode": "default_active_hot_revisable",
+  "goals_confirmed": true,
   "week_id": "W01",
   "start_date": "2026-12-14",
   "end_date": "2026-12-20",
@@ -128,6 +129,8 @@
 }
 ```
 
+> **本周未设目标检测约定**：若 `ops/ceo/weekly-state.json` 尚未创建、`objectives`（或 `goals`）为空、`end_date`/`week_id` 滞后于当前自然周，或设置 `"goals_confirmed": false` / `"goal_status": "pending_confirmation"`，`ceo_progress_calc.py` 会返回 `needs_goal_inquiry: true` 与 `recommended_action: "ask_and_propose_weekly_goals"`，触发「主动询问主人 + 附量化建议草案」流程（不会静默按 `0%` 空转）。
+
 ---
 
 ## 2. `ops/ceo/weekly-ledger.md` 归档模板
@@ -181,7 +184,7 @@
 [执行CEO每周总进度复盘与目标共创 | 遵循 dsh-main-control]
 你现在是本项目主控，严禁亲自查源码、改账本或跑脚本。请按以下步骤执行：
 1. 调用 t3_thread_list 与 list_scheduled_tasks 做全量容器与定时巡检；
-2. 派发本项目运维/汇报持久执行容器完成：汇总近 7 天真实核心业务指标、更新 ops/ceo/weekly-state.json、运行 `python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py --state ops/ceo/weekly-state.json --strict --finalize-week --write-back --format both`、追加归档 weekly-ledger.md 与 self-evolution-log.md，并起草下周默认即刻生效 OKR 草案与 1-2 个主人共创选项；
+2. 派发本项目运维/汇报持久执行容器完成：汇总近 7 天真实核心业务指标、更新 ops/ceo/weekly-state.json、运行 `python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py --state ops/ceo/weekly-state.json --strict --finalize-week --write-back --format both`、追加归档 weekly-ledger.md 与 self-evolution-log.md，并起草下周默认即刻生效 OKR 草案与 1-2 个主人共创选项（若脚本返回 `needs_goal_inquiry=true` 表明本周尚无有效目标，须立即附可拍板量化目标建议草案与 1-2 个侧重方向主动向主人询问确认，严禁按 0% 空转）；
 3. 根据核算返回的 recommended_cadence_tier 检查是否需要通过 schedule_task 调整下周主动唤醒脉冲频率；
 4. 向主人交代本次周报派发链接（区分派发启动与最终完成），不轮询等待。
 ```
@@ -192,6 +195,21 @@
 你现在是本项目主控，严禁亲自改代码或跑测试。请执行一次轻量巡检与推进：
 1. 调用 t3_thread_list 与 list_scheduled_tasks 核查全部执行容器与定时状态；
 2. 若目标业务域容器正处于 running，绝不打断（跳过或仅对紧要补丁用 mode="queue"）；
-3. 检查是否有失败定时任务或满 24-48h 零增量停滞熔断项，按持久业务域且写域隔离原则派发最高杠杆推进任务；
-4. 若仅常规推进且无重大突破/异常/需主人拍板项，保持静默不向外部渠道刷屏。
+3. 检查是否有本周目标缺失/滞后（若运维容器核算返回 `needs_goal_inquiry=true`，先由执行容器只读摸底现状/上周结转，再由大衍主动向主人询问本周目标并附 1 份可拍板量化建议草案 + 1-2 个可选侧重方向，绝不静默按 0% 空转）、失败定时任务或满 24-48h 零增量停滞熔断项，按持久业务域且写域隔离原则派发最高杠杆推进任务；
+4. 若仅常规推进且无重大突破/异常/需主人拍板项（不含本周目标缺失询问），保持静默不向外部渠道刷屏。
+```
+
+### 4.3 本周尚未设定目标时：主动询问并附建议的话术结构
+```text
+检测到本项目当前自然周（YYYY-WXX，YYYY-MM-DD ~ YYYY-MM-DD）尚未设定有效周目标（原因：<文件缺失 / 上周结转未建新周 / goals 为空或未确认>）。
+
+基于项目当前阶段与既有实测进展（由执行容器只读摸底），为你草拟了 1 份可直接拍板的本周量化目标建议草案：
+1. O1（权重 60%）：<核心业务目标与量化指标，如基线 X → 目标 Y；验收标准：一手可复核数据口径>
+2. O2（权重 40%）：<关键阻塞/稳定性目标与量化指标；验收标准：...>
+
+可选侧重方向（你只需回复「按草案走」或一句话指定调整）：
+- 方向 A（默认推荐）：<偏重 0→1 破零 / 核心转化冲刺>
+- 方向 B：<偏重工程稳定 / 债务清零 / 渠道扩张>
+
+确认后我将派发执行容器落盘至 ops/ceo/weekly-state.json 与 ops/ceo/weekly-ledger.md 并按目标推进。
 ```

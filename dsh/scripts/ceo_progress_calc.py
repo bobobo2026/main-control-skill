@@ -8,19 +8,26 @@ Reads a project's internal ledger `ops/ceo/weekly-state.json`, computes:
   - overall `weighted_completion_rate`, `elapsed_week_ratio`, and `schedule_delta`;
   - per-objective stagnation circuit-breaker status (`completed` / `healthy` /
     `observing` / `tripped`) against the configured 24–48h observation window;
-  - recommended adaptive wakeup cadence tier (`sprint` / `cruise` / `autopilot`).
+  - weekly goal readiness detection (`missing_state_file` / `empty_goals` /
+    `stale_week` / `unconfirmed_goals`) so missing weekly goals trigger a
+    structured ask-and-propose flow rather than silent 0% idling or raw crashes;
+  - recommended adaptive wakeup cadence tier (`sprint` / `cruise` / `autopilot`
+    / `pending_goals`).
 
 Usage:
   python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --strict --format both
   python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --strict --finalize-week --write-back
+  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+    --state ops/ceo/weekly-state.json --expected-week 2026-W52 --format both
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,7 +38,216 @@ CADENCE_LABELS = {
     "sprint": "Sprint（冲刺档 · 每日 2 次主动唤醒）",
     "cruise": "Cruise（稳态档 · 每日 1 次或隔日唤醒）",
     "autopilot": "Autopilot（巡航档 · 每周 1–2 次轻巡检）",
+    "pending_goals": "Pending Goals（待确认本周目标 · 先主动询问并附建议草案）",
 }
+
+UNCONFIRMED_GOAL_STATUSES = {
+    "unset",
+    "empty",
+    "draft",
+    "pending",
+    "pending_confirmation",
+    "unconfirmed",
+    "needs_confirmation",
+}
+
+GOAL_STATUS_LABELS = {
+    "active": "已设定且生效中",
+    "missing_state_file": "缺少本周目标状态文件（ops/ceo/weekly-state.json 不存在）",
+    "empty_goals": "本周目标列表为空（objectives/goals 未填写）",
+    "stale_week": "账本周次滞后于当前自然周（本周新目标尚未建立）",
+    "unconfirmed_goals": "本周目标尚未经主人确认（草案/未确认态）",
+}
+
+WEEK_ID_RE = re.compile(r"^(?:(\d{4})-?)?[Ww](\d{1,2})$")
+
+
+def parse_week_id(raw: str | None) -> tuple[int | None, int | None]:
+    """Parse '2026-W51' -> (2026, 51), 'W51' -> (None, 51), else (None, None)."""
+    if not raw:
+        return None, None
+    m = WEEK_ID_RE.match(str(raw).strip())
+    if not m:
+        return None, None
+    year = int(m.group(1)) if m.group(1) else None
+    week = int(m.group(2))
+    return year, week
+
+
+def current_calendar_week_info(as_of_dt: datetime) -> dict[str, Any]:
+    """Return current ISO week metadata (week id, Monday-Sunday bounds & elapsed ratio)."""
+    d = as_of_dt.date()
+    iso_year, iso_week, iso_weekday = d.isocalendar()
+    monday = d - timedelta(days=iso_weekday - 1)
+    sunday = monday + timedelta(days=6)
+    elapsed_ratio = compute_elapsed_week_ratio(
+        monday.isoformat(), sunday.isoformat(), as_of_dt, as_of_dt.tzinfo or timezone(timedelta(hours=8))
+    )
+    return {
+        "iso_week": f"{iso_year}-W{iso_week:02d}",
+        "iso_year": iso_year,
+        "iso_week_num": iso_week,
+        "start_date": monday.isoformat(),
+        "end_date": sunday.isoformat(),
+        "period": f"{monday.isoformat()} ~ {sunday.isoformat()}",
+        "elapsed_week_ratio": elapsed_ratio,
+    }
+
+
+def build_goal_inquiry_hint(
+    goal_status: str,
+    week_info: dict[str, Any],
+    reasons: list[str],
+) -> str:
+    """Build actionable guidance when weekly goals are missing/stale/unconfirmed."""
+    reason_str = "；".join(reasons) if reasons else GOAL_STATUS_LABELS.get(goal_status, goal_status)
+    return (
+        f"检测到当前自然周 {week_info['iso_week']}（{week_info['period']}）尚未就位有效目标"
+        f"（原因：{reason_str}）。禁止静默按 0% 空转，也禁止只抛空泛提问；"
+        "请先由执行容器只读摸底项目当前阶段/上周结转指标，再由大衍（主控）主动向主人询问本周目标，"
+        "并同步附上 1 份可拍板的本周量化目标建议草案（含核心指标、合计 100% 权重与验收标准）"
+        "+ 1–2 个可选侧重方向；经主人一句话确认或微调后，由执行容器落盘至 ops/ceo/weekly-state.json 与 ops/ceo/weekly-ledger.md。"
+    )
+
+
+def detect_goal_readiness(
+    state: dict[str, Any],
+    as_of_dt: datetime,
+    expected_week: str | None = None,
+) -> tuple[bool, str, list[str], list[str]]:
+    """Inspect whether weekly goals are present, fresh, and confirmed.
+
+    Returns (goals_ready, primary_goal_status, goal_issues, reasons).
+    """
+    issues: list[str] = []
+    reasons: list[str] = []
+    week_info = current_calendar_week_info(as_of_dt)
+    as_of_date = as_of_dt.date()
+
+    objectives = state.get("objectives")
+    if objectives is None:
+        objectives = state.get("goals")
+    if not isinstance(objectives, list) or len(objectives) == 0:
+        issues.append("empty_goals")
+        reasons.append("账本中 objectives/goals 为空，尚未设定本周量化目标")
+
+    state_week_id = str(state.get("week_id") or "").strip()
+    start_str = str(state.get("start_date") or "").strip()
+    end_str = str(state.get("end_date") or "").strip()
+    stale_reasons: list[str] = []
+
+    if expected_week:
+        exp_clean = expected_week.strip()
+        sy, sw = parse_week_id(state_week_id)
+        ey, ew = parse_week_id(exp_clean)
+        if not state_week_id:
+            stale_reasons.append(f"账本缺少 week_id（期望当前周 {exp_clean}）")
+        elif sy is not None and ey is not None and sw is not None and ew is not None:
+            if (sy, sw) < (ey, ew):
+                stale_reasons.append(f"账本 week_id={state_week_id} 早于目标周 {exp_clean}")
+        elif sw is not None and ew is not None:
+            if sw < ew:
+                stale_reasons.append(f"账本 week_id={state_week_id} 早于目标周 {exp_clean}")
+        elif state_week_id.upper() != exp_clean.upper():
+            stale_reasons.append(f"账本 week_id={state_week_id} 与目标周 {exp_clean} 不一致")
+
+    end_date_obj: date | None = None
+    if end_str:
+        try:
+            end_date_obj = date.fromisoformat(end_str)
+        except ValueError:
+            stale_reasons.append(f"账本 end_date={end_str} 格式无效")
+    if end_date_obj is not None and as_of_date > end_date_obj:
+        stale_reasons.append(
+            f"账本周期已于 {end_str} 结束，当前日期 {as_of_date.isoformat()} 已跨入新自然周 {week_info['iso_week']}"
+        )
+
+    sy, sw = parse_week_id(state_week_id)
+    if sy is not None and sw is not None and (sy, sw) < (week_info["iso_year"], week_info["iso_week_num"]):
+        stale_reasons.append(
+            f"账本 week_id={state_week_id} 滞后于当前自然周 {week_info['iso_week']}"
+        )
+
+    if not end_str and not state_week_id:
+        stale_reasons.append(f"账本缺少 week_id 与起止日期（当前自然周 {week_info['iso_week']}）")
+    elif not start_str and not end_str and not stale_reasons and expected_week is None:
+        # No period bounds at all; only accept if ISO week matches current ISO week.
+        if not (sy == week_info["iso_year"] and sw == week_info["iso_week_num"]):
+            stale_reasons.append(
+                f"账本缺少起止日期且 week_id={state_week_id or '空'} 无法匹配当前自然周 {week_info['iso_week']}"
+            )
+
+    if stale_reasons:
+        issues.append("stale_week")
+        reasons.extend(stale_reasons)
+
+    raw_goal_status = str(state.get("goal_status") or state.get("goals_status") or "").strip().lower()
+    goals_confirmed = state.get("goals_confirmed")
+    if goals_confirmed is False or raw_goal_status in UNCONFIRMED_GOAL_STATUSES:
+        issues.append("unconfirmed_goals")
+        if raw_goal_status:
+            reasons.append(f"账本目标状态为 {raw_goal_status}，尚未经主人确认生效")
+        else:
+            reasons.append("账本标记 goals_confirmed=false，目标尚未经主人确认生效")
+
+    if not issues:
+        return True, "active", [], []
+
+    # Priority order for primary_goal_status
+    for candidate in ("empty_goals", "stale_week", "unconfirmed_goals"):
+        if candidate in issues:
+            return False, candidate, issues, reasons
+    return False, issues[0], issues, reasons
+
+
+def build_missing_state_result(
+    state_path: Path,
+    as_of_override: str | None = None,
+    expected_week: str | None = None,
+) -> dict[str, Any]:
+    """Return a structured non-crashing result when ops/ceo/weekly-state.json is absent."""
+    tz = parse_tz_offset("+08:00")
+    as_of_dt = parse_iso_datetime(as_of_override, tz) if as_of_override else datetime.now(tz)
+    week_info = current_calendar_week_info(as_of_dt)
+    target_week = expected_week.strip() if expected_week else week_info["iso_week"]
+    reasons = [f"未找到周目标账本文件 {state_path}（当前自然周 {target_week}）"]
+    hint = build_goal_inquiry_hint("missing_state_file", week_info, reasons)
+    summary = {
+        "as_of": as_of_dt.isoformat(timespec="seconds"),
+        "project": "",
+        "week_id": "",
+        "period": "",
+        "current_iso_week": week_info["iso_week"],
+        "current_week_period": week_info["period"],
+        "expected_week": target_week,
+        "phase": "",
+        "goals_ready": False,
+        "goal_status": "missing_state_file",
+        "goal_issues": ["missing_state_file"],
+        "goal_issue_reasons": reasons,
+        "needs_goal_inquiry": True,
+        "recommended_action": "ask_and_propose_weekly_goals",
+        "goal_inquiry_prompt_hint": hint,
+        "current_cadence_tier": "",
+        "recommended_cadence_tier": "pending_goals",
+        "cadence_change_needed": False,
+        "tier_reasons": [
+            "本周尚未设定目标（缺少 ops/ceo/weekly-state.json），禁止静默按 0% 空转；请先主动询问主人并附建议草案"
+        ],
+        "weighted_completion_rate": None,
+        "elapsed_week_ratio": week_info["elapsed_week_ratio"],
+        "schedule_delta": None,
+        "ops_health": {},
+        "stagnation_breakers_tripped": [],
+        "warnings": [],
+    }
+    return {
+        "schema_version": "1.0",
+        "state_path": str(state_path),
+        "updated_at": as_of_dt.isoformat(timespec="seconds"),
+        "objectives": [],
+        "summary": summary,
+    }
 
 
 def parse_tz_offset(tz_str: str) -> timezone:
@@ -239,8 +455,12 @@ def evaluate_state(
     allow_overachievement: bool = False,
     finalize_week: bool = False,
     strict: bool = False,
+    expected_week: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Evaluate weekly-state.json and return (computed_result, warnings)."""
+    if not isinstance(state, dict):
+        raise ValueError("weekly-state.json root must be a JSON object.")
+
     warnings: list[str] = []
     tz = parse_tz_offset(str(state.get("timezone", "+08:00")))
     if as_of_override:
@@ -248,9 +468,70 @@ def evaluate_state(
     else:
         as_of_dt = datetime.now(tz)
 
-    objectives = state.get("objectives") or []
+    week_info = current_calendar_week_info(as_of_dt)
+    target_week = expected_week.strip() if expected_week else week_info["iso_week"]
+    goals_ready, goal_status, goal_issues, goal_reasons = detect_goal_readiness(
+        state, as_of_dt, expected_week=expected_week
+    )
+    needs_goal_inquiry = not goals_ready
+    recommended_action = (
+        "ask_and_propose_weekly_goals" if needs_goal_inquiry else "track_progress"
+    )
+    goal_inquiry_hint = (
+        build_goal_inquiry_hint(goal_status, week_info, goal_reasons)
+        if needs_goal_inquiry
+        else None
+    )
+
+    objectives = state.get("objectives")
+    if objectives is None:
+        objectives = state.get("goals")
+    objectives = objectives if isinstance(objectives, list) else []
+
     if not objectives:
-        raise ValueError("weekly-state.json has no objectives.")
+        start_str = str(state.get("start_date") or "").strip()
+        end_str = str(state.get("end_date") or "").strip()
+        if start_str and end_str and "stale_week" not in goal_issues:
+            elapsed_week_ratio = compute_elapsed_week_ratio(start_str, end_str, as_of_dt, tz)
+            period_str = f"{start_str} ~ {end_str}"
+        else:
+            elapsed_week_ratio = week_info["elapsed_week_ratio"]
+            period_str = f"{start_str} ~ {end_str}" if (start_str or end_str) else ""
+
+        summary = {
+            "as_of": as_of_dt.isoformat(timespec="seconds"),
+            "project": state.get("project", ""),
+            "week_id": state.get("week_id", ""),
+            "period": period_str,
+            "current_iso_week": week_info["iso_week"],
+            "current_week_period": week_info["period"],
+            "expected_week": target_week,
+            "phase": state.get("phase", ""),
+            "goals_ready": False,
+            "goal_status": goal_status,
+            "goal_issues": goal_issues,
+            "goal_issue_reasons": goal_reasons,
+            "needs_goal_inquiry": True,
+            "recommended_action": recommended_action,
+            "goal_inquiry_prompt_hint": goal_inquiry_hint,
+            "current_cadence_tier": state.get("cadence_tier", ""),
+            "recommended_cadence_tier": "pending_goals",
+            "cadence_change_needed": False,
+            "tier_reasons": [
+                "本周尚未设定目标（objectives/goals 为空），禁止静默按 0% 空转；请先主动询问主人并附建议草案"
+            ],
+            "weighted_completion_rate": None,
+            "elapsed_week_ratio": elapsed_week_ratio,
+            "schedule_delta": None,
+            "ops_health": state.get("ops_health") or {},
+            "stagnation_breakers_tripped": [],
+            "warnings": warnings,
+        }
+        result = dict(state)
+        result["updated_at"] = as_of_dt.isoformat(timespec="seconds")
+        result["objectives"] = []
+        result["summary"] = summary
+        return result, warnings
 
     obj_weight_sum = sum(float(o.get("weight", 0.0)) for o in objectives)
     if abs(obj_weight_sum - 1.0) > 1e-3:
@@ -349,9 +630,14 @@ def evaluate_state(
     weighted_completion_rate = round(
         weighted_sum / obj_weight_sum if obj_weight_sum > 0 else 0.0, 2
     )
-    elapsed_week_ratio = compute_elapsed_week_ratio(
-        str(state["start_date"]), str(state["end_date"]), as_of_dt, tz
-    )
+    start_str = str(state.get("start_date") or "").strip()
+    end_str = str(state.get("end_date") or "").strip()
+    if start_str and end_str:
+        elapsed_week_ratio = compute_elapsed_week_ratio(start_str, end_str, as_of_dt, tz)
+        period_str = f"{start_str} ~ {end_str}"
+    else:
+        elapsed_week_ratio = week_info["elapsed_week_ratio"]
+        period_str = ""
     schedule_delta = round(weighted_completion_rate - elapsed_week_ratio, 2)
     rec_tier, tier_reasons = recommend_cadence_tier(
         state,
@@ -360,13 +646,27 @@ def evaluate_state(
         finalize_week=finalize_week,
         stagnation_tripped_count=len(stagnation_tripped),
     )
+    if needs_goal_inquiry:
+        tier_reasons = [
+            f"⚠️ 本周尚未设定/确认有效目标（goal_status={goal_status}），须先主动询问主人并附量化目标建议草案确认后再按新周期调频"
+        ] + list(tier_reasons)
 
     summary = {
         "as_of": as_of_dt.isoformat(timespec="seconds"),
         "project": state.get("project", ""),
         "week_id": state.get("week_id", ""),
-        "period": f"{state.get('start_date', '')} ~ {state.get('end_date', '')}",
+        "period": period_str,
+        "current_iso_week": week_info["iso_week"],
+        "current_week_period": week_info["period"],
+        "expected_week": target_week,
         "phase": state.get("phase", ""),
+        "goals_ready": goals_ready,
+        "goal_status": goal_status,
+        "goal_issues": goal_issues,
+        "goal_issue_reasons": goal_reasons,
+        "needs_goal_inquiry": needs_goal_inquiry,
+        "recommended_action": recommended_action,
+        "goal_inquiry_prompt_hint": goal_inquiry_hint,
         "current_cadence_tier": state.get("cadence_tier", ""),
         "recommended_cadence_tier": rec_tier,
         "cadence_change_needed": rec_tier != state.get("cadence_tier", ""),
@@ -392,13 +692,38 @@ def render_markdown(result: dict[str, Any]) -> str:
     ops = s.get("ops_health") or {}
     cur_tier = str(s.get("current_cadence_tier", ""))
     rec_tier = str(s.get("recommended_cadence_tier", ""))
-    cur_label = CADENCE_LABELS.get(cur_tier, cur_tier)
-    rec_label = CADENCE_LABELS.get(rec_tier, rec_tier)
+    cur_label = CADENCE_LABELS.get(cur_tier, cur_tier or "未设定")
+    rec_label = CADENCE_LABELS.get(rec_tier, rec_tier or "未设定")
     guard_status = ops.get("external_guard_status", ops.get("ecs_watchdog_status", "N/A"))
 
     lines: list[str] = []
-    lines.append(f"### {s['week_id']}（{s['period']}）目标进度与完成率实时核算")
-    lines.append("")
+    if s.get("needs_goal_inquiry"):
+        status_label = GOAL_STATUS_LABELS.get(s.get("goal_status", ""), s.get("goal_status", ""))
+        lines.append(
+            f"### ⚠️ {s.get('current_iso_week', '')}（{s.get('current_week_period', '')}）本周尚未设定有效目标 — 需主动询问并给出建议"
+        )
+        lines.append("")
+        lines.append(f"- **检测状态（`goal_status`）**：`{s.get('goal_status')}`（{status_label}）")
+        lines.append(f"- **推荐动作（`recommended_action`）**：`{s.get('recommended_action')}`")
+        if s.get("goal_issue_reasons"):
+            lines.append(f"- **检出原因**：{'；'.join(s['goal_issue_reasons'])}")
+        if s.get("goal_inquiry_prompt_hint"):
+            lines.append(f"- **治理动作要求**：{s['goal_inquiry_prompt_hint']}")
+        if not result.get("objectives"):
+            lines.append(f"- **核算时间**：`{s['as_of']}` ｜ **当前自然周时间进度**：`{s['elapsed_week_ratio']:.2f}%`")
+            if s.get("warnings"):
+                lines.append("")
+                lines.append("#### 校验提示")
+                for w in s["warnings"]:
+                    lines.append(f"- ⚠️ {w}")
+            return "\n".join(lines)
+        lines.append("")
+        lines.append(f"#### 附：账本既有记录核算参考（{s['week_id'] or '未命名周次'} · {s['period'] or '无周期'}）")
+        lines.append("")
+    else:
+        lines.append(f"### {s['week_id']}（{s['period']}）目标进度与完成率实时核算")
+        lines.append("")
+
     lines.append(f"- **核算时间**：`{s['as_of']}`")
     lines.append(
         f"- **周加权总完成率（`weighted_completion_rate`）**：**`{s['weighted_completion_rate']:.2f}%`**"
@@ -504,6 +829,11 @@ def main() -> int:
         help="Override evaluation ISO timestamp (e.g. 2026-12-14T13:15:00+08:00).",
     )
     parser.add_argument(
+        "--expected-week",
+        default=None,
+        help="Expected week identifier (e.g. 2026-W52 or W52); flags stale_week if ledger is behind.",
+    )
+    parser.add_argument(
         "--format",
         choices=("markdown", "json", "both"),
         default="markdown",
@@ -527,35 +857,44 @@ def main() -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="Fail with non-zero exit code if weights do not sum to 1.0.",
+        help="Fail with non-zero exit code if weights of non-empty objectives do not sum to 1.0.",
     )
     args = parser.parse_args()
 
     state_path = Path(args.state)
-    if not state_path.exists():
-        print(f"ERROR: State file not found: {state_path}", file=sys.stderr)
-        return 2
-
-    try:
-        raw_state = json.loads(state_path.read_text(encoding="utf-8"))
-        result, _warnings = evaluate_state(
-            raw_state,
+    state_exists = state_path.exists()
+    if not state_exists:
+        result = build_missing_state_result(
+            state_path,
             as_of_override=args.as_of,
-            allow_overachievement=args.allow_overachievement,
-            finalize_week=args.finalize_week,
-            strict=args.strict,
+            expected_week=args.expected_week,
         )
-    except Exception as exc:
-        print(f"ERROR: Failed to evaluate {state_path}: {exc}", file=sys.stderr)
-        return 1
+        if args.write_back:
+            result["summary"]["warnings"].append(
+                "Skipped --write-back because state file does not exist; ask owner to confirm weekly goals before creating ops/ceo/weekly-state.json."
+            )
+    else:
+        try:
+            raw_state = json.loads(state_path.read_text(encoding="utf-8"))
+            result, _warnings = evaluate_state(
+                raw_state,
+                as_of_override=args.as_of,
+                allow_overachievement=args.allow_overachievement,
+                finalize_week=args.finalize_week,
+                strict=args.strict,
+                expected_week=args.expected_week,
+            )
+        except Exception as exc:
+            print(f"ERROR: Failed to evaluate {state_path}: {exc}", file=sys.stderr)
+            return 1
 
-    if args.write_back:
-        tmp_path = state_path.with_suffix(state_path.suffix + ".tmp")
-        tmp_path.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        tmp_path.replace(state_path)
+        if args.write_back:
+            tmp_path = state_path.with_suffix(state_path.suffix + ".tmp")
+            tmp_path.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            tmp_path.replace(state_path)
 
     if args.format in ("markdown", "both"):
         print(render_markdown(result))

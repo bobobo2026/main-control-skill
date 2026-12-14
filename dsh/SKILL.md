@@ -170,15 +170,16 @@ ruby ~/.dsh/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root
 
 > 适用场景：用户要求主控以「执行 CEO / 全权持续推进」模式周期性驱动项目业务结果，而不仅被动等待单次提问。完整规范、调频阈值与账本模板详见 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 与 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)。**启用本模块绝不放宽第一至五节的「主控只派发、禁自执行」底线**——所有数据拉取、指标核算与账本更新一律派发执行容器完成。
 
-1. **每周自动汇报总进度 + 与主人共创定制目标**：
+1. **每周自动汇报总进度 + 与主人共创定制目标（无目标必主动询问并给建议）**：
    - 主控通过 `schedule_task`（`bindToCurrentThread: true`，**必须定在本机活跃非休眠时段如 `10:00–22:30`，严禁 `00:00–09:00` 凌晨休眠窗**）每周定期派发运维/汇报执行容器汇总近 7 天真实核心指标；
-   - 汇报固定产出 5 项：**单项完成率 `%` + 加权总完成率 `Weighted Completion Rate %` + 偏差根因复盘 + 下周默认即刻生效量化 OKR 草案 + 1–2 个供主人一句话微调的战略侧重选项**（默认生效、支持随时热修订，绝不因等待回复而停摆）。
+   - 汇报固定产出 5 项：**单项完成率 `%` + 加权总完成率 `Weighted Completion Rate %` + 偏差根因复盘 + 下周默认即刻生效量化 OKR 草案 + 1–2 个供主人一句话微调的战略侧重选项**（默认生效、支持随时热修订，绝不因等待回复而停摆）；
+   - **本周尚未设定目标强门禁**：接管项目、跨入新自然周、周度汇报或主动唤醒脉冲时，一旦发现本周尚未设定有效目标（`ops/ceo/weekly-state.json` 缺失、`week_id`/周期滞后于当前自然周、`objectives`/`goals` 为空或未确认，或 `ceo_progress_calc.py` 返回 `needs_goal_inquiry=true`），**严禁静默按 0% 空转，也严禁只抛空泛的「本周目标是什么？」**；必须主动询问主人本周目标，并同步附上 **1 份可拍板的本周量化目标建议草案（含核心指标、合计 100% 权重与验收标准，结合当前阶段/上周结转或 0→1 里程碑）+ 1–2 个可选侧重方向**；如需先摸底代码/数据/上周指标，须派发执行容器只读摸底草拟，大衍绝不下场读业务代码或改账本；经主人确认/微调后由执行容器写入 `ops/ceo/weekly-state.json` 与 `ops/ceo/weekly-ledger.md`。
 2. **三档自适应接入频率与主动唤醒执行**：
    - 主控根据执行容器核算结果动态调整 `schedule_task` 主动唤醒脉冲：
      - 🔥 **冲刺档（`sprint`，每日 2 次如午后 + 傍晚）**：`0→1` 破零期（`phase=zero_to_one`）、`weighted_completion_rate < elapsed_week_ratio - 15%` 或 `cron_failed > 0`；
      - ⚡ **稳态档（`cruise`，每日 1 次或隔日）**：完成率在计划轨道 `±15%` 内且 `cron_failed == 0`；
      - 🛡️ **巡航档（`autopilot`，每周 1–2 次轻巡检）**：连续 2 周加权总完成率 `≥ 85%` 且零故障、无停滞熔断告警。
-   - **免打扰与保护规则**：脉冲唤醒发现目标执行容器正在 `running` 时**绝不打断**（跳过或 `mode: "queue"`）；日常脉冲无重大突破、严重异常或需主人拍板项时静默推进，**不刷屏外部通知**。
+   - **免打扰与保护规则**：脉冲唤醒发现目标执行容器正在 `running` 时**绝不打断**（跳过或 `mode: "queue"`）；日常脉冲无重大突破、严重异常或需主人拍板项（含「本周无目标需主动询问并附建议」）时静默推进，**不刷屏外部通知**。
 3. **结构化账本三件套 + 通用核算脚本**：
    - 由项目运维/汇报执行容器维护内部账本：`ops/ceo/weekly-state.json`、`ops/ceo/weekly-ledger.md`、`ops/ceo/self-evolution-log.md`（**严禁泄露或打包进公开构建产物如 `dist/`、`public/`**）；
    - 执行容器直接调用零依赖内置脚本核算完成率与调档建议：
@@ -239,4 +240,5 @@ ruby ~/.dsh/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root
   3. 把 T3 `threadId`（`mcp:launch:...`）写入 `~/.dsh/project-main-controls.json` 污染 DSH 注册表；
   4. 未做全量容器与定时巡检（`t3_thread_list` + `list_scheduled_tasks`）就新建容器/定时，或因既有容器 `running` 而打断它或新建编号副本；
   5. 派发后 `t3_thread_wait` 轮询、盯进度、要求执行容器回投主控，或把「派发已启动」错报为「业务已完成」；
-  6. 将 `schedule_task` 安排在本机凌晨休眠盲区，或让日常无异常脉冲刷屏外部通知，或将 `ops/ceo/*` 内部账本泄露至公开构建产物（如 `dist/`）。
+  6. 将 `schedule_task` 安排在本机凌晨休眠盲区，或让日常无异常脉冲刷屏外部通知，或将 `ops/ceo/*` 内部账本泄露至公开构建产物（如 `dist/`）；
+  7. 发现本周尚未设定目标时静默按 0% 空转，或只抛空泛提问不附可拍板的量化目标建议草案与可选侧重方向。

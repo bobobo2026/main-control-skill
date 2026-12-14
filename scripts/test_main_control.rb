@@ -371,6 +371,99 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   assert(c_md == 0 && o_md.include?("weighted_completion_rate") && o_md.include?("停滞熔断告警") && o_md.include?("7/7 PASS"),
          "ceo_progress_calc renders complete Markdown progress, KR & stagnation alert tables")
+  assert(z2o_sum["goals_ready"] == true && z2o_sum["goal_status"] == "active" &&
+         z2o_sum["needs_goal_inquiry"] == false && z2o_sum["recommended_action"] == "track_progress",
+         "ceo_progress_calc reports goals_ready=true & active for valid current-week ledger")
+
+  # 18b. Missing state file -> structured ask_and_propose_weekly_goals (no crash, no fake 0%, no file created on --write-back)
+  missing_path = File.join(tmp, "nonexistent-weekly-state.json")
+  o_miss, _e_miss, c_miss = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT, "--state", missing_path,
+    "--as-of", "2026-12-14T15:00:00+08:00", "--strict", "--write-back", "--format", "json"
+  )
+  miss_sum = JSON.parse(o_miss)
+  o_miss_md, _, c_miss_md = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT, "--state", missing_path,
+    "--as-of", "2026-12-14T15:00:00+08:00", "--strict", "--format", "markdown"
+  )
+  assert(c_miss == 0 && miss_sum["goals_ready"] == false && miss_sum["goal_status"] == "missing_state_file" &&
+         miss_sum["needs_goal_inquiry"] == true && miss_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
+         miss_sum["weighted_completion_rate"].nil? && miss_sum["recommended_cadence_tier"] == "pending_goals" &&
+         miss_sum["current_iso_week"] == "2026-W51" && !File.exist?(missing_path) &&
+         c_miss_md == 0 && o_miss_md.include?("本周尚未设定有效目标") && o_miss_md.include?("建议草案"),
+         "ceo_progress_calc handles missing state file with structured ask_and_propose_weekly_goals (no crash or silent 0%)")
+
+  # 18c. Empty objectives / empty goals -> structured empty_goals (even with --strict)
+  state_empty_obj = Marshal.load(Marshal.dump(state_cruise))
+  state_empty_obj[:objectives] = []
+  o_emp, _, c_emp, _ = run_ceo_calc(
+    state_empty_obj, tmp, "empty_obj.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  emp_sum = JSON.parse(o_emp)
+  state_empty_goals = {
+    schema_version: "1.0", project: "demo-empty-goals", week_id: "2026-W51",
+    start_date: "2026-12-14", end_date: "2026-12-20", timezone: "+08:00", goals: []
+  }
+  o_eg, _, c_eg, _ = run_ceo_calc(
+    state_empty_goals, tmp, "empty_goals.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  eg_sum = JSON.parse(o_eg)
+  assert(c_emp == 0 && emp_sum["goals_ready"] == false && emp_sum["goal_status"] == "empty_goals" &&
+         emp_sum["needs_goal_inquiry"] == true && emp_sum["weighted_completion_rate"].nil? &&
+         emp_sum["recommended_cadence_tier"] == "pending_goals" &&
+         c_eg == 0 && eg_sum["goal_status"] == "empty_goals" && eg_sum["needs_goal_inquiry"] == true,
+         "ceo_progress_calc flags empty objectives/goals with needs_goal_inquiry=true & pending_goals")
+
+  # 18d. Stale week (as_of past end_date AND explicit --expected-week ahead of week_id)
+  o_stale_date, _, c_sd, _ = run_ceo_calc(
+    state_sprint_z2o, tmp, "stale_date.json",
+    ["--as-of", "2026-12-21T10:30:00+08:00", "--strict", "--format", "json"]
+  )
+  sd_sum = JSON.parse(o_stale_date)
+  o_stale_md, _, c_smd, _ = run_ceo_calc(
+    state_sprint_z2o, tmp, "stale_date_md.json",
+    ["--as-of", "2026-12-21T10:30:00+08:00", "--strict", "--format", "markdown"]
+  )
+  o_stale_exp, _, c_se, _ = run_ceo_calc(
+    state_sprint_z2o, tmp, "stale_exp.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--expected-week", "W52", "--strict", "--format", "json"]
+  )
+  se_sum = JSON.parse(o_stale_exp)
+  assert(c_sd == 0 && sd_sum["goals_ready"] == false && sd_sum["goal_status"] == "stale_week" &&
+         sd_sum["needs_goal_inquiry"] == true && sd_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
+         sd_sum["current_iso_week"] == "2026-W52" && sd_sum["weighted_completion_rate"] == 60.0 &&
+         c_smd == 0 && o_stale_md.include?("2026-W52") && o_stale_md.include?("本周尚未设定有效目标") &&
+         c_se == 0 && se_sum["goal_status"] == "stale_week" && se_sum["needs_goal_inquiry"] == true,
+         "ceo_progress_calc detects stale_week (past end_date or --expected-week ahead) while preserving historical rate")
+
+  # 18e. Unconfirmed draft goals -> unconfirmed_goals
+  state_unconf = Marshal.load(Marshal.dump(state_cruise))
+  state_unconf[:goals_confirmed] = false
+  o_uc, _, c_uc, _ = run_ceo_calc(
+    state_unconf, tmp, "unconf.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  uc_sum = JSON.parse(o_uc)
+  state_pending = Marshal.load(Marshal.dump(state_cruise))
+  state_pending[:goal_status] = "pending_confirmation"
+  o_pend, _, c_pend, _ = run_ceo_calc(
+    state_pending, tmp, "pending.json",
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+  )
+  pend_sum = JSON.parse(o_pend)
+  assert(c_uc == 0 && uc_sum["goals_ready"] == false && uc_sum["goal_status"] == "unconfirmed_goals" &&
+         uc_sum["needs_goal_inquiry"] == true && uc_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
+         c_pend == 0 && pend_sum["goal_status"] == "unconfirmed_goals" && pend_sum["needs_goal_inquiry"] == true,
+         "ceo_progress_calc flags goals_confirmed=false or goal_status=pending_confirmation as unconfirmed_goals")
+
+  # 18f. Negative boundary: malformed JSON still returns non-zero exit code
+  bad_json_path = File.join(tmp, "corrupt.json")
+  File.write(bad_json_path, "{broken json")
+  _ob, eb, cb = Open3.capture3("python3", CEO_CALC_SCRIPT, "--state", bad_json_path, "--format", "json")
+  assert(cb != 0 && eb.include?("Failed to evaluate"),
+         "ceo_progress_calc still returns non-zero error on malformed JSON file")
 end
 
 # 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
@@ -407,6 +500,21 @@ assert(rsi_ref_txt.include?("Measure") && rsi_ref_txt.include?("Diagnose") &&
        rsi_ref_txt.include?("sprint") && rsi_ref_txt.include?("cruise") && rsi_ref_txt.include?("autopilot") &&
        tpl_ref_txt.include?("weekly-state.json") && tpl_ref_txt.include?("self-evolution-log.md"),
        "dsh/references/ contains complete RSI 4-step SOP, 3-tier cadence & 3-file ledger templates")
+
+# 20b. Missing weekly goals ask-and-propose rule consistency across all docs
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_missing_goal_rule = txt.include?("尚未设定") && txt.include?("建议草案") &&
+                          (txt.include?("主动询问") || txt.include?("主动向主人询问") || txt.include?("主动附上"))
+  assert(has_missing_goal_rule, "Missing weekly-goal ask-and-propose rule verified in #{rel}")
+end
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"

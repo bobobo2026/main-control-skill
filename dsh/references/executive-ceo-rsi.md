@@ -21,6 +21,23 @@
    - **下周默认即刻生效量化 OKR 草案**：明确各目标权重（合计 `100%`）、基线、量化目标与观察窗口，**默认生效、不因主人未回复而停工**；
    - **1–2 个共创微调选项**：供主人用一句话调整下周战略侧重点或权重分配（`default_active_hot_revisable` 模式）。
 
+### 1.3 本周尚未设定目标：主动询问 + 可拍板建议草案（防空转铁律）
+1. **触发判定（满足任意一条即触发）**：
+   - 大衍/主控在**接管项目、跨入新自然周、执行周度汇报或主动唤醒脉冲**时，发现本周尚未设定有效目标：
+     - `missing_state_file`：`ops/ceo/weekly-state.json` 缺失；
+     - `stale_week`：账本 `week_id` 或 `end_date` 滞后于当前自然周；
+     - `empty_goals`：`objectives` / `goals` 为空；
+     - `unconfirmed_goals`：`goals_confirmed == false` 或 `goal_status` 处于 `unset / draft / pending_confirmation / unconfirmed` 态；
+     - 或 `ceo_progress_calc.py` 输出 `needs_goal_inquiry: true` / `recommended_action: "ask_and_propose_weekly_goals"`。
+2. **必做动作（主动询问 + 具体建议，严禁空转与空泛提问）**：
+   - **禁止静默按 0% 空转**（不得将缺失目标误当成 `0%` 落后触发虚假冲刺），也**禁止只抛一句空泛的「本周目标是什么？」**；
+   - 必须**主动向主人询问本周目标**，并同步附上：
+     1. **1 份可拍板的本周量化目标建议草案**：结合项目当前阶段、上周结转偏差或 `0→1` 破零里程碑，写清每个周目标的核心指标、权重（合计 `100%`）、基线/目标值与验收标准；
+     2. **1–2 个可选侧重方向**：方便主人一句话直接拍板「按默认走」或微调权重与优先级；
+   - **确认落盘**：主人确认或微调后，由大衍派发运维/汇报执行容器将正式目标写入 `ops/ceo/weekly-state.json`（标记 `goals_confirmed: true`、对齐当前自然周 `week_id` 与 `start_date`/`end_date`）及 `ops/ceo/weekly-ledger.md`。
+3. **主控边界绝不越界**：
+   - 若提出目标建议前需要摸底业务代码、线上日志、真实业务数据或上周遗留进展，**必须由大衍派发持久执行容器只读摸底并草拟建议草案**；大衍绝不亲自读业务源码、跑指标脚本或直接编辑 `ops/ceo/*` 账本。
+
 ---
 
 ## 二、自适应接入频率调档与主动唤醒执行
@@ -37,7 +54,7 @@
 1. **先巡检、再派发**：每次唤醒必查 `t3_thread_list` + `list_scheduled_tasks`，核对各业务域容器状态与定时健康度。
 2. **绝不打断 `running` 容器**：若目标业务域执行容器正在 `running`，常规脉冲**直接跳过**（让其专心收口）；仅在确有新增高优边界/纠偏时使用 `t3_thread_send(mode: "queue")` 排队，绝不中断或新建副本。
 3. **写域严格隔离**：同一轮脉冲派发给多个不同业务域容器时，必须在 prompt 中明确各自唯一写入目录/文件边界，严禁两容器并发写同一批文件。
-4. **严守静默免打扰**：日常脉冲若只是正常推进、无重大突破、无严重故障、无需主人拍板决策，则静默派发推进，**不向微信出口/飞书群刷屏**；仅在①周报时间、②破零/关键里程碑突破、③严重故障/停滞熔断需升维、④高风险不可逆操作需授权时通知主人。
+4. **严守静默免打扰**：日常脉冲若只是正常推进、无重大突破、无严重故障、无需主人拍板决策，则静默派发推进，**不向微信出口/飞书群刷屏**；仅在①周报时间、②**本周尚未设定目标需主动询问并附建议草案**、③破零/关键里程碑突破、④严重故障/停滞熔断需升维、⑤高风险不可逆操作需授权时通知主人。
 
 ---
 
@@ -69,8 +86,12 @@ python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
 # 周末/周一收官核算（把本周纳入连续 2 周 Autopilot 达标判定）
 python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --strict --finalize-week --format both
+# 校验当前自然周目标是否已就位（检测文件缺失 / goals 为空 / week_id 滞后 / 未确认）
+python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  --state ops/ceo/weekly-state.json --expected-week 2026-W52 --strict --format both
 ```
 
+- **本周无目标结构化识别（绝不静默按 0% 空转或直接崩溃）**：当 `ops/ceo/weekly-state.json` 缺失、`objectives`/`goals` 为空、`week_id`/`end_date` 滞后于当前自然周或 `--expected-week`、或 `goals_confirmed=false`/`goal_status` 为未确认态时，脚本正常返回（退出码 `0`）并输出 `goals_ready: false`、`goal_status`、`needs_goal_inquiry: true`、`recommended_action: "ask_and_propose_weekly_goals"` 与 `goal_inquiry_prompt_hint`（缺失文件或空目标时 `weighted_completion_rate: null`、`recommended_cadence_tier: "pending_goals"`），引导大衍主动向主人询问并附建议草案。
 - **指标方向自适应**：自动同时支持正向指标（`target > baseline`，如留资 `0 → 1`）、负向清零指标（`target < baseline`，如失败定时 `4 → 0`）与零退化不变量（`baseline == target`，当前等于目标即 `100%`，偏离即 `0%`）。
 - **超额与负向封顶**：默认将单项完成率钳位在 `[0%, 100%]`，避免单个次要指标超额虚高掩盖核心北极星挂零；需要观察超额倍率时显式传 `--allow-overachievement`。
 
