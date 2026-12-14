@@ -36,6 +36,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -43,6 +44,67 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 CEO_TITLE_RE = re.compile(r"^⭐(?:👑)?\s*.+?[｜|]\s*(?:大衍|主控)\s*$")
 TASK_ID_RE = re.compile(r"\b(T-\d{6}-\d{2}[A-Za-z0-9_-]*)\b")
 TICKET_ID_RE = re.compile(r"外部工单号[：:]\s*(D-[A-Za-z0-9_-]+)")
+RELAY_MARKER_RE = re.compile(
+    r"(?:\[\s*接力回执\s*[：:]\s*relay\s*\]"
+    r"|(?:回调模式|接力回执)\s*[*_`]*\s*[：:]\s*[*_`'\"]?\s*relay\s*[*_`'\"]?(?![A-Za-z0-9_]))",
+    re.IGNORECASE,
+)
+MD_LINK_RE = re.compile(r"(?<!!)\[([^\[\]\n]{1,120})\]\((https://[^\s)\]>\"'`]+)\)")
+BARE_HTTPS_RE = re.compile(r"https://[^\s)\]>\"'`]+")
+
+NOISE_URL_HOSTS = frozenset(
+    {
+        "localhost",
+        "127.0.0.1",
+        "0.0.0.0",
+        "example.com",
+        "www.example.com",
+        "example.org",
+        "example.net",
+        "test.local",
+        "relay.t3.codes",
+        "img.shields.io",
+        "shields.io",
+        "badges.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "avatars.githubusercontent.com",
+        "user-images.githubusercontent.com",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "cdn.jsdelivr.net",
+        "unpkg.com",
+        "cdnjs.cloudflare.com",
+        "www.w3.org",
+        "w3.org",
+        "schema.org",
+        "json-schema.org",
+        "purl.org",
+    }
+)
+NOISE_URL_EXTENSIONS = (
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".bmp",
+    ".mp4",
+    ".mov",
+    ".mp3",
+    ".wav",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".css",
+    ".js",
+    ".mjs",
+    ".map",
+)
+GENERIC_LINK_LABELS = frozenset({"link", "url", "href", "here", "链接", "查看", "查看链接", "点击查看"})
+MAX_DELIVERABLES_PER_PROJECT = 5
 
 TRANSIENT_PATTERNS = (
     "timed out waiting for a response",
@@ -71,6 +133,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "t3_userdata_dir": "~/.t3/userdata",
     "runtime_dir": "~/.t3-watchdog",
     "t3_registry_path": "~/.t3/project-main-controls.json",
+    "proactive_controls_path": None,
+    "deliverables_path": None,
     "debounce_ms": 500,
     "auto_retry_enabled": True,
     "retry_cooldown_seconds": 20,
@@ -79,6 +143,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "no_auto_retry_project_ids": [],
     "no_auto_retry_thread_ids": [],
     "completion_staging_enabled": True,
+    "relay_only_completion_wakeup": True,
     "all_settled_quiet_seconds": 90,
     "max_batch_wait_seconds": 600,
     "max_consecutive_ceo_relays": 3,
@@ -97,6 +162,170 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "dashboard_enabled": True,
     "dashboard_min_interval_seconds": 1.5,
 }
+
+
+def canonical_project_root(path: Optional[str]) -> Optional[str]:
+    if not path or not str(path).strip():
+        return None
+    expanded = os.path.expanduser(str(path).strip())
+    resolved = os.path.realpath(expanded)
+    stripped = resolved.rstrip("/")
+    return stripped or "/"
+
+
+def has_explicit_relay_marker(text: Optional[str]) -> bool:
+    if not text:
+        return False
+    return bool(RELAY_MARKER_RE.search(text))
+
+
+def format_iso_local(ts: float) -> str:
+    return dt.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+def extract_deliverable_summary(text: Optional[str], max_chars: int = 140) -> str:
+    if not text or not text.strip():
+        return "（已完成本轮交付）"
+    para_lines: List[str] = []
+    in_code = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            if para_lines:
+                break
+            continue
+        if in_code:
+            continue
+        if not s:
+            if para_lines and sum(len(x) for x in para_lines) >= 18:
+                break
+            continue
+        if s in ("---", "***", "___") or s.startswith("|"):
+            if para_lines:
+                break
+            continue
+        cleaned = re.sub(r"^#{1,6}\s*", "", s)
+        cleaned = re.sub(r"^[-*•]\s+", "", cleaned)
+        cleaned = re.sub(r"^\d+[.)、]\s+", "", cleaned)
+        cleaned = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", cleaned)
+        cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+        cleaned = re.sub(r"https?://\S+", "", cleaned)
+        cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+        cleaned = cleaned.replace("**", "").replace("`", "")
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        cleaned = re.sub(r"\s+([。，；：！？,.])", r"\1", cleaned).strip(" -—:：|")
+        if not cleaned:
+            continue
+        para_lines.append(cleaned)
+        if sum(len(x) for x in para_lines) >= max_chars + 20:
+            break
+    joined = " · ".join(para_lines) if len(para_lines) > 1 else (para_lines[0] if para_lines else "")
+    joined = re.sub(r"\s+", " ", joined).strip()
+    if not joined:
+        return clean_digest(text, max_chars=max_chars)
+    if len(joined) > max_chars:
+        return joined[: max_chars - 1].rstrip() + "…"
+    return joined
+
+
+def _clean_candidate_url(raw_url: str) -> Optional[str]:
+    url = raw_url.strip().rstrip(".,;:!?\"']}>。，；：！？）》】")
+    while url.endswith(")") and url.count("(") < url.count(")"):
+        url = url[:-1]
+    if not url.startswith("https://"):
+        return None
+    if any(ch in url for ch in ("<", ">", "{", "}", "…", " ", "\t", "\n")):
+        return None
+    if "..." in url or "your-domain" in url.lower() or "placeholder" in url.lower():
+        return None
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host or "." not in host or host in NOISE_URL_HOSTS:
+        return None
+    if host.endswith(".local") or host.endswith(".internal") or host.endswith(".example"):
+        return None
+    path_low = (parsed.path or "").lower()
+    if any(path_low.endswith(ext) for ext in NOISE_URL_EXTENSIONS):
+        return None
+    return url
+
+
+def _derive_link_label(url: str, raw_label: Optional[str]) -> str:
+    if raw_label:
+        lbl = re.sub(r"\*\*([^*]+)\*\*", r"\1", raw_label)
+        lbl = lbl.replace("**", "").replace("`", "")
+        lbl = re.sub(r"\s+", " ", lbl).strip()
+        if lbl and not lbl.lower().startswith(("http://", "https://")) and lbl.lower() not in GENERIC_LINK_LABELS:
+            return lbl if len(lbl) <= 40 else (lbl[:39].rstrip() + "…")
+
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    parts = [p for p in (parsed.path or "").split("/") if p]
+    if host.endswith("feishu.cn") or host.endswith("larkoffice.com"):
+        if "docx" in parts or "docs" in parts:
+            return "飞书文档"
+        if "wiki" in parts:
+            return "飞书知识库"
+        if "sheets" in parts:
+            return "飞书表格"
+        if "base" in parts:
+            return "飞书多维表格"
+        if "slides" in parts:
+            return "飞书幻灯片"
+        if "drive" in parts:
+            return "飞书云盘"
+        return "飞书链接"
+    if host == "github.com" and len(parts) >= 2:
+        repo = parts[1]
+        if len(parts) >= 4 and parts[2] == "pull" and parts[3].isdigit():
+            return f"PR #{parts[3]} ({repo})"[:40]
+        if len(parts) >= 4 and parts[2] == "issues" and parts[3].isdigit():
+            return f"Issue #{parts[3]} ({repo})"[:40]
+        if len(parts) >= 4 and parts[2] == "discussions" and parts[3].isdigit():
+            return f"Discussion #{parts[3]} ({repo})"[:40]
+        if len(parts) >= 3 and parts[2] == "releases":
+            return f"Release ({repo})"[:40]
+        return f"GitHub ({repo})"[:40]
+    short = host + ("/" + "/".join(parts[:2]) if parts else "")
+    return short if len(short) <= 40 else (short[:39].rstrip() + "…")
+
+
+def extract_deliverable_links(text: Optional[str], max_links: int = 6) -> List[Dict[str, str]]:
+    if not text or "https://" not in text:
+        return []
+    candidates: List[Tuple[int, str, Optional[str]]] = []
+    md_spans: List[Tuple[int, int]] = []
+    for m in MD_LINK_RE.finditer(text):
+        md_spans.append((m.start(), m.end()))
+        candidates.append((m.start(), m.group(2), m.group(1)))
+
+    for m in BARE_HTTPS_RE.finditer(text):
+        pos = m.start()
+        if any(s <= pos < e for s, e in md_spans):
+            continue
+        # 跳过 Markdown 图片 ![alt](https://...)
+        if pos >= 2 and text[pos - 2 : pos] == "](" and "!" in text[max(0, pos - 120) : pos]:
+            prefix = text[max(0, pos - 120) : pos]
+            if re.search(r"!\[[^\[\]\n]*\]\($", prefix):
+                continue
+        candidates.append((pos, m.group(0), None))
+
+    candidates.sort(key=lambda item: item[0])
+    seen: set = set()
+    results: List[Dict[str, str]] = []
+    for _, raw_url, raw_label in candidates:
+        cleaned = _clean_candidate_url(raw_url)
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        results.append({"label": _derive_link_label(cleaned, raw_label), "url": cleaned})
+        if len(results) >= max_links:
+            break
+    return results
 
 
 def is_ceo_title(title: Optional[str]) -> bool:
@@ -395,6 +624,18 @@ class T3WatchdogEngine:
         self.state_path = self.runtime_dir / "state.json"
         self.ledger_dir = self.runtime_dir / "ledger"
         self.registry_path = Path(os.path.expanduser(self.config["t3_registry_path"]))
+        raw_proactive = (
+            self.config.get("proactive_controls_path")
+            or os.environ.get("MAIN_CONTROL_PROACTIVE_CONFIG")
+            or "~/.t3/project-proactive-controls.json"
+        )
+        self.proactive_controls_path = Path(os.path.expanduser(str(raw_proactive)))
+        raw_deliverables = (
+            self.config.get("deliverables_path")
+            or os.environ.get("MAIN_CONTROL_DELIVERABLES_PATH")
+            or "~/.t3/recent-deliverables.json"
+        )
+        self.deliverables_path = Path(os.path.expanduser(str(raw_deliverables)))
         self.now_fn = now_fn
         self.logger = logger or logging.getLogger("t3-watchdog")
 
@@ -454,6 +695,8 @@ class T3WatchdogEngine:
                 "fatal_alerts_sent": 0,
                 "ceo_briefs_sent": 0,
                 "global_outages_tripped": 0,
+                "silent_completions_recorded": 0,
+                "proactive_suppressed_relays": 0,
             },
         }
         if self.state_path.is_file():
@@ -462,6 +705,9 @@ class T3WatchdogEngine:
                 if isinstance(loaded, dict):
                     for k, v in default_state.items():
                         loaded.setdefault(k, v)
+                    if isinstance(loaded.get("stats"), dict):
+                        for sk, sv in default_state["stats"].items():
+                            loaded["stats"].setdefault(sk, sv)
                     return loaded
             except Exception as exc:
                 self.logger.warning("状态文件损坏，将重建: %s", exc)
@@ -495,6 +741,115 @@ class T3WatchdogEngine:
     def thread_link(self, title: str, thread_id: str) -> str:
         clean_title = (title or thread_id).replace("[", "（").replace("]", "）")
         return f"[{clean_title}](t3-thread://v2/{self.environment_id}/{thread_id})"
+
+    def thread_url(self, thread_id: str) -> str:
+        return f"t3-thread://v2/{self.environment_id}/{thread_id}"
+
+    def is_project_proactive_enabled(self, workspace_root: Optional[str]) -> bool:
+        """读取 ~/.t3/project-proactive-controls.json（缺失/损坏/未登记时安全默认 True）。"""
+        canon = canonical_project_root(workspace_root)
+        if not canon or not self.proactive_controls_path.is_file():
+            return True
+        try:
+            data = json.loads(self.proactive_controls_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            self.logger.warning("读取主动推进控制文件失败（按默认开启降级）: %s", exc)
+            return True
+        if not isinstance(data, dict):
+            return True
+        projects = data.get("projects")
+        if not isinstance(projects, dict):
+            return True
+        for raw_key, entry in projects.items():
+            if not isinstance(entry, dict):
+                continue
+            if canonical_project_root(str(raw_key)) == canon:
+                val = entry.get("proactive_enabled")
+                if isinstance(val, bool):
+                    return val
+                return True
+        return True
+
+    def _record_recent_deliverable(
+        self,
+        workspace_root: Optional[str],
+        thread_id: str,
+        thread_title: str,
+        task_id: str,
+        raw_assistant_text: Optional[str],
+        completed_ts: float,
+    ) -> bool:
+        """零 Token 提取执行容器最终回复摘要与真实 https:// 链接，原子写入 ~/.t3/recent-deliverables.json。"""
+        canon = canonical_project_root(workspace_root)
+        if not canon:
+            return False
+        links = extract_deliverable_links(raw_assistant_text)
+        has_text = bool(raw_assistant_text and raw_assistant_text.strip())
+        if not has_text and not links:
+            return False
+
+        summary = extract_deliverable_summary(raw_assistant_text, max_chars=140)
+        completed_iso = format_iso_local(completed_ts)
+        now_iso = format_iso_local(self.now_fn())
+
+        new_item: Dict[str, Any] = {
+            "thread_id": thread_id,
+            "thread_title": thread_title,
+            "thread_link": self.thread_url(thread_id),
+            "task_id": task_id or "",
+            "summary": summary,
+            "links": links,
+            "completed_at": completed_iso,
+        }
+
+        projects_map: Dict[str, List[Dict[str, Any]]] = {}
+        if self.deliverables_path.is_file():
+            try:
+                raw_doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+                if isinstance(raw_doc, dict) and isinstance(raw_doc.get("projects"), dict):
+                    for raw_k, raw_list in raw_doc["projects"].items():
+                        ck = canonical_project_root(str(raw_k))
+                        if not ck or not isinstance(raw_list, list):
+                            continue
+                        existing_bucket = projects_map.setdefault(ck, [])
+                        for it in raw_list:
+                            if isinstance(it, dict):
+                                existing_bucket.append(it)
+            except Exception as exc:
+                self.logger.warning("读取 recent-deliverables.json 失败，将重建: %s", exc)
+
+        current_list = projects_map.get(canon, [])
+        filtered: List[Dict[str, Any]] = []
+        for it in current_list:
+            same_thread = str(it.get("thread_id") or "") == thread_id
+            if same_thread:
+                if str(it.get("completed_at") or "") == completed_iso:
+                    continue
+                if task_id and str(it.get("task_id") or "") == task_id:
+                    continue
+                if str(it.get("summary") or "") == summary:
+                    continue
+            filtered.append(it)
+
+        combined = [new_item] + filtered
+        combined.sort(key=lambda x: parse_iso_ts(str(x.get("completed_at") or "")) or 0.0, reverse=True)
+        projects_map[canon] = combined[:MAX_DELIVERABLES_PER_PROJECT]
+
+        out_doc = {
+            "version": 1,
+            "updated_at": now_iso,
+            "projects": projects_map,
+        }
+        try:
+            self.deliverables_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.deliverables_path.parent / f".{self.deliverables_path.name}.tmp.{os.getpid()}.{int(time.time() * 1000) % 100000}"
+            tmp_path.write_text(json.dumps(out_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.deliverables_path)
+            return True
+        except Exception as exc:
+            self.logger.warning("原子写入 %s 失败: %s", self.deliverables_path, exc)
+            return False
 
     def _resolve_ceo_thread(self, conn: sqlite3.Connection, project_id: str, workspace_root: Optional[str]) -> Optional[Tuple[str, str]]:
         # 1. 优先读 ~/.t3/project-main-controls.json
@@ -533,14 +888,25 @@ class T3WatchdogEngine:
                 return str(r["thread_id"]), str(r["title"])
         return None
 
-    def _classify_run_origin(self, conn: sqlite3.Connection, thread_id: str, run_ordinal: int, user_message_id: Optional[str]) -> Tuple[str, Optional[str]]:
+    def _classify_run_origin(
+        self, conn: sqlite3.Connection, thread_id: str, run_ordinal: int, user_message_id: Optional[str]
+    ) -> Tuple[str, Optional[str]]:
+        origin, task_label, _, _ = self._inspect_run_origin(conn, thread_id, run_ordinal, user_message_id)
+        return origin, task_label
+
+    def _inspect_run_origin(
+        self, conn: sqlite3.Connection, thread_id: str, run_ordinal: int, user_message_id: Optional[str]
+    ) -> Tuple[str, Optional[str], str, bool]:
         """
-        溯源当前轮次的根发起方（自动穿透 `message:thread:...` 后台任务唤醒续接链）：
-        返回 (origin, task_label)
+        溯源当前轮次的根发起方（自动穿透 `message:thread:...` 后台任务唤醒与 watchdog 自动续跑链）：
+        返回 (origin, task_label, pure_task_id, is_relay)
         origin 取值: 'mcp_dispatch' | 'scheduled_task' | 'user_interactive' | 'agent_other'
         """
         cur_umid = str(user_message_id or "")
         cur_ord = run_ordinal
+        found_label: Optional[str] = None
+        found_task_id: str = ""
+        found_relay: bool = False
 
         for _ in range(10):
             if cur_umid.startswith("message:mcp:"):
@@ -548,8 +914,27 @@ class T3WatchdogEngine:
                     "SELECT json_extract(payload_json, '$.text') AS txt FROM orchestration_v2_projection_messages WHERE message_id = ?",
                     (cur_umid,),
                 ).fetchone()
-                label = self._extract_task_label(msg_row["txt"] if msg_row else None)
-                if not label and cur_ord > 1:
+                txt = msg_row["txt"] if msg_row else None
+                label = self._extract_task_label(txt)
+                tid_match = TASK_ID_RE.search(txt) if txt else None
+                pure_tid = tid_match.group(1) if tid_match else ""
+                is_relay = has_explicit_relay_marker(txt)
+                if label and not found_label:
+                    found_label = label
+                if pure_tid and not found_task_id:
+                    found_task_id = pure_tid
+                if is_relay:
+                    found_relay = True
+
+                is_watchdog_retry = bool(
+                    txt
+                    and (
+                        "[t3-watchdog 自动续跑" in txt
+                        or "上一轮因上游连接超时或瞬态断流中断" in txt
+                        or "上一轮运行因 Provider 超时" in txt
+                    )
+                )
+                if is_watchdog_retry and cur_ord > 1:
                     prev_failed = conn.execute(
                         """
                         SELECT ordinal, status, json_extract(payload_json, '$.userMessageId') AS umid
@@ -559,13 +944,13 @@ class T3WatchdogEngine:
                         """,
                         (thread_id, cur_ord),
                     ).fetchone()
-                    if prev_failed and prev_failed["status"] == "failed" and prev_failed["umid"]:
+                    if prev_failed and prev_failed["status"] in ("failed", "interrupted") and prev_failed["umid"]:
                         cur_ord = int(prev_failed["ordinal"])
                         cur_umid = str(prev_failed["umid"])
                         continue
-                return "mcp_dispatch", label
+                return "mcp_dispatch", found_label, found_task_id, found_relay
             if cur_umid.startswith("scheduled-task-message:"):
-                return "scheduled_task", None
+                return "scheduled_task", found_label, found_task_id, False
             if cur_umid.startswith("message:thread:") and cur_ord > 1:
                 prev = conn.execute(
                     """
@@ -593,10 +978,14 @@ class T3WatchdogEngine:
                 (cur_umid,),
             ).fetchone()
             if mrow:
+                txt = mrow["txt"]
+                label = self._extract_task_label(txt)
+                tid_match = TASK_ID_RE.search(txt) if txt else None
+                pure_tid = tid_match.group(1) if tid_match else found_task_id
                 if mrow["cb"] == "user" or mrow["cb"] is None:
-                    return "user_interactive", None
-                return "agent_other", self._extract_task_label(mrow["txt"])
-        return "user_interactive", None
+                    return "user_interactive", label or found_label, pure_tid, False
+                return "agent_other", label or found_label, pure_tid, has_explicit_relay_marker(txt) or found_relay
+        return "user_interactive", found_label, found_task_id, False
 
     @staticmethod
     def _extract_task_label(text: Optional[str]) -> Optional[str]:
@@ -690,6 +1079,80 @@ class T3WatchdogEngine:
             self.export_dashboard(force=False)
         return {"scanned": scanned, "last_sequence": last_seq}
 
+    def backfill_recent_deliverables(self, limit_per_project: int = MAX_DELIVERABLES_PER_PROJECT) -> Dict[str, int]:
+        """只读扫描 statev2.sqlite 近期已完结的执行容器回复，回填/合并至 ~/.t3/recent-deliverables.json。"""
+        if not self.db_path.is_file():
+            return {"projects": 0, "items": 0}
+        per_proj_counts: Dict[str, int] = {}
+        collected: List[Tuple[str, str, str, str, str, float]] = []
+        with self._connect_ro() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.run_id, r.thread_id, r.ordinal, r.completed_at, r.requested_at, r.payload_json,
+                       t.title AS thread_title, t.project_id,
+                       p.workspace_root
+                FROM orchestration_v2_projection_runs r
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+                LEFT JOIN projection_projects p ON p.project_id = t.project_id
+                WHERE r.status = 'completed'
+                  AND t.deleted_at IS NULL AND t.archived_at IS NULL
+                  AND p.deleted_at IS NULL AND p.workspace_root IS NOT NULL AND p.workspace_root != ''
+                ORDER BY COALESCE(r.completed_at, r.requested_at) DESC
+                LIMIT 400
+                """
+            ).fetchall()
+
+            for r in rows:
+                tid = str(r["thread_id"])
+                ttitle = str(r["thread_title"] or tid)
+                if (self.hub_thread_id and tid == self.hub_thread_id) or "全局异常与回执收发秘书" in ttitle:
+                    continue
+                if is_ceo_title(ttitle):
+                    continue
+                canon = canonical_project_root(str(r["workspace_root"]))
+                if not canon:
+                    continue
+                if per_proj_counts.get(canon, 0) >= limit_per_project * 2:
+                    continue
+
+                msg_row = conn.execute(
+                    """
+                    SELECT json_extract(payload_json, '$.text') AS txt
+                    FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ? AND run_id = ? AND type = 'assistant_message' AND status = 'completed'
+                    ORDER BY ordinal DESC LIMIT 1
+                    """,
+                    (tid, r["run_id"]),
+                ).fetchone()
+                raw_txt = msg_row["txt"] if msg_row else None
+                if not raw_txt or not str(raw_txt).strip():
+                    continue
+
+                pj = json.loads(r["payload_json"]) if r["payload_json"] else {}
+                umid = str(pj.get("userMessageId") or "")
+                _, _, pure_tid, _ = self._inspect_run_origin(conn, tid, int(r["ordinal"] or 0), umid)
+                comp_ts = parse_iso_ts(r["completed_at"] or r["requested_at"]) or self.now_fn()
+                collected.append((str(r["workspace_root"]), tid, ttitle, pure_tid, str(raw_txt), comp_ts))
+                per_proj_counts[canon] = per_proj_counts.get(canon, 0) + 1
+
+        # 按时间正序写入，让最新的条目稳定落在最前并自动去重截断至 5 条
+        recorded_cnt = 0
+        for ws_root, tid, ttitle, pure_tid, raw_txt, comp_ts in reversed(collected):
+            if self._record_recent_deliverable(ws_root, tid, ttitle, pure_tid, raw_txt, comp_ts):
+                recorded_cnt += 1
+
+        final_projects = 0
+        final_items = 0
+        if self.deliverables_path.is_file():
+            try:
+                doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+                projs = doc.get("projects") or {}
+                final_projects = len(projs)
+                final_items = sum(len(v) for v in projs.values() if isinstance(v, list))
+            except Exception:
+                pass
+        return {"scanned": recorded_cnt, "projects": final_projects, "items": final_items}
+
     def export_dashboard(self, force: bool = False) -> Optional[Path]:
         now = self.now_fn()
         min_interval = float(self.config.get("dashboard_min_interval_seconds", 1.5))
@@ -722,13 +1185,31 @@ class T3WatchdogEngine:
             return None
 
     def _handle_run_created(self, conn: sqlite3.Connection, thread_id: str, payload: Dict[str, Any]) -> None:
-        # 只要该线程有新 run 启动，取消尚在冷却等待中的旧自动重试
+        # 若该线程有新 run 启动，取消尚在冷却等待中的旧自动重试；若非 watchdog 自动续跑，清掉遗留的 pending_is_relay
         if thread_id in self.state["pending_retries"]:
             self.logger.info("检测到线程已有新轮次启动，取消待发自动续跑: %s", thread_id)
             self.state["pending_retries"].pop(thread_id, None)
 
-        # 若是主人亲自发消息，重置该项目连续自动接力计数
         umid = str(payload.get("userMessageId") or "")
+        if umid and not umid.startswith("message:thread:"):
+            mrow = conn.execute(
+                "SELECT json_extract(payload_json, '$.text') AS txt FROM orchestration_v2_projection_messages WHERE message_id = ?",
+                (umid,),
+            ).fetchone()
+            txt = str(mrow["txt"] or "") if mrow else ""
+            is_wd_retry = (
+                "[t3-watchdog 自动续跑" in txt
+                or "上一轮因上游连接超时或瞬态断流中断" in txt
+                or "上一轮运行因 Provider 超时" in txt
+            )
+            if not is_wd_retry:
+                tr_state = self.state["thread_retry_state"].get(thread_id)
+                if isinstance(tr_state, dict):
+                    tr_state.pop("pending_is_relay", None)
+                    tr_state.pop("pending_task_id", None)
+                    tr_state.pop("pending_task_label", None)
+
+        # 若是主人亲自发消息，重置该项目连续自动接力计数
         if umid and not umid.startswith(("message:mcp:", "scheduled-task-message:", "message:thread:")):
             trow = conn.execute(
                 "SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ?",
@@ -780,7 +1261,7 @@ class T3WatchdogEngine:
 
         is_ceo = is_ceo_title(thread_title)
         ceo_info = self._resolve_ceo_thread(conn, project_id, workspace_root) if project_id else None
-        origin, task_label = self._classify_run_origin(conn, thread_id, run_ordinal, umid)
+        origin, task_label, pure_task_id, is_relay = self._inspect_run_origin(conn, thread_id, run_ordinal, umid)
 
         if status == "completed":
             self._on_run_completed(
@@ -789,13 +1270,17 @@ class T3WatchdogEngine:
                 thread_title=thread_title,
                 project_id=project_id,
                 project_title=project_title,
+                workspace_root=workspace_root,
                 run_id=run_id,
                 run_ordinal=run_ordinal,
+                completed_ts=completed_ts,
                 duration_sec=duration_sec,
                 is_ceo=is_ceo,
                 ceo_info=ceo_info,
                 origin=origin,
                 task_label=task_label,
+                pure_task_id=pure_task_id,
+                is_relay=is_relay,
             )
         else:
             self._on_run_failed_or_interrupted(
@@ -804,6 +1289,7 @@ class T3WatchdogEngine:
                 thread_title=thread_title,
                 project_id=project_id,
                 project_title=project_title,
+                workspace_root=workspace_root,
                 run_id=run_id,
                 run_ordinal=run_ordinal,
                 status=status,
@@ -812,6 +1298,8 @@ class T3WatchdogEngine:
                 ceo_info=ceo_info,
                 origin=origin,
                 task_label=task_label,
+                pure_task_id=pure_task_id,
+                is_relay=is_relay,
             )
 
     def _on_run_completed(
@@ -821,33 +1309,33 @@ class T3WatchdogEngine:
         thread_title: str,
         project_id: str,
         project_title: str,
+        workspace_root: Optional[str],
         run_id: str,
         run_ordinal: int,
+        completed_ts: float,
         duration_sec: Optional[float],
         is_ceo: bool,
         ceo_info: Optional[Tuple[str, str]],
         origin: str,
         task_label: Optional[str],
+        pure_task_id: str = "",
+        is_relay: bool = False,
     ) -> None:
-        # 消费此前的自愈记录并清零连续失败计数
+        # 消费此前的自愈记录并清零连续失败计数（透传续跑前的 task_label / task_id / relay 标记）
         tr_state = self.state["thread_retry_state"].get(thread_id) or {}
         heal_note = tr_state.pop("pending_heal_note", None)
         saved_task_label = tr_state.pop("pending_task_label", None)
+        saved_task_id = tr_state.pop("pending_task_id", None)
+        saved_is_relay = bool(tr_state.pop("pending_is_relay", False))
         if not task_label and saved_task_label:
             task_label = saved_task_label
+        if not pure_task_id and saved_task_id:
+            pure_task_id = str(saved_task_id)
+        if saved_is_relay:
+            is_relay = True
         if tr_state:
             tr_state["consecutive_failures"] = 0
             self.state["thread_retry_state"][thread_id] = tr_state
-
-        # 防死循环硬门禁：主控自身完结、非 MCP 主控派发轮次（人工手敲 / 例行定时）一律只记 P2 静默台账
-        staging_allowed = (
-            bool(self.config.get("completion_staging_enabled", True))
-            and not is_ceo
-            and ceo_info is not None
-            and ceo_info[0] != thread_id
-            and origin == "mcp_dispatch"
-            and project_id not in set(self.config.get("no_completion_staging_project_ids") or [])
-        )
 
         msg_row = conn.execute(
             """
@@ -858,9 +1346,35 @@ class T3WatchdogEngine:
             """,
             (thread_id, run_id),
         ).fetchone()
-        digest = clean_digest(msg_row["txt"] if msg_row else None)
+        raw_assistant_text = msg_row["txt"] if msg_row else None
+        digest = clean_digest(raw_assistant_text)
 
-        if not staging_allowed:
+        # 1. 任何非主控执行容器正常完工（无论 terminal 还是 relay），零 Token 静默落盘 ~/.t3/recent-deliverables.json
+        is_execution_container = not is_ceo and (ceo_info is None or ceo_info[0] != thread_id)
+        if is_execution_container and workspace_root:
+            recorded = self._record_recent_deliverable(
+                workspace_root=workspace_root,
+                thread_id=thread_id,
+                thread_title=thread_title,
+                task_id=pure_task_id,
+                raw_assistant_text=raw_assistant_text,
+                completed_ts=completed_ts,
+            )
+            if recorded:
+                self.state["stats"]["silent_completions_recorded"] = int(
+                    self.state["stats"].get("silent_completions_recorded") or 0
+                ) + 1
+
+        # 2. 防死循环基础门禁：仅 MCP 主控派发的非主控执行容器有资格评估接力唤醒
+        base_staging_allowed = (
+            bool(self.config.get("completion_staging_enabled", True))
+            and is_execution_container
+            and ceo_info is not None
+            and origin == "mcp_dispatch"
+            and project_id not in set(self.config.get("no_completion_staging_project_ids") or [])
+        )
+
+        if not base_staging_allowed:
             self.append_ledger(
                 {
                     "lane": "P2_silent",
@@ -876,6 +1390,45 @@ class T3WatchdogEngine:
             )
             return
 
+        # 3. 静默过滤闸（Silence Filter Gate）：普通单棒（未显式声明 relay）默认静默收口，不唤醒主控 LLM
+        if bool(self.config.get("relay_only_completion_wakeup", True)) and not is_relay:
+            self.append_ledger(
+                {
+                    "lane": "P2_silent_completed",
+                    "event": "terminal_completed_silenced",
+                    "project": project_title,
+                    "thread_id": thread_id,
+                    "thread_title": thread_title,
+                    "run_id": run_id,
+                    "task_label": task_label,
+                    "duration": format_duration(duration_sec),
+                    "heal_note": heal_note,
+                }
+            )
+            self.logger.info("静默过滤闸：单棒完工不唤醒主控，已零 Token 落盘交付 [%s] %s", project_title, thread_title)
+            return
+
+        # 4. 项目主动推进总开关检查：proactive_enabled == false 时，非异常 relay 唤醒一并静默跳过
+        if not self.is_project_proactive_enabled(workspace_root):
+            self.state["stats"]["proactive_suppressed_relays"] = int(
+                self.state["stats"].get("proactive_suppressed_relays") or 0
+            ) + 1
+            self.append_ledger(
+                {
+                    "lane": "P2_proactive_suppressed",
+                    "event": "relay_suppressed_proactive_disabled",
+                    "project": project_title,
+                    "thread_id": thread_id,
+                    "thread_title": thread_title,
+                    "run_id": run_id,
+                    "task_label": task_label,
+                    "duration": format_duration(duration_sec),
+                    "heal_note": heal_note,
+                }
+            )
+            self.logger.info("主动推进已暂停（proactive_enabled=false），静默跳过非异常接力唤醒 [%s] %s", project_title, thread_title)
+            return
+
         now = self.now_fn()
         ceo_tid, ceo_title = ceo_info
         bucket = self.state["project_buckets"].get(project_id)
@@ -883,6 +1436,7 @@ class T3WatchdogEngine:
             bucket = {
                 "project_id": project_id,
                 "project_title": project_title,
+                "workspace_root": workspace_root,
                 "ceo_thread_id": ceo_tid,
                 "ceo_title": ceo_title,
                 "first_at": now,
@@ -896,6 +1450,8 @@ class T3WatchdogEngine:
 
         bucket["ceo_thread_id"] = ceo_tid
         bucket["ceo_title"] = ceo_title
+        if workspace_root:
+            bucket["workspace_root"] = workspace_root
         bucket["last_at"] = now
         bucket["next_check_at"] = now + (
             min(15.0, float(self.config["all_settled_quiet_seconds"]))
@@ -922,12 +1478,13 @@ class T3WatchdogEngine:
                 "digest": digest,
                 "heal_note": heal_note,
                 "completed_at": now,
+                "is_relay": True,
             }
         )
         self.append_ledger(
             {
                 "lane": "P1_staged",
-                "event": "container_completed_staged",
+                "event": "relay_completed_staged",
                 "project": project_title,
                 "thread_title": thread_title,
                 "task_label": task_label,
@@ -935,7 +1492,7 @@ class T3WatchdogEngine:
                 "heal_note": heal_note,
             }
         )
-        self.logger.info("P1 入桶待汇流 [%s] %s (%s)", project_title, thread_title, task_label or f"ordinal:{run_ordinal}")
+        self.logger.info("P1 显式接力入桶待汇流 [%s] %s (%s)", project_title, thread_title, task_label or f"ordinal:{run_ordinal}")
 
     def _on_run_failed_or_interrupted(
         self,
@@ -944,6 +1501,7 @@ class T3WatchdogEngine:
         thread_title: str,
         project_id: str,
         project_title: str,
+        workspace_root: Optional[str],
         run_id: str,
         run_ordinal: int,
         status: str,
@@ -952,6 +1510,8 @@ class T3WatchdogEngine:
         ceo_info: Optional[Tuple[str, str]],
         origin: str,
         task_label: Optional[str],
+        pure_task_id: str = "",
+        is_relay: bool = False,
     ) -> None:
         err_row = conn.execute(
             """
@@ -1060,6 +1620,9 @@ class T3WatchdogEngine:
                 "ceo_info": list(ceo_info) if ceo_info else None,
                 "origin": origin,
                 "task_label": task_label,
+                "pure_task_id": pure_task_id,
+                "is_relay": is_relay,
+                "workspace_root": workspace_root,
             }
             if self.config.get("notify_macos_on_heal", True):
                 self.notifier.send_macos(
@@ -1267,11 +1830,16 @@ class T3WatchdogEngine:
                 continue
 
             batch_id = f"retry-{hashlib.sha1((tid + ':' + item['run_id']).encode('utf-8')).hexdigest()[:16]}"
+            retry_msg = (
+                f"[t3-watchdog 自动续跑 | {batch_id}] 上一轮运行因 Provider 超时中断（ordinal:{item['ordinal']}）。"
+                "请先检查当前工作区已完成状态，从中断处继续完成剩余任务。"
+            )
             payload_obj = {
                 "target_thread_id": tid,
                 "target_thread_title": item["thread_title"],
                 "expected_failed_run_id": item["run_id"],
                 "retry_request_id": batch_id,
+                "retry_message": retry_msg,
             }
             ok, detail = self.notifier.post_webhook(
                 action="auto_retry",
@@ -1288,6 +1856,10 @@ class T3WatchdogEngine:
             tr_state["pending_heal_note"] = f"中途遇 `{item['code']}` 断连，已由中间服务区自动唤醒续跑自愈 1 次"
             if item.get("task_label"):
                 tr_state["pending_task_label"] = item["task_label"]
+            if item.get("pure_task_id"):
+                tr_state["pending_task_id"] = item["pure_task_id"]
+            if item.get("is_relay"):
+                tr_state["pending_is_relay"] = True
 
             if ok:
                 self.state["stats"]["auto_retries_sent"] += 1
@@ -1362,6 +1934,32 @@ class T3WatchdogEngine:
                 bucket["next_check_at"] = max(now + 1.0, due_at)
                 continue
 
+            # 2.5 若为非异常接力桶，派发前再次核查项目主动推进开关（防止等待 90s 期间主人已关闭开关）
+            if not is_urgent:
+                bucket_root = bucket.get("workspace_root")
+                if not bucket_root:
+                    prow = conn.execute(
+                        "SELECT workspace_root FROM projection_projects WHERE project_id = ?",
+                        (project_id,),
+                    ).fetchone()
+                    bucket_root = str(prow["workspace_root"]) if prow and prow["workspace_root"] else None
+                if not self.is_project_proactive_enabled(bucket_root):
+                    self.state["stats"]["proactive_suppressed_relays"] = int(
+                        self.state["stats"].get("proactive_suppressed_relays") or 0
+                    ) + 1
+                    self.append_ledger(
+                        {
+                            "lane": "P2_proactive_suppressed",
+                            "event": "relay_bucket_suppressed_proactive_disabled",
+                            "project": bucket["project_title"],
+                            "completed_count": len(bucket["items"]),
+                            "items": [it["thread_title"] for it in bucket["items"]],
+                        }
+                    )
+                    self.logger.info("派发前核查发现项目 [%s] proactive_enabled=false，静默取消非异常接力简报", bucket["project_title"])
+                    self.state["project_buckets"].pop(project_id, None)
+                    continue
+
             # 3. 无人值守防无限自嗨接力上限检查（仅限制纯 P1 正常完结自动唤醒，P0 故障告警不受限）
             relay_info = self.state["project_relays"].get(project_id) or {"count": 0, "window_started_at": now}
             if now - float(relay_info["window_started_at"]) > float(self.config["ceo_relay_window_seconds"]):
@@ -1380,7 +1978,8 @@ class T3WatchdogEngine:
                 self.state["project_buckets"].pop(project_id, None)
                 continue
 
-            # 4. 组装高密度《中间服务区 · 阶段汇流简报》并派发
+            # 4. 组装高密度《中间服务区 · 异常升级/显式接力简报》并派发
+            trigger_reason = "failure_escalation" if is_urgent else "explicit_relay"
             brief_md = self._render_ceo_brief(bucket, still_running, int(relay_info["count"]) + 1)
             raw_key = f"{project_id}:{int(bucket['first_at'])}:{len(bucket['items'])}:{len(bucket['failures'])}"
             batch_id = "brief-" + hashlib.sha1(raw_key.encode("utf-8")).hexdigest()[:16]
@@ -1389,6 +1988,7 @@ class T3WatchdogEngine:
                 "project_title": bucket["project_title"],
                 "ceo_thread_id": ceo_tid,
                 "brief_request_id": batch_id,
+                "trigger_reason": trigger_reason,
                 "brief_markdown": brief_md,
             }
             ok, detail = self.notifier.post_webhook(
@@ -1429,7 +2029,7 @@ class T3WatchdogEngine:
         items = bucket.get("items") or []
         failures = bucket.get("failures") or []
         max_relays = int(self.config["max_consecutive_ceo_relays"])
-        header_tag = "🚨 异常升级与阶段汇流简报" if failures else "📬 阶段收口汇流简报"
+        header_tag = "🚨 异常升级与阶段汇流简报" if failures else "📬 显式接力阶段简报（relay）"
 
         lines = [
             f"【中间服务区 · {header_tag}】（项目：`{bucket['project_title']}`｜自动接力棒次：`{relay_step}/{max_relays}`）",
@@ -1687,6 +2287,7 @@ def main() -> int:
     parser.add_argument("--ping-hub", action="store_true", help="向 T3 全局收发秘书发送一次验签 noop_ping 自检")
     parser.add_argument("--test-macos-notify", action="store_true", help="测试本地 macOS 系统弹窗通知")
     parser.add_argument("--export-dashboard", action="store_true", help="立即导出最新实时 HTML 看板与 live-snapshot.js")
+    parser.add_argument("--backfill-deliverables", action="store_true", help="只读扫描近期完结执行容器并回填 ~/.t3/recent-deliverables.json")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -1705,6 +2306,9 @@ def main() -> int:
             "webhook_configured": creds is not None,
             "auto_retry_enabled": engine.config.get("auto_retry_enabled"),
             "completion_staging_enabled": engine.config.get("completion_staging_enabled"),
+            "relay_only_completion_wakeup": engine.config.get("relay_only_completion_wakeup"),
+            "deliverables_path": str(engine.deliverables_path),
+            "proactive_controls_path": str(engine.proactive_controls_path),
             "pending_retries_count": len(engine.state.get("pending_retries") or {}),
             "active_project_buckets": {
                 k: {
@@ -1747,6 +2351,11 @@ def main() -> int:
         p = engine.export_dashboard(force=True)
         print(json.dumps({"dashboard_html": str(p), "live_snapshot_js": str(engine.runtime_dir / "live-snapshot.js")}, ensure_ascii=False))
         return 0 if p else 1
+
+    if args.backfill_deliverables:
+        res = engine.backfill_recent_deliverables()
+        print(json.dumps({"deliverables_path": str(engine.deliverables_path), **res}, ensure_ascii=False))
+        return 0
 
     if args.once:
         res = engine.poll_once()

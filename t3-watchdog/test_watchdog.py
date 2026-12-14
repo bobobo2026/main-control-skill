@@ -13,13 +13,21 @@ test_watchdog.py — t3-watchdog 全链路单元测试与防风暴熔断回归�
 
 import contextlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from t3_watchdog import Notifier, T3WatchdogEngine
+from t3_watchdog import (
+    Notifier,
+    T3WatchdogEngine,
+    canonical_project_root,
+    extract_deliverable_links,
+    extract_deliverable_summary,
+    has_explicit_relay_marker,
+)
 
 
 class FakeClock:
@@ -166,6 +174,7 @@ class WatchdogTestFixture:
         error_item_status: str = "failed",
         error_title: str = "Provider error",
         duration_sec: int = 1200,
+        completed_at: Optional[str] = None,
     ) -> str:
         run_id = f"run:{tid}:{ordinal}"
         if origin == "mcp":
@@ -182,7 +191,7 @@ class WatchdogTestFixture:
             created_by = "agent"
 
         req_at = "2026-12-14T05:25:50Z"
-        comp_at = "2026-12-14T05:45:50Z" if status != "running" else None
+        comp_at = (completed_at or "2026-12-14T05:45:50Z") if status != "running" else None
         run_payload = {
             "id": run_id,
             "threadId": tid,
@@ -255,18 +264,24 @@ class WatchdogTestFixture:
 class TestT3Watchdog(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.proj_dir = Path(self.tmp.name) / "proj-cn"
+        self.proj_dir.mkdir(parents=True, exist_ok=True)
         self.fx = WatchdogTestFixture(Path(self.tmp.name))
         self.clock = FakeClock()
-        self.fx.add_project("proj-cn", "Claude视频中国风", "/tmp/cn")
+        self.fx.add_project("proj-cn", "Claude视频中国风", str(self.proj_dir))
         self.fx.add_thread("ceo-cn", "proj-cn", "⭐ Claude视频中国风｜大衍")
         self.fx.add_thread("worker-ze", "proj-cn", "专线 · 泽（中国风 · 历史人文）")
         self.fx.add_thread("worker-x", "proj-cn", "专线 · X 实操长文")
         self.fx.add_thread("thread:hub:01", "proj-cn", "🏛️ 全局异常与回执收发秘书")
 
+        self.deliverables_path = Path(self.tmp.name) / "recent-deliverables.json"
+        self.proactive_path = Path(self.tmp.name) / "project-proactive-controls.json"
         self.cfg = {
             "t3_userdata_dir": str(self.fx.userdata),
             "runtime_dir": str(self.fx.runtime),
             "t3_registry_path": str(Path(self.tmp.name) / "nonexistent-reg.json"),
+            "proactive_controls_path": str(self.proactive_path),
+            "deliverables_path": str(self.deliverables_path),
             "retry_cooldown_seconds": 20,
             "all_settled_quiet_seconds": 90,
             "max_batch_wait_seconds": 600,
@@ -281,13 +296,13 @@ class TestT3Watchdog(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_transient_timeout_auto_heals_then_merges_into_ceo_brief(self) -> None:
-        # 1. 专线·泽发生 STREAM_IDLE_TIMEOUT (瞬态可重试)
+        # 1. 显式声明接力的专线·泽发生 STREAM_IDLE_TIMEOUT (瞬态可重试)
         run6 = self.fx.emit_run(
             "worker-ze",
             ordinal=6,
             status="failed",
             origin="mcp",
-            prompt_text="任务编号：T-261214-01 请制作圣约翰成片",
+            prompt_text="任务编号：T-261214-01\n[接力回执：relay]\n请制作圣约翰成片",
             error_failure={
                 "class": "transport_error",
                 "code": "STREAM_IDLE_TIMEOUT",
@@ -310,31 +325,45 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(wh1["payload"]["expected_failed_run_id"], run6)
         self.assertEqual(len(self.notifier.feishu_calls), 0)
 
-        # 3. 续跑轮次 ordinal 7（由秘书线程派发固定续跑语，不含原任务号）成功完结，且穿透后台子任务唤醒 ordinal 8
-        self.fx.emit_run("worker-ze", ordinal=7, status="completed", origin="mcp", prompt_text="上一轮因上游连接超时或瞬态断流中断", assistant_text="阶段一完成")
+        # 3. 续跑轮次 ordinal 7（由秘书线程派发固定续跑语，不含原任务号与 relay 标记）成功完结，且穿透后台子任务唤醒 ordinal 8
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=7,
+            status="completed",
+            origin="mcp",
+            prompt_text="[t3-watchdog 自动续跑 | retry-1] 上一轮因上游连接超时或瞬态断流中断",
+            assistant_text="阶段一完成",
+        )
         self.fx.emit_run(
             "worker-ze",
             ordinal=8,
             status="completed",
             origin="bg",
-            assistant_text="圣约翰旧址成片与字幕校验已全部收口交付。",
+            assistant_text="圣约翰旧址成片与字幕校验已全部收口交付，详见 [成片清单](https://my.feishu.cn/docx/StJohn01)。",
         )
         self.engine.poll_once()
         # 静默未满 90s 前暂不发主控简报
         self.assertEqual(len(self.notifier.webhook_calls), 1)
 
-        # 4. 推进 91s All-Settled 栅栏放行 -> 打包呈报 1 条收口简报给 CEO，且附带自愈记录
+        # 4. 推进 91s All-Settled 栅栏放行 -> 打包呈报 1 条显式接力简报给 CEO，且附带自愈记录 + 落盘 recent-deliverables
         self.clock.advance(91)
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 2)
         wh2 = self.notifier.webhook_calls[1]
         self.assertEqual(wh2["action"], "deliver_brief")
         self.assertEqual(wh2["payload"]["ceo_thread_id"], "ceo-cn")
+        self.assertEqual(wh2["payload"]["trigger_reason"], "explicit_relay")
         brief = wh2["payload"]["brief_markdown"]
         self.assertIn("T-261214-01", brief)
         self.assertIn("STREAM_IDLE_TIMEOUT", brief)
         self.assertIn("自动唤醒续跑自愈 1 次", brief)
         self.assertIn("圣约翰旧址成片与字幕校验已全部收口交付", brief)
+
+        deliv = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        proj_key = canonical_project_root(str(self.proj_dir))
+        self.assertIn(proj_key, deliv["projects"])
+        self.assertEqual(deliv["projects"][proj_key][0]["task_id"], "T-261214-01")
+        self.assertEqual(deliv["projects"][proj_key][0]["links"][0]["url"], "https://my.feishu.cn/docx/StJohn01")
 
     def test_second_consecutive_timeout_trips_breaker_and_alerts_human_and_ceo(self) -> None:
         err = {
@@ -361,6 +390,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 2)
         self.assertEqual(self.notifier.webhook_calls[1]["action"], "deliver_brief")
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["trigger_reason"], "failure_escalation")
         self.assertIn("异常升级与阶段汇流简报", self.notifier.webhook_calls[1]["payload"]["brief_markdown"])
 
     def test_fatal_non_retryable_never_retries_and_skips_already_running_thread(self) -> None:
@@ -409,20 +439,21 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.engine.state["project_buckets"]), 0)
 
-        # 两条 MCP 专线并行：泽先完结，X 仍在 running -> 满 95s 也不提前打扰主控（等 All-Settled）
-        self.fx.emit_run("worker-x", ordinal=2, status="running", origin="mcp")
-        self.fx.emit_run("worker-ze", ordinal=2, status="completed", origin="mcp", assistant_text="专线泽初稿完成")
+        # 两条 MCP 显式接力专线并行：泽先完结，X 仍在 running -> 满 95s 也不提前打扰主控（等 All-Settled）
+        self.fx.emit_run("worker-x", ordinal=2, status="running", origin="mcp", prompt_text="任务编号：T-261214-10 [接力回执：relay] 写长文")
+        self.fx.emit_run("worker-ze", ordinal=2, status="completed", origin="mcp", prompt_text="任务编号：T-261214-10 [接力回执：relay] 写初稿", assistant_text="专线泽初稿完成")
         self.engine.poll_once()
         self.clock.advance(95)
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 0)
 
-        # X 也完结 -> 再静默 91s 后合并 2 条成果一次性呈报 CEO！
-        self.fx.emit_run("worker-x", ordinal=2, status="completed", origin="mcp", assistant_text="专线X长文完成")
+        # X 也完结（测试另一种显式语法 回调模式：relay）-> 再静默 91s 后合并 2 条成果一次性呈报 CEO！
+        self.fx.emit_run("worker-x", ordinal=2, status="completed", origin="mcp", prompt_text="任务编号：T-261214-10\n回调模式：relay\n写长文", assistant_text="专线X长文完成")
         self.engine.poll_once()
         self.clock.advance(91)
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "explicit_relay")
         brief = self.notifier.webhook_calls[0]["payload"]["brief_markdown"]
         self.assertIn("已完结收口容器（2 条）", brief)
         self.assertIn("专线泽初稿完成", brief)
@@ -457,9 +488,16 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(len(self.engine.state["pending_retries"]), 0)
         self.assertEqual(len(self.notifier.feishu_calls), 0)
 
-        # 连续 3 棒自动唤醒 CEO 正常放行，第 4 棒触发无人值守防自嗨上限被拦截，主人发言后恢复
+        # 连续 3 棒显式接力自动唤醒 CEO 正常放行，第 4 棒触发无人值守防自嗨上限被拦截，主人发言后恢复
         for step in range(1, 5):
-            self.fx.emit_run("worker-ze", ordinal=step + 1, status="completed", origin="mcp", assistant_text=f"第{step}棒成果")
+            self.fx.emit_run(
+                "worker-ze",
+                ordinal=step + 1,
+                status="completed",
+                origin="mcp",
+                prompt_text=f"任务编号：T-261214-2{step} [接力回执：relay] 执行第{step}棒",
+                assistant_text=f"第{step}棒成果",
+            )
             self.engine.poll_once()
             self.clock.advance(95)
             self.engine.poll_once()
@@ -468,7 +506,14 @@ class TestT3Watchdog(unittest.TestCase):
         # 主人在该项目发了一条消息 -> 重置连续自动接力计数
         self.fx.emit_run("ceo-cn", ordinal=10, status="running", origin="user", prompt_text="继续推进下一阶段")
         self.fx.emit_run("ceo-cn", ordinal=10, status="completed", origin="user", assistant_text="好的")
-        self.fx.emit_run("worker-ze", ordinal=10, status="completed", origin="mcp", assistant_text="重置后新一棒成果")
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=10,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-29 [接力回执：relay] 重置后接力",
+            assistant_text="重置后新一棒成果",
+        )
         self.engine.poll_once()
         self.clock.advance(95)
         self.engine.poll_once()
@@ -495,6 +540,315 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertTrue(is_ceo_title("⭐👑 星图｜主控"))
         self.assertFalse(is_ceo_title("星图 ｜ 大盘与遥测引擎"))
         self.assertFalse(is_ceo_title("🏛️ 全局异常与回执收发秘书"))
+
+    def test_terminal_single_baton_silently_records_deliverable_without_waking_ceo(self) -> None:
+        # 通过环境变量 MAIN_CONTROL_DELIVERABLES_PATH 覆盖落盘路径
+        env_deliv = Path(self.tmp.name) / "env-deliverables.json"
+        old_env = os.environ.get("MAIN_CONTROL_DELIVERABLES_PATH")
+        os.environ["MAIN_CONTROL_DELIVERABLES_PATH"] = str(env_deliv)
+        try:
+            cfg = dict(self.cfg)
+            cfg.pop("deliverables_path", None)
+            eng = T3WatchdogEngine(cfg, notifier=self.notifier, now_fn=self.clock)
+            eng.poll_once()
+
+            reply = (
+                "已完成「商业报价方案」定稿并提交 PR，核心接口全绿。\n\n"
+                "- 飞书交付：[二期商业报价方案](https://my.feishu.cn/docx/AyrQdmahFoNMPPxEtY7c7NIjnlX)\n"
+                "- 代码审查：https://github.com/acme/demo-app/pull/128\n"
+                "- 噪音过滤样本：![图](https://raw.githubusercontent.com/acme/demo-app/main/a.png) "
+                "https://img.shields.io/badge/build-passing-green "
+                "https://spacebit.cn/admin#token=<TOKEN> "
+                "https://localhost:3000/test "
+                "https://relay.t3.codes/v1/hooks/secret\n"
+            )
+            self.fx.emit_run(
+                "worker-ze",
+                ordinal=2,
+                status="completed",
+                origin="mcp",
+                prompt_text="任务编号：T-261214-08 请产出商业报价方案并提 PR（默认单棒无需回调）",
+                assistant_text=reply,
+                completed_at="2026-12-14T10:15:00Z",
+            )
+            eng.poll_once()
+            self.clock.advance(120)
+            eng.poll_once()
+
+            # 1. 单棒完工静默过滤闸生效：绝不唤醒主控 LLM，不入 project_buckets
+            self.assertEqual(len(self.notifier.webhook_calls), 0)
+            self.assertEqual(len(eng.state["project_buckets"]), 0)
+            self.assertEqual(eng.state["stats"]["silent_completions_recorded"], 1)
+
+            # 2. 校验 recent-deliverables.json 冻结 Schema 与链接去噪
+            self.assertTrue(env_deliv.is_file())
+            doc = json.loads(env_deliv.read_text(encoding="utf-8"))
+            self.assertEqual(doc["version"], 1)
+            self.assertTrue(doc["updated_at"])
+            canon_key = canonical_project_root(str(self.proj_dir))
+            self.assertIn(canon_key, doc["projects"])
+            items = doc["projects"][canon_key]
+            self.assertEqual(len(items), 1)
+            item = items[0]
+            self.assertEqual(item["thread_id"], "worker-ze")
+            self.assertEqual(item["thread_title"], "专线 · 泽（中国风 · 历史人文）")
+            self.assertEqual(item["thread_link"], "t3-thread://v2/env-test-001/worker-ze")
+            self.assertEqual(item["task_id"], "T-261214-08")
+            self.assertLessEqual(len(item["summary"]), 140)
+            self.assertIn("商业报价方案", item["summary"])
+            self.assertTrue(item["completed_at"])
+            self.assertEqual(
+                item["links"],
+                [
+                    {"label": "二期商业报价方案", "url": "https://my.feishu.cn/docx/AyrQdmahFoNMPPxEtY7c7NIjnlX"},
+                    {"label": "PR #128 (demo-app)", "url": "https://github.com/acme/demo-app/pull/128"},
+                ],
+            )
+        finally:
+            if old_env is None:
+                os.environ.pop("MAIN_CONTROL_DELIVERABLES_PATH", None)
+            else:
+                os.environ["MAIN_CONTROL_DELIVERABLES_PATH"] = old_env
+
+    def test_terminal_auto_heal_completes_silently_without_waking_ceo(self) -> None:
+        # 无 relay 标记的单棒任务中途遇超时自愈成功后，应静默落盘而不唤醒主控
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="failed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-31 请完成单棒渲染",
+            error_failure={"class": "transport_error", "code": "STREAM_IDLE_TIMEOUT", "retryable": True, "message": "timed out"},
+        )
+        self.engine.poll_once()
+        self.clock.advance(21)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["action"], "auto_retry")
+
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="[t3-watchdog 自动续跑 | retry-1] 请从中断处继续",
+            assistant_text="渲染已自愈并完成导出：https://spacebit.cn/matrix-demo/v2/",
+            completed_at="2026-12-14T10:30:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        # 仅有前面那 1 次 auto_retry，未触发 deliver_brief 唤醒主控
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        rec = doc["projects"][canonical_project_root(str(self.proj_dir))][0]
+        self.assertEqual(rec["task_id"], "T-261214-31")
+        self.assertEqual(rec["links"][0]["url"], "https://spacebit.cn/matrix-demo/v2/")
+
+    def test_proactive_disabled_suppresses_relay_but_allows_failure_escalation(self) -> None:
+        # 写入 proactive_enabled: false（附带尾部斜杠验证路径归一）
+        self.proactive_path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "projects": {
+                        str(self.proj_dir) + "/": {
+                            "project_name": "Claude视频中国风",
+                            "proactive_enabled": False,
+                        }
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        # 1. 非异常显式 [接力回执：relay] 完工：应被 proactive_enabled=false 静默抑制，但仍落盘最近交付
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-41 [接力回执：relay] 第一棒分析",
+            assistant_text="第一棒分析已完成并沉淀至 https://my.feishu.cn/wiki/Wiki001",
+            completed_at="2026-12-14T11:00:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        self.assertEqual(self.engine.state["stats"]["proactive_suppressed_relays"], 1)
+        doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        self.assertEqual(doc["projects"][canonical_project_root(str(self.proj_dir))][0]["task_id"], "T-261214-41")
+
+        # 2. 即使 proactive_enabled=false，不可重试异常仍必须按安全策略告警与升级主控
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=2,
+            status="failed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-42 执行关键发布",
+            error_failure={
+                "class": "provider_error",
+                "code": "OFAILED_PRECONDITION",
+                "retryable": False,
+                "message": "User location is not supported for the API use.",
+            },
+        )
+        self.engine.poll_once()
+        self.clock.advance(20)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.feishu_calls), 1)
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["action"], "deliver_brief")
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "failure_escalation")
+
+    def test_proactive_toggled_off_during_quiet_window_suppresses_flush(self) -> None:
+        # 入桶时开启，90s 静默期内切换为 false -> 刷桶前复核拦截
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-51 回调模式：relay 请完成初稿",
+            assistant_text="初稿完成",
+        )
+        self.engine.poll_once()
+        self.assertIn("proj-cn", self.engine.state["project_buckets"])
+
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": False}}}),
+            encoding="utf-8",
+        )
+        self.clock.advance(95)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        self.assertNotIn("proj-cn", self.engine.state["project_buckets"])
+
+    def test_deliverables_atomic_write_dedupe_and_cap_five(self) -> None:
+        # 连续产生 7 条不同交付 + 重复 task_id 刷新 + 主控自身完结（应排除）
+        for i in range(1, 8):
+            self.fx.emit_run(
+                "worker-ze",
+                ordinal=i,
+                status="completed",
+                origin="mcp",
+                prompt_text=f"任务编号：T-261214-6{i} 执行交付 {i}",
+                assistant_text=f"第 {i} 项交付物已发布：https://my.feishu.cn/docx/Doc00{i}",
+                completed_at=f"2026-12-14T12:0{i}:00Z",
+            )
+            self.engine.poll_once()
+
+        # 同线程同 task_id (T-261214-67) 补充更新 -> 应去重保留最新摘要，不占两条槽位
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=8,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-67 补充修订",
+            assistant_text="第 7 项交付物修订终版已发布：https://my.feishu.cn/docx/Doc007Final",
+            completed_at="2026-12-14T12:09:00Z",
+        )
+        # 主控线程自身完结 -> 绝不写入 recent-deliverables.json
+        self.fx.emit_run(
+            "ceo-cn",
+            ordinal=1,
+            status="completed",
+            origin="user",
+            prompt_text="查看进度",
+            assistant_text="已派发任务 T-261214-67",
+            completed_at="2026-12-14T12:10:00Z",
+        )
+        self.engine.poll_once()
+
+        doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        canon_key = canonical_project_root(str(self.proj_dir))
+        items = doc["projects"][canon_key]
+        self.assertEqual(len(items), 5)
+        self.assertEqual([it["task_id"] for it in items], ["T-261214-67", "T-261214-66", "T-261214-65", "T-261214-64", "T-261214-63"])
+        self.assertIn("修订终版", items[0]["summary"])
+        self.assertEqual(items[0]["links"][0]["url"], "https://my.feishu.cn/docx/Doc007Final")
+        # 确认无残留原子写入临时文件
+        leftovers = list(self.deliverables_path.parent.glob(f".{self.deliverables_path.name}.tmp.*"))
+        self.assertEqual(leftovers, [])
+
+    def test_relay_marker_and_link_extractor_helpers(self) -> None:
+        self.assertTrue(has_explicit_relay_marker("任务编号：T-261214-01\n[接力回执：relay]"))
+        self.assertTrue(has_explicit_relay_marker("- **回调模式**：`relay`"))
+        self.assertTrue(has_explicit_relay_marker("回调模式: RELAY"))
+        self.assertFalse(has_explicit_relay_marker("回调模式：terminal"))
+        self.assertFalse(has_explicit_relay_marker("请重启 relay 代理服务"))
+        self.assertFalse(has_explicit_relay_marker("任务编号：T-261214-01 默认单棒完工"))
+
+        long_summary = extract_deliverable_summary("这是一段非常长的交付摘要" * 20, max_chars=140)
+        self.assertLessEqual(len(long_summary), 140)
+        links = extract_deliverable_links("见 https://my.feishu.cn/sheets/Sheet1 与 https://github.com/a/b/issues/9")
+        self.assertEqual(links[0]["label"], "飞书表格")
+        self.assertEqual(links[1]["label"], "Issue #9 (b)")
+
+    def test_fresh_terminal_prompt_after_failed_relay_does_not_falsely_inherit_relay(self) -> None:
+        # 1. 旧轮次为 relay 且失败进入待重试队列
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="failed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-71 [接力回执：relay] 第一棒",
+            error_failure={"class": "transport_error", "code": "STREAM_IDLE_TIMEOUT", "retryable": True, "message": "timed out"},
+        )
+        self.engine.poll_once()
+        # 2. 冷却未到前，主控直接派发了一个全新的普通单棒任务（不含 relay，非 watchdog 自动续跑）
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="running",
+            origin="mcp",
+            prompt_text="请只更新一下文档标题",
+        )
+        self.engine.poll_once()
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="请只更新一下文档标题",
+            assistant_text="文档标题已更新完成。",
+            completed_at="2026-12-14T13:00:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        # 绝不能误继承旧失败轮次的 relay 标记去唤醒主控
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+    def test_backfill_recent_deliverables_populates_and_excludes_ceo(self) -> None:
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261214-81 发布演示页",
+            assistant_text="演示页已发布：[Matrix Demo](https://spacebit.cn/matrix-demo/v2/)",
+            completed_at="2026-12-14T14:00:00Z",
+        )
+        self.fx.emit_run(
+            "ceo-cn",
+            ordinal=1,
+            status="completed",
+            origin="user",
+            prompt_text="汇报状态",
+            assistant_text="大衍回复不应落盘",
+            completed_at="2026-12-14T14:05:00Z",
+        )
+        # 不运行 poll_once，直接调用 backfill_recent_deliverables
+        res = self.engine.backfill_recent_deliverables()
+        self.assertEqual(res["projects"], 1)
+        self.assertEqual(res["items"], 1)
+        doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        items = doc["projects"][canonical_project_root(str(self.proj_dir))]
+        self.assertEqual(items[0]["thread_id"], "worker-x")
+        self.assertEqual(items[0]["task_id"], "T-261214-81")
+        self.assertEqual(items[0]["links"][0]["url"], "https://spacebit.cn/matrix-demo/v2/")
 
 
 if __name__ == "__main__":
