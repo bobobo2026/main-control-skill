@@ -53,7 +53,7 @@ description: "Claude Code 大衍/执行CEO派发与RSI治理: 目标必达全权
 ## 五、RSI 自进化执行 CEO 治理（按需启用）
 当用户要求主控持续周期性推进项目结果时，在严守「主控只派发禁自执行」的前提下执行以下四项机制（详细规范与账本模板见本仓库 `dsh/references/executive-ceo-rsi.md` 与 `dsh/references/ceo-ledger-templates.md`）：
 1. **每周自动汇报总进度 + 主人共创目标（无目标必主动询问并给建议）**：定时锚定在活跃非休眠时段（严禁凌晨休眠窗），派发运维/汇报执行容器汇总近 7 天真实核心指标，输出单项完成率 `%` + 加权总完成率 `%` + 偏差根因复盘 + 下周默认即刻生效量化 OKR 草案 + 1–2 个共创微调选项；**若接管、跨周、周报或脉冲时发现本周尚未设定有效目标（`ops/ceo/weekly-state.json` 缺失、`week_id` 滞后、或 `objectives`/`goals` 为空/未确认），严禁静默按 0% 空转或只抛空泛提问——须先派发执行容器只读摸底（如需），再主动询问主人本周目标并附 1 份可拍板量化目标建议草案（含核心指标、合计 100% 权重与验收标准）+ 1–2 个可选侧重方向，确认后由执行容器写入 `ops/ceo/weekly-state.json` 与 `ops/ceo/weekly-ledger.md`**；
-2. **三档自适应接入频率**：🔥 `sprint`（每日 2 次：`0→1` 破零期 / 进度落后时间进度超 `15%` / `cron_failed > 0`）｜⚡ `cruise`（每日 1 次或隔日：进度在 `±15%` 内且零失败）｜🛡️ `autopilot`（每周 1–2 次：连续 2 周 `≥ 85%` 且零故障无停滞熔断）；日常脉冲无重大突破/异常/拍板项时静默推进不刷屏；
+2. **三档自适应接入频率与按项目主动推进开关**：每次触发主动唤醒脉冲或主动催问缺失周目标前，必须先检查 `~/.t3/project-proactive-controls.json`（按 `realpath(project_root)` 去尾部 `/` 匹配，未配置默认 `true`）；若 `proactive_enabled == false`（看板已暂停主动推进），立即静默跳过主动唤醒与主动催问、不唤醒任何执行容器也不刷屏，仅在用户主动发消息时正常响应派发，待看板切回 `true` 自动恢复。开启态下分三档调频：🔥 `sprint`（每日 2 次：`0→1` 破零期 / 进度落后时间进度超 `15%` / `cron_failed > 0`）｜⚡ `cruise`（每日 1 次或隔日：进度在 `±15%` 内且零失败）｜🛡️ `autopilot`（每周 1–2 次：连续 2 周 `≥ 85%` 且零故障无停滞熔断）；日常脉冲无重大突破/异常/拍板项时静默推进不刷屏；
 3. **结构化账本三件套 + 核算脚本**：由执行容器维护 `ops/ceo/weekly-state.json`、`ops/ceo/weekly-ledger.md`、`ops/ceo/self-evolution-log.md`（严禁泄露至 `dist/` 等公开构建产物），用本仓库 `dsh/scripts/ceo_progress_calc.py` 统一核算完成率与调档建议；
 4. **RSI 四步自进化与停滞熔断（`Measure → Diagnose → Mutate/Pivot → Codify`）**：只认真实业务结果（不把上线/派发当完成）；同策略满 `24–48h` 零增量或定时连续失败即熔断换招，每周将 `Keep & Scale / Kill / Upgrade` 判决固化入日志并反哺跨项目共享经验池。
 

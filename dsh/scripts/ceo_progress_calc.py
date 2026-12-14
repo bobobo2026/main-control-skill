@@ -11,8 +11,12 @@ Reads a project's internal ledger `ops/ceo/weekly-state.json`, computes:
   - weekly goal readiness detection (`missing_state_file` / `empty_goals` /
     `stale_week` / `unconfirmed_goals`) so missing weekly goals trigger a
     structured ask-and-propose flow rather than silent 0% idling or raw crashes;
+  - per-project proactive control switch (`~/.t3/project-proactive-controls.json`
+    or `MAIN_CONTROL_PROACTIVE_CONFIG`): when `proactive_enabled == false`,
+    truthfully reports metrics/goal status while forcing `recommended_cadence_tier`
+    to `paused` and suppressing proactive wakeups and goal inquiries;
   - recommended adaptive wakeup cadence tier (`sprint` / `cruise` / `autopilot`
-    / `pending_goals`).
+    / `pending_goals` / `paused`).
 
 Usage:
   python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
@@ -21,12 +25,15 @@ Usage:
     --state ops/ceo/weekly-state.json --strict --finalize-week --write-back
   python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --expected-week 2026-W52 --format both
+  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+    --state ops/ceo/weekly-state.json --project-root /abs/project --proactive-config ~/.t3/project-proactive-controls.json
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -34,11 +41,15 @@ from pathlib import Path
 from typing import Any
 
 
+DEFAULT_PROACTIVE_CONFIG_PATH = "~/.t3/project-proactive-controls.json"
+PROACTIVE_CONFIG_ENV_VAR = "MAIN_CONTROL_PROACTIVE_CONFIG"
+
 CADENCE_LABELS = {
     "sprint": "Sprint（冲刺档 · 每日 2 次主动唤醒）",
     "cruise": "Cruise（稳态档 · 每日 1 次或隔日唤醒）",
     "autopilot": "Autopilot（巡航档 · 每周 1–2 次轻巡检）",
     "pending_goals": "Pending Goals（待确认本周目标 · 先主动询问并附建议草案）",
+    "paused": "Paused（主动推进已暂停 · 禁止自动唤醒与主动催问，仅响应主人主动消息）",
 }
 
 UNCONFIRMED_GOAL_STATUSES = {
@@ -60,6 +71,137 @@ GOAL_STATUS_LABELS = {
 }
 
 WEEK_ID_RE = re.compile(r"^(?:(\d{4})-?)?[Ww](\d{1,2})$")
+
+
+def normalize_project_root(raw_path: str | Path) -> str:
+    """Resolve symlinks (realpath) and strip trailing slashes (preserving '/')."""
+    expanded = os.path.expanduser(str(raw_path).strip())
+    if not expanded:
+        return ""
+    resolved = os.path.realpath(expanded)
+    if resolved != "/":
+        resolved = resolved.rstrip("/")
+    return resolved
+
+
+def derive_project_root(state_path: Path, explicit_project_root: str | None = None) -> str:
+    """Resolve project_root from --project-root or auto-derive from <root>/ops/ceo/weekly-state.json."""
+    if explicit_project_root and explicit_project_root.strip():
+        return normalize_project_root(explicit_project_root)
+    real_state = Path(os.path.realpath(os.path.expanduser(str(state_path))))
+    if (
+        real_state.name == "weekly-state.json"
+        and real_state.parent.name == "ceo"
+        and real_state.parent.parent.name == "ops"
+    ):
+        return normalize_project_root(real_state.parent.parent.parent)
+    return ""
+
+
+def resolve_proactive_config_path(explicit_config_path: str | None = None) -> Path:
+    """Resolve proactive controls JSON path (CLI flag > env var > default ~/.t3 path)."""
+    if explicit_config_path and explicit_config_path.strip():
+        raw = explicit_config_path.strip()
+    else:
+        env_val = os.environ.get(PROACTIVE_CONFIG_ENV_VAR, "").strip()
+        raw = env_val if env_val else DEFAULT_PROACTIVE_CONFIG_PATH
+    return Path(os.path.expanduser(raw))
+
+
+def load_proactive_control(project_root: str, config_path: Path) -> dict[str, Any]:
+    """Read per-project proactive toggle with safe fallback to enabled=True (default)."""
+    result: dict[str, Any] = {
+        "project_root": project_root,
+        "proactive_config_path": str(config_path),
+        "proactive_enabled": True,
+        "proactive_source": "default",
+        "warnings": [],
+    }
+    if not config_path.exists():
+        return result
+
+    try:
+        raw_text = config_path.read_text(encoding="utf-8")
+        parsed = json.loads(raw_text)
+    except (OSError, json.JSONDecodeError) as exc:
+        result["warnings"].append(
+            f"Proactive controls config is unreadable/corrupted ({config_path}): {exc}; "
+            "safely degrading to proactive_enabled=true (default)."
+        )
+        return result
+
+    if not isinstance(parsed, dict):
+        result["warnings"].append(
+            f"Proactive controls config root must be a JSON object ({config_path}); "
+            "safely degrading to proactive_enabled=true (default)."
+        )
+        return result
+
+    projects = parsed.get("projects")
+    if projects is None:
+        return result
+    if not isinstance(projects, dict):
+        result["warnings"].append(
+            f"Proactive controls config 'projects' must be a JSON object ({config_path}); "
+            "safely degrading to proactive_enabled=true (default)."
+        )
+        return result
+
+    if not project_root:
+        return result
+
+    entry = projects.get(project_root)
+    if entry is None:
+        for raw_key, candidate in projects.items():
+            if isinstance(raw_key, str) and normalize_project_root(raw_key) == project_root:
+                entry = candidate
+                break
+
+    if entry is None:
+        return result
+
+    if not isinstance(entry, dict) or not isinstance(entry.get("proactive_enabled"), bool):
+        result["warnings"].append(
+            f"Proactive controls entry for {project_root} has invalid 'proactive_enabled' value; "
+            "safely degrading to proactive_enabled=true (default)."
+        )
+        return result
+
+    result["proactive_enabled"] = entry["proactive_enabled"]
+    result["proactive_source"] = "explicit"
+    return result
+
+
+def apply_proactive_control(
+    result: dict[str, Any],
+    control: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach per-project proactive control fields and suppress wake/inquiry when disabled."""
+    s = result["summary"]
+    proactive_enabled = bool(control["proactive_enabled"])
+    proactive_source = str(control["proactive_source"])
+    needs_inquiry = bool(s.get("needs_goal_inquiry"))
+
+    s["project_root"] = control["project_root"]
+    s["proactive_config_path"] = control["proactive_config_path"]
+    s["proactive_enabled"] = proactive_enabled
+    s["proactive_source"] = proactive_source
+    s["should_proactively_wake"] = proactive_enabled
+    s["should_proactively_ask_goals"] = bool(proactive_enabled and needs_inquiry)
+    if control.get("warnings"):
+        s.setdefault("warnings", []).extend(control["warnings"])
+
+    if not proactive_enabled:
+        s["recommended_cadence_tier"] = "paused"
+        cur_tier = str(s.get("current_cadence_tier") or "")
+        s["cadence_change_needed"] = bool(cur_tier and cur_tier != "paused")
+        s["recommended_action"] = "paused_no_proactive_action"
+        pause_reason = (
+            f"项目主动推进开关已关闭（proactive_enabled=false, source={proactive_source}）："
+            "禁止自动唤醒执行容器与主动催问缺失周目标，仅在主人主动发消息时正常响应派发"
+        )
+        s["tier_reasons"] = [pause_reason] + list(s.get("tier_reasons") or [])
+    return result
 
 
 def parse_week_id(raw: str | None) -> tuple[int | None, int | None]:
@@ -697,7 +839,42 @@ def render_markdown(result: dict[str, Any]) -> str:
     guard_status = ops.get("external_guard_status", ops.get("ecs_watchdog_status", "N/A"))
 
     lines: list[str] = []
-    if s.get("needs_goal_inquiry"):
+    proactive_enabled = s.get("proactive_enabled", True)
+    proactive_source = s.get("proactive_source", "default")
+    if not proactive_enabled:
+        lines.append(
+            "### ⏸️ 主动推进已暂停（`proactive_enabled=false`）— 禁止自动唤醒与主动催问"
+        )
+        lines.append("")
+        lines.append(
+            f"- **主动推进开关**：⏸️ 已关闭（`proactive_source={proactive_source}`）"
+            f" ｜ **允许主动唤醒（`should_proactively_wake`）**：`false`"
+            f" ｜ **允许主动催问周目标（`should_proactively_ask_goals`）**：`false`"
+        )
+        lines.append(
+            f"- **推荐档位**：**`{rec_label}`** ｜ **推荐动作**：`{s.get('recommended_action')}`"
+        )
+        if s.get("needs_goal_inquiry"):
+            status_label = GOAL_STATUS_LABELS.get(s.get("goal_status", ""), s.get("goal_status", ""))
+            lines.append(
+                f"- **周目标状态（仅供查看，不主动催问）**：`{s.get('goal_status')}`（{status_label}）"
+            )
+            if not result.get("objectives"):
+                lines.append(
+                    f"- **核算时间**：`{s['as_of']}` ｜ **当前自然周时间进度**：`{s['elapsed_week_ratio']:.2f}%`"
+                )
+                if s.get("warnings"):
+                    lines.append("")
+                    lines.append("#### 校验提示")
+                    for w in s["warnings"]:
+                        lines.append(f"- ⚠️ {w}")
+                return "\n".join(lines)
+        lines.append("")
+        lines.append(
+            f"#### 附：本周指标如实核算（仅供查看 · {s['week_id'] or '未命名周次'} · {s['period'] or '无周期'}）"
+        )
+        lines.append("")
+    elif s.get("needs_goal_inquiry"):
         status_label = GOAL_STATUS_LABELS.get(s.get("goal_status", ""), s.get("goal_status", ""))
         lines.append(
             f"### ⚠️ {s.get('current_iso_week', '')}（{s.get('current_week_period', '')}）本周尚未设定有效目标 — 需主动询问并给出建议"
@@ -705,6 +882,10 @@ def render_markdown(result: dict[str, Any]) -> str:
         lines.append("")
         lines.append(f"- **检测状态（`goal_status`）**：`{s.get('goal_status')}`（{status_label}）")
         lines.append(f"- **推荐动作（`recommended_action`）**：`{s.get('recommended_action')}`")
+        lines.append(
+            f"- **主动推进开关**：✅ 已开启（`proactive_source={proactive_source}`"
+            f" · `should_proactively_ask_goals={str(bool(s.get('should_proactively_ask_goals'))).lower()}`）"
+        )
         if s.get("goal_issue_reasons"):
             lines.append(f"- **检出原因**：{'；'.join(s['goal_issue_reasons'])}")
         if s.get("goal_inquiry_prompt_hint"):
@@ -725,6 +906,8 @@ def render_markdown(result: dict[str, Any]) -> str:
         lines.append("")
 
     lines.append(f"- **核算时间**：`{s['as_of']}`")
+    if proactive_enabled:
+        lines.append(f"- **主动推进开关**：✅ 已开启（`proactive_source={proactive_source}`）")
     lines.append(
         f"- **周加权总完成率（`weighted_completion_rate`）**：**`{s['weighted_completion_rate']:.2f}%`**"
         f" ｜ **周时间进度（`elapsed_week_ratio`）**：`{s['elapsed_week_ratio']:.2f}%`"
@@ -824,6 +1007,16 @@ def main() -> int:
         help="Path to weekly-state.json (default: ops/ceo/weekly-state.json).",
     )
     parser.add_argument(
+        "--project-root",
+        default=None,
+        help="Explicit project root path for per-project proactive control lookup (auto-derived if --state matches <root>/ops/ceo/weekly-state.json).",
+    )
+    parser.add_argument(
+        "--proactive-config",
+        default=None,
+        help="Path to per-project proactive controls JSON (default: $MAIN_CONTROL_PROACTIVE_CONFIG or ~/.t3/project-proactive-controls.json).",
+    )
+    parser.add_argument(
         "--as-of",
         default=None,
         help="Override evaluation ISO timestamp (e.g. 2026-12-14T13:15:00+08:00).",
@@ -862,6 +1055,10 @@ def main() -> int:
     args = parser.parse_args()
 
     state_path = Path(args.state)
+    project_root = derive_project_root(state_path, args.project_root)
+    proactive_config_path = resolve_proactive_config_path(args.proactive_config)
+    proactive_control = load_proactive_control(project_root, proactive_config_path)
+
     state_exists = state_path.exists()
     if not state_exists:
         result = build_missing_state_result(
@@ -869,9 +1066,10 @@ def main() -> int:
             as_of_override=args.as_of,
             expected_week=args.expected_week,
         )
+        apply_proactive_control(result, proactive_control)
         if args.write_back:
             result["summary"]["warnings"].append(
-                "Skipped --write-back because state file does not exist; ask owner to confirm weekly goals before creating ops/ceo/weekly-state.json."
+                "Skipped --write-back because state file does not exist; confirm weekly goals before creating ops/ceo/weekly-state.json."
             )
     else:
         try:
@@ -888,6 +1086,7 @@ def main() -> int:
             print(f"ERROR: Failed to evaluate {state_path}: {exc}", file=sys.stderr)
             return 1
 
+        apply_proactive_control(result, proactive_control)
         if args.write_back:
             tmp_path = state_path.with_suffix(state_path.suffix + ".tmp")
             tmp_path.write_text(

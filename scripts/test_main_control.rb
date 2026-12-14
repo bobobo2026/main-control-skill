@@ -44,11 +44,14 @@ def run_ruby(script, args = [], env = {})
   [stdout, stderr, status.exitstatus]
 end
 
-def run_ceo_calc(state_hash, tmp_dir, filename, extra_args = [])
+def run_ceo_calc(state_hash, tmp_dir, filename, extra_args = [], env = {})
   path = File.join(tmp_dir, filename)
   File.write(path, JSON.pretty_generate(state_hash))
+  clean_env = {
+    "MAIN_CONTROL_PROACTIVE_CONFIG" => File.join(tmp_dir, "default-nonexistent-proactive-controls.json")
+  }.merge(env)
   stdout, stderr, status = Open3.capture3(
-    "python3", CEO_CALC_SCRIPT, "--state", path, *extra_args
+    clean_env, "python3", CEO_CALC_SCRIPT, "--state", path, *extra_args
   )
   [stdout, stderr, status.exitstatus, path]
 end
@@ -464,6 +467,126 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   _ob, eb, cb = Open3.capture3("python3", CEO_CALC_SCRIPT, "--state", bad_json_path, "--format", "json")
   assert(cb != 0 && eb.include?("Failed to evaluate"),
          "ceo_progress_calc still returns non-zero error on malformed JSON file")
+
+  # --- Per-Project Proactive Switch (`~/.t3/project-proactive-controls.json`) Tests ---
+
+  proactive_cfg = File.join(tmp, "project-proactive-controls.json")
+  real_proj_root = File.realpath(proj_dir)
+  symlink_proj_root = File.join(tmp, "demo-project-symlink")
+  File.symlink(real_proj_root, symlink_proj_root)
+  nested_ceo_dir = File.join(real_proj_root, "ops", "ceo")
+  FileUtils.mkdir_p(nested_ceo_dir)
+  nested_state_path = File.join(nested_ceo_dir, "weekly-state.json")
+  File.write(nested_state_path, JSON.pretty_generate(state_sprint_z2o))
+
+  # 18g. Missing proactive controls file -> defaults to proactive_enabled=true (source=default)
+  missing_proactive_cfg = File.join(tmp, "missing-proactive-controls.json")
+  o_pd, _, c_pd = Open3.capture3(
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => missing_proactive_cfg },
+    "python3", CEO_CALC_SCRIPT, "--state", nested_state_path,
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
+  )
+  pd_sum = JSON.parse(o_pd)
+  assert(c_pd == 0 && pd_sum["proactive_enabled"] == true && pd_sum["proactive_source"] == "default" &&
+         pd_sum["should_proactively_wake"] == true && pd_sum["should_proactively_ask_goals"] == false &&
+         pd_sum["project_root"] == real_proj_root && pd_sum["recommended_cadence_tier"] == "sprint",
+         "ceo_progress_calc defaults to proactive_enabled=true (default) & auto-derives project_root when config missing")
+
+  # 18h. Explicit disabled via symlink + trailing slash normalization -> paused, suppresses wake & inquiry, keeps truthful metrics
+  File.write(proactive_cfg, JSON.pretty_generate(
+    version: 1,
+    updated_at: "2026-12-14T17:15:00+08:00",
+    projects: {
+      "#{real_proj_root}/" => {
+        project_name: "演示项目",
+        proactive_enabled: false,
+        updated_at: "2026-12-14T17:15:00+08:00",
+        updated_by: "goals-dashboard"
+      }
+    }
+  ))
+  o_off, _, c_off = Open3.capture3(
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => proactive_cfg },
+    "python3", CEO_CALC_SCRIPT,
+    "--state", File.join(symlink_proj_root, "ops", "ceo", "weekly-state.json"),
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
+  )
+  off_sum = JSON.parse(o_off)
+  o_off_md, _, c_off_md = Open3.capture3(
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => proactive_cfg },
+    "python3", CEO_CALC_SCRIPT,
+    "--state", nested_state_path,
+    "--project-root", "#{symlink_proj_root}/",
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "markdown"
+  )
+  assert(c_off == 0 && off_sum["proactive_enabled"] == false && off_sum["proactive_source"] == "explicit" &&
+         off_sum["recommended_cadence_tier"] == "paused" &&
+         off_sum["should_proactively_wake"] == false && off_sum["should_proactively_ask_goals"] == false &&
+         off_sum["recommended_action"] == "paused_no_proactive_action" &&
+         off_sum["weighted_completion_rate"] == 60.0 && off_sum["goal_status"] == "active" &&
+         c_off_md == 0 && o_off_md.include?("主动推进已暂停") && o_off_md.include?("60.00%"),
+         "ceo_progress_calc respects explicit proactive_enabled=false (symlink/slash normalized): paused tier, truthful rate, wake suppressed")
+
+  # 18i. Explicit disabled + missing weekly-state.json -> suppresses proactive goal inquiry while still reporting missing_state_file
+  absent_proj = File.join(tmp, "paused-no-goals-proj")
+  FileUtils.mkdir_p(absent_proj)
+  real_absent_proj = File.realpath(absent_proj)
+  File.write(proactive_cfg, JSON.pretty_generate(
+    version: 1,
+    updated_at: "2026-12-14T17:16:00+08:00",
+    projects: {
+      real_absent_proj => {
+        project_name: "暂停无目标项目",
+        proactive_enabled: false,
+        updated_at: "2026-12-14T17:16:00+08:00",
+        updated_by: "goals-dashboard"
+      },
+      real_proj_root => {
+        project_name: "演示项目",
+        proactive_enabled: true,
+        updated_at: "2026-12-14T17:16:00+08:00",
+        updated_by: "goals-dashboard"
+      }
+    }
+  ))
+  o_off_mg, _, c_off_mg = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT,
+    "--state", File.join(absent_proj, "ops", "ceo", "weekly-state.json"),
+    "--proactive-config", proactive_cfg,
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
+  )
+  off_mg_sum = JSON.parse(o_off_mg)
+  assert(c_off_mg == 0 && off_mg_sum["goal_status"] == "missing_state_file" &&
+         off_mg_sum["proactive_enabled"] == false && off_mg_sum["proactive_source"] == "explicit" &&
+         off_mg_sum["recommended_cadence_tier"] == "paused" &&
+         off_mg_sum["should_proactively_wake"] == false && off_mg_sum["should_proactively_ask_goals"] == false,
+         "ceo_progress_calc suppresses missing-goal inquiry when proactive_enabled=false while preserving goal_status=missing_state_file")
+
+  # 18j. Explicit enabled (flipped back to true) -> restores normal cadence & proactive_source=explicit
+  o_on, _, c_on = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT,
+    "--state", nested_state_path,
+    "--proactive-config", proactive_cfg,
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
+  )
+  on_sum = JSON.parse(o_on)
+  assert(c_on == 0 && on_sum["proactive_enabled"] == true && on_sum["proactive_source"] == "explicit" &&
+         on_sum["should_proactively_wake"] == true && on_sum["recommended_cadence_tier"] == "sprint",
+         "ceo_progress_calc restores normal cadence with proactive_source=explicit when proactive_enabled=true")
+
+  # 18k. Corrupted proactive controls JSON -> safe degradation to proactive_enabled=true (default) + explicit warning (no crash)
+  corrupt_proactive_cfg = File.join(tmp, "corrupt-proactive-controls.json")
+  File.write(corrupt_proactive_cfg, "{not valid json")
+  o_cor, _, c_cor = Open3.capture3(
+    "python3", CEO_CALC_SCRIPT,
+    "--state", nested_state_path,
+    "--proactive-config", corrupt_proactive_cfg,
+    "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
+  )
+  cor_sum = JSON.parse(o_cor)
+  assert(c_cor == 0 && cor_sum["proactive_enabled"] == true && cor_sum["proactive_source"] == "default" &&
+         cor_sum["warnings"].any? { |w| w.include?("Proactive controls config") && w.include?("safely degrading") },
+         "ceo_progress_calc safely degrades to default=true with explicit warning on corrupted proactive config JSON")
 end
 
 # 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
@@ -532,6 +655,20 @@ end
                       (txt.include?("果断凌厉") || txt.include?("decisively")) &&
                       (txt.include?("全权定夺") || txt.include?("owns 100% of execution"))
   assert(has_core_doctrine, "Core Executive CEO doctrine verified in #{rel}")
+end
+
+# 20d. Per-project proactive control switch governance consistency across docs
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_switch_rule = txt.include?("project-proactive-controls.json") && txt.include?("proactive_enabled")
+  assert(has_switch_rule, "Per-project proactive control switch rule verified in #{rel}")
 end
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)

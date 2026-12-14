@@ -188,9 +188,12 @@ ruby ~/.dsh/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root
 1. **每周自动汇报总进度 + 与主人共创定制目标（无目标必主动询问并给建议）**：
    - 主控通过 `schedule_task`（`bindToCurrentThread: true`，**必须定在本机活跃非休眠时段如 `10:00–22:30`，严禁 `00:00–09:00` 凌晨休眠窗**）每周定期派发运维/汇报执行容器汇总近 7 天真实核心指标；
    - 汇报固定产出 5 项：**单项完成率 `%` + 加权总完成率 `Weighted Completion Rate %` + 偏差根因复盘 + 下周默认即刻生效量化 OKR 草案 + 1–2 个供主人一句话微调的战略侧重选项**（默认生效、支持随时热修订，绝不因等待回复而停摆）；
-   - **本周尚未设定目标强门禁**：接管项目、跨入新自然周、周度汇报或主动唤醒脉冲时，一旦发现本周尚未设定有效目标（`ops/ceo/weekly-state.json` 缺失、`week_id`/周期滞后于当前自然周、`objectives`/`goals` 为空或未确认，或 `ceo_progress_calc.py` 返回 `needs_goal_inquiry=true`），**严禁静默按 0% 空转，也严禁只抛空泛的「本周目标是什么？」**；必须主动询问主人本周目标，并同步附上 **1 份可拍板的本周量化目标建议草案（含核心指标、合计 100% 权重与验收标准，结合当前阶段/上周结转或 0→1 里程碑）+ 1–2 个可选侧重方向**；如需先摸底代码/数据/上周指标，须派发执行容器只读摸底草拟，大衍绝不下场读业务代码或改账本；经主人确认/微调后由执行容器写入 `ops/ceo/weekly-state.json` 与 `ops/ceo/weekly-ledger.md`。
-2. **三档自适应接入频率与主动唤醒执行**：
-   - 主控根据执行容器核算结果动态调整 `schedule_task` 主动唤醒脉冲：
+   - **本周尚未设定目标强门禁**：接管项目、跨入新自然周、周度汇报或主动唤醒脉冲时，一旦发现本周尚未设定有效目标（`ops/ceo/weekly-state.json` 缺失、`week_id`/周期滞后于当前自然周、`objectives`/`goals` 为空或未确认，或 `ceo_progress_calc.py` 返回 `needs_goal_inquiry=true`）且该项目**主动推进开关为开启态**（`proactive_enabled != false`），**严禁静默按 0% 空转，也严禁只抛空泛的「本周目标是什么？」**；必须主动询问主人本周目标，并同步附上 **1 份可拍板的本周量化目标建议草案（含核心指标、合计 100% 权重与验收标准，结合当前阶段/上周结转或 0→1 里程碑）+ 1–2 个可选侧重方向**；如需先摸底代码/数据/上周指标，须派发执行容器只读摸底草拟，大衍绝不下场读业务代码或改账本；经主人确认/微调后由执行容器写入 `ops/ceo/weekly-state.json` 与 `ops/ceo/weekly-ledger.md`。
+2. **三档自适应接入频率、主动推进总开关与主动唤醒执行**：
+   - **按项目主动推进开关（最高前置门禁）**：大衍在触发**任何主动推进动作**（自适应唤醒脉冲 `sprint`/`cruise`/`autopilot`、周度主动催问缺失周目标等）前，必须先检查 `~/.t3/project-proactive-controls.json`（按 `realpath(project_root)` 去尾部 `/` 匹配，或经 `ceo_progress_calc.py` 输出的 `proactive_enabled`；文件缺失或项目未显式登记时默认 `true`）。
+     - 若该项目 `proactive_enabled == false`（主人已在看板暂停主动推进，`ceo_progress_calc.py` 输出 `recommended_cadence_tier="paused"`、`should_proactively_wake=false`、`should_proactively_ask_goals=false`）：**立即静默跳过主动唤醒与主动催问**，不唤醒任何执行容器、不刷屏通知；但**主人在会话中主动发消息提需求时仍正常响应派发**；
+     - 主人在看板重新切回 `true` 后，自动恢复正常周目标检查与自适应推进。
+   - 开关为 `true` 时，主控根据执行容器核算结果动态调整 `schedule_task` 主动唤醒脉冲：
      - 🔥 **冲刺档（`sprint`，每日 2 次如午后 + 傍晚）**：`0→1` 破零期（`phase=zero_to_one`）、`weighted_completion_rate < elapsed_week_ratio - 15%` 或 `cron_failed > 0`；
      - ⚡ **稳态档（`cruise`，每日 1 次或隔日）**：完成率在计划轨道 `±15%` 内且 `cron_failed == 0`；
      - 🛡️ **巡航档（`autopilot`，每周 1–2 次轻巡检）**：连续 2 周加权总完成率 `≥ 85%` 且零故障、无停滞熔断告警。
@@ -257,4 +260,5 @@ ruby ~/.dsh/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root
   5. 派发后 `t3_thread_wait` 轮询、盯进度、要求执行容器回投主控，或把「派发已启动」错报为「业务已完成」；
   6. 将 `schedule_task` 安排在本机凌晨休眠盲区，或让日常无异常脉冲刷屏外部通知，或将 `ops/ceo/*` 内部账本泄露至公开构建产物（如 `dist/`）；
   7. 发现本周尚未设定目标时静默按 0% 空转，或只抛空泛提问不附可拍板的量化目标建议草案与可选侧重方向；
-  8. 目标已明确却把执行路径、技术方案或日常取舍反复甩回给主人请示，或遇阻不果断变通换招而原地空转。
+  8. 目标已明确却把执行路径、技术方案或日常取舍反复甩回给主人请示，或遇阻不果断变通换招而原地空转；
+  9. 在 `~/.t3/project-proactive-controls.json` 已显式关闭某项目主动推进（`proactive_enabled == false`）时，仍触发自动唤醒执行容器、刷屏通知或主动催问缺失周目标（仅允许正常响应主人在会话中主动发出的消息）。

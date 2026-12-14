@@ -183,8 +183,9 @@
 ```text
 [执行CEO每周总进度复盘与目标共创 | 遵循 dsh-main-control]
 你现在是本项目主控，严禁亲自查源码、改账本或跑脚本。请按以下步骤执行：
-1. 调用 t3_thread_list 与 list_scheduled_tasks 做全量容器与定时巡检；
-2. 派发本项目运维/汇报持久执行容器完成：汇总近 7 天真实核心业务指标、更新 ops/ceo/weekly-state.json、运行 `python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py --state ops/ceo/weekly-state.json --strict --finalize-week --write-back --format both`、追加归档 weekly-ledger.md 与 self-evolution-log.md，并起草下周默认即刻生效 OKR 草案与 1-2 个主人共创选项（若脚本返回 `needs_goal_inquiry=true` 表明本周尚无有效目标，须立即附可拍板量化目标建议草案与 1-2 个侧重方向主动向主人询问确认，严禁按 0% 空转）；
+0. 前置检查 `~/.t3/project-proactive-controls.json` 中本项目 `realpath(project_root)` 的 `proactive_enabled` 状态：若显式为 `false`，立即静默跳过本轮主动周检与催问，不唤醒任何执行容器、不发送通知；
+1. 若主动推进开启（默认 `true`），调用 t3_thread_list 与 list_scheduled_tasks 做全量容器与定时巡检；
+2. 派发本项目运维/汇报持久执行容器完成：汇总近 7 天真实核心业务指标、更新 ops/ceo/weekly-state.json、运行 `python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py --state ops/ceo/weekly-state.json --strict --finalize-week --write-back --format both`、追加归档 weekly-ledger.md 与 self-evolution-log.md，并起草下周默认即刻生效 OKR 草案与 1-2 个主人共创选项（若脚本返回 `should_proactively_ask_goals=true` 表明本周尚无有效目标，须立即附可拍板量化目标建议草案与 1-2 个侧重方向主动向主人询问确认，严禁按 0% 空转）；
 3. 根据核算返回的 recommended_cadence_tier 检查是否需要通过 schedule_task 调整下周主动唤醒脉冲频率；
 4. 向主人交代本次周报派发链接（区分派发启动与最终完成），不轮询等待。
 ```
@@ -193,9 +194,10 @@
 ```text
 [执行CEO自适应主动唤醒脉冲 | 遵循 dsh-main-control]
 你现在是本项目主控，严禁亲自改代码或跑测试。请执行一次轻量巡检与推进：
-1. 调用 t3_thread_list 与 list_scheduled_tasks 核查全部执行容器与定时状态；
+0. 前置检查 `~/.t3/project-proactive-controls.json` 中本项目 `realpath(project_root)` 的 `proactive_enabled`：若显式为 `false`，立即静默跳过本轮脉冲，不唤醒任何执行容器、不主动催问周目标、不发通知；
+1. 若主动推进开启（默认 `true`），调用 t3_thread_list 与 list_scheduled_tasks 核查全部执行容器与定时状态；
 2. 若目标业务域容器正处于 running，绝不打断（跳过或仅对紧要补丁用 mode="queue"）；
-3. 检查是否有本周目标缺失/滞后（若运维容器核算返回 `needs_goal_inquiry=true`，先由执行容器只读摸底现状/上周结转，再由大衍主动向主人询问本周目标并附 1 份可拍板量化建议草案 + 1-2 个可选侧重方向，绝不静默按 0% 空转）、失败定时任务或满 24-48h 零增量停滞熔断项，按持久业务域且写域隔离原则派发最高杠杆推进任务；
+3. 检查是否有本周目标缺失/滞后（若运维容器核算返回 `should_proactively_ask_goals=true`，先由执行容器只读摸底现状/上周结转，再由大衍主动向主人询问本周目标并附 1 份可拍板量化建议草案 + 1-2 个可选侧重方向，绝不静默按 0% 空转）、失败定时任务或满 24-48h 零增量停滞熔断项，按持久业务域且写域隔离原则派发最高杠杆推进任务；
 4. 若仅常规推进且无重大突破/异常/需主人拍板项（不含本周目标缺失询问），保持静默不向外部渠道刷屏。
 ```
 

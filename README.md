@@ -18,7 +18,7 @@
    - 脚本内置命名空间硬校验，严禁将 T3 线程 ID 写入 DSH 注册表，彻底杜绝误判 `role=execution` 与跨端路由污染。
 5. **原位集成 RSI 自进化执行 CEO 治理（不新增分裂技能）**：
    - **每周自动汇报总进度 + 主人共创目标（无目标必主动询问并给建议）**：通过 `schedule_task`（活跃非休眠时段）派发运维/汇报执行容器核算近 7 天真实指标，输出单项完成率 `%` + 加权总完成率 `%` + 偏差复盘 + 下周默认即刻生效 OKR 草案 + 1–2 个微调选项；检测到本周尚未设定目标（账本缺失、`week_id` 滞后、或 `goals` 为空/未确认）时，严禁按 `0%` 空转或空泛发问，主动附上可拍板量化目标建议草案（含核心指标、权重与验收标准）+ 1–2 个侧重方向供主人确认；
-   - **三档自适应唤醒调频**：🔥 `sprint`（每日 2 次：`0→1` 破零 / 落后超 15% / `cron_failed > 0`）｜⚡ `cruise`（每日 1 次或隔日：在 `±15%` 内且零失败）｜🛡️ `autopilot`（每周 1–2 次：连续 2 周 `≥ 85%` 且零故障无熔断）；绝不打断 `running` 容器，常规脉冲静默推进不刷屏；
+   - **三档自适应唤醒调频 & 按项目主动推进开关**：触发任何主动唤醒或周目标催问前先查 `~/.t3/project-proactive-controls.json`（`proactive_enabled == false` 时进入 `paused` 静默跳过主动唤醒与催问，但正常响应主人主动消息；默认未配置为 `true`）。开启态分三档：🔥 `sprint`（每日 2 次：`0→1` 破零 / 落后超 15% / `cron_failed > 0`）｜⚡ `cruise`（每日 1 次或隔日：在 `±15%` 内且零失败）｜🛡️ `autopilot`（每周 1–2 次：连续 2 周 `≥ 85%` 且零故障无熔断）；绝不打断 `running` 容器，常规脉冲静默推进不刷屏；
    - **结构化账本三件套 + 通用核算 CLI**：`ops/ceo/weekly-state.json`、`weekly-ledger.md`、`self-evolution-log.md`（严禁泄露至公开产物 `dist/`）+ 零依赖 `dsh/scripts/ceo_progress_calc.py`；
    - **RSI 四步闭环与停滞熔断**：`Measure → Diagnose → Mutate/Pivot → Codify`（满 24–48h 零增量或定时连续失败即熔断换招，沉淀 `Keep & Scale / Kill / Upgrade` 判决并反哺共享经验池）。
 6. **防 `<skills>` 预算折叠**：主控双 Skill 的 frontmatter `description` 严格控制在 110–120 UTF-8 字节内（详细规范下沉至 `references/`），避免挤占上下文预算；并配套 `t3-code/GLOBAL_AGENTS.template.md`（走独立 20,000-token `defaultRulesBudget` 通道）。

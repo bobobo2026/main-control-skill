@@ -35,8 +35,9 @@
    - **1–2 个共创微调选项**：供主人用一句话调整下周战略侧重点或权重分配（`default_active_hot_revisable` 模式）。
 
 ### 1.3 本周尚未设定目标：主动询问 + 可拍板建议草案（防空转铁律）
-1. **触发判定（满足任意一条即触发）**：
-   - 大衍/主控在**接管项目、跨入新自然周、执行周度汇报或主动唤醒脉冲**时，发现本周尚未设定有效目标：
+1. **触发判定（满足任意一条且项目主动推进开关未关闭即触发）**：
+   - **前置开关校验**：若 `~/.t3/project-proactive-controls.json` 显式配置本项目 `proactive_enabled == false`（或 `ceo_progress_calc.py` 返回 `should_proactively_ask_goals == false`），则**禁止主动催问缺失周目标**，直接静默跳过（详见下文 2.1 节）；仅在主人主动发消息时正常响应。
+   - 在主动推进开启（默认 `true`）下，大衍/主控在**接管项目、跨入新自然周、执行周度汇报或主动唤醒脉冲**时，发现本周尚未设定有效目标：
      - `missing_state_file`：`ops/ceo/weekly-state.json` 缺失；
      - `stale_week`：账本 `week_id` 或 `end_date` 滞后于当前自然周；
      - `empty_goals`：`objectives` / `goals` 为空；
@@ -55,13 +56,46 @@
 
 ## 二、自适应接入频率调档与主动唤醒执行
 
-主控通过 `schedule_task` 管理自身的主动唤醒脉冲，并依据执行容器运行 `ceo_progress_calc.py` 输出的 `recommended_cadence_tier` 动态升档或降档：
+### 2.1 按项目开关控制主动推进（`~/.t3/project-proactive-controls.json` 硬门禁）
+
+大衍在触发**任何主动推进动作**（`sprint` / `cruise` / `autopilot` 自适应唤醒脉冲、周度主动催问缺失周目标等）前，必须先检查本机冻结控制文件 `~/.t3/project-proactive-controls.json`（支持环境变量 `MAIN_CONTROL_PROACTIVE_CONFIG` 或 `--proactive-config` 覆盖），或直接消费 `ceo_progress_calc.py` 输出的 `proactive_enabled` / `should_proactively_wake` / `should_proactively_ask_goals` 字段：
+
+```json
+{
+  "version": 1,
+  "updated_at": "2026-12-14T17:15:00+08:00",
+  "projects": {
+    "/abs/realpath/of/project_root": {
+      "project_name": "项目名",
+      "proactive_enabled": false,
+      "updated_at": "2026-12-14T17:15:00+08:00",
+      "updated_by": "goals-dashboard"
+    }
+  }
+}
+```
+
+- **路径匹配规则**：一律对 `project_root` 与配置中的键做 `realpath` 解析并去除尾部 `/`，确保软链与尾部斜杠完全归一；
+- **默认与容错行为**：
+  - 控制文件缺失或项目未显式登记 → 默认 `proactive_enabled: true`（`proactive_source: "default"`）；
+  - 控制文件显式配置布尔值 → `proactive_source: "explicit"`；
+  - 控制文件 JSON 损坏或结构异常 → **安全降级**为 `proactive_enabled: true`（`proactive_source: "default"`），并在 `summary.warnings` 及 Markdown 校验提示中输出显式告警（不崩溃）。
+- **关闭态铁律（`proactive_enabled == false`）**：
+  - `ceo_progress_calc.py` 仍如实计算并输出本周完成率与 `goal_status`（供看板与主人查看），但将 `recommended_cadence_tier` 设为 `"paused"`、`recommended_action` 设为 `"paused_no_proactive_action"`、`should_proactively_wake` 设为 `false`、`should_proactively_ask_goals` 设为 `false`；
+  - 大衍在定时脉冲/周检命中关闭态时：**立即静默跳过主动唤醒与主动催问**，绝不唤醒任何执行容器、绝不向飞书/微信刷屏；
+  - **人工主动触发不受限**：主人在会话中主动发消息提需求时，大衍仍按正常派发规程响应；
+  - **一键恢复**：主人在看板将该项目重新切回 `proactive_enabled: true` 后，自动恢复正常周目标检查与自适应推进。
+
+### 2.2 三档自适应频率与暂停态
+
+主控通过 `schedule_task` 管理自身的主动唤醒脉冲，并依据执行容器运行 `ceo_progress_calc.py` 输出的 `recommended_cadence_tier` 动态升档、降档或暂停：
 
 | 档位 | 代号 | 建议唤醒频率（均须在活跃非休眠时段） | 触发条件（自上而下优先判定） |
 | --- | --- | --- | --- |
-| 🔥 **冲刺档** | `sprint` | **每日 2 次**（如午后 `14:30` + 傍晚 `19:30`，避开周报重叠日） | 满足任意一条：① `phase == "zero_to_one"`（`0→1` 破零期）；② `weighted_completion_rate < elapsed_week_ratio - 15%`（`schedule_delta < -15%`）；③ `cron_failed > 0`（存在失败定时任务） |
-| ⚡ **稳态档** | `cruise` | **每日 1 次或隔日 1 次**（如午后 `14:30`） | 非冲刺条件，完成率在周时间进度轨道 `±15%` 内，且 `cron_failed == 0` |
-| 🛡️ **巡航档** | `autopilot` | **每周 1–2 次轻巡检**（含周度汇总） | 连续 **2 周**加权总完成率 `≥ 85%`、`cron_failed == 0`、`automation_zero_faults == true`，且当前**无**停滞熔断告警（`stagnation_breakers_tripped == []`） |
+| ⏸️ **暂停态** | `paused` | **不主动唤醒 / 不主动催问**（仅响应主人主动消息） | `~/.t3/project-proactive-controls.json` 显式配置本项目 `proactive_enabled == false`（最高优先级，覆盖以下全部档位） |
+| 🔥 **冲刺档** | `sprint` | **每日 2 次**（如午后 `14:30` + 傍晚 `19:30`，避开周报重叠日） | `proactive_enabled == true` 且满足任意一条：① `phase == "zero_to_one"`（`0→1` 破零期）；② `weighted_completion_rate < elapsed_week_ratio - 15%`（`schedule_delta < -15%`）；③ `cron_failed > 0`（存在失败定时任务） |
+| ⚡ **稳态档** | `cruise` | **每日 1 次或隔日 1 次**（如午后 `14:30`） | `proactive_enabled == true`，非冲刺条件，完成率在周时间进度轨道 `±15%` 内，且 `cron_failed == 0` |
+| 🛡️ **巡航档** | `autopilot` | **每周 1–2 次轻巡检**（含周度汇总） | `proactive_enabled == true`，连续 **2 周**加权总完成率 `≥ 85%`、`cron_failed == 0`、`automation_zero_faults == true`，且当前**无**停滞熔断告警（`stagnation_breakers_tripped == []`） |
 
 ### 主动唤醒脉冲执行纪律
 1. **先巡检、再派发**：每次唤醒必查 `t3_thread_list` + `list_scheduled_tasks`，核对各业务域容器状态与定时健康度。
@@ -99,10 +133,14 @@ python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
 # 周末/周一收官核算（把本周纳入连续 2 周 Autopilot 达标判定）
 python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --strict --finalize-week --format both
-# 校验当前自然周目标是否已就位（检测文件缺失 / goals 为空 / week_id 滞后 / 未确认）
+# 校验当前自然周目标是否已就位，并联动按项目主动推进开关（未传 --project-root 时可从 <root>/ops/ceo/weekly-state.json 自动推导）
 python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
-  --state ops/ceo/weekly-state.json --expected-week 2026-W52 --strict --format both
+  --state ops/ceo/weekly-state.json --expected-week 2026-W52 \
+  --project-root "$PWD" --proactive-config ~/.t3/project-proactive-controls.json \
+  --strict --format both
 ```
+
+- **按项目主动推进开关联动**：自动读取 `--proactive-config` / `$MAIN_CONTROL_PROACTIVE_CONFIG` / `~/.t3/project-proactive-controls.json` 并对 `project_root` 做 `realpath` 去尾部 `/` 归一；输出 `proactive_enabled`、`proactive_source`（`"explicit"`/`"default"`）、`should_proactively_wake`、`should_proactively_ask_goals`。关闭时（`proactive_enabled: false`）仍如实输出指标与 `goal_status`，并将 `recommended_cadence_tier` 设为 `"paused"`、`should_proactively_wake: false`、`should_proactively_ask_goals: false`；控制文件缺失静默默认开启，JSON 损坏安全降级默认开启并附显式 `warnings`。
 
 - **本周无目标结构化识别（绝不静默按 0% 空转或直接崩溃）**：当 `ops/ceo/weekly-state.json` 缺失、`objectives`/`goals` 为空、`week_id`/`end_date` 滞后于当前自然周或 `--expected-week`、或 `goals_confirmed=false`/`goal_status` 为未确认态时，脚本正常返回（退出码 `0`）并输出 `goals_ready: false`、`goal_status`、`needs_goal_inquiry: true`、`recommended_action: "ask_and_propose_weekly_goals"` 与 `goal_inquiry_prompt_hint`（缺失文件或空目标时 `weighted_completion_rate: null`、`recommended_cadence_tier: "pending_goals"`），引导大衍主动向主人询问并附建议草案。
 - **指标方向自适应**：自动同时支持正向指标（`target > baseline`，如留资 `0 → 1`）、负向清零指标（`target < baseline`，如失败定时 `4 → 0`）与零退化不变量（`baseline == target`，当前等于目标即 `100%`，偏离即 `0%`）。
