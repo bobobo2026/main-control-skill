@@ -14,10 +14,12 @@
 
 | 车道 | 触发条件 | 动作与熔断保护 |
 | --- | --- | --- |
-| **🚨 P0 瞬态自愈与致命告警** | `STREAM_IDLE_TIMEOUT` / 15m 静默断开 / 会话启动失败等白名单瞬态错误 | 冷却 `20s` 后双重核验仍为同一 `failed` 轮次（若人工已点重试进入 `running` 则自动放弃），自动续跑 **最多 1 次**；续跑成功随完结简报合并汇报，不单独打扰主控；若续跑仍挂或属 `retryable=false`（如地区限制、参数非法），立即推 **macOS 系统弹窗 + 飞书私聊卡片** 并上报项目主控 |
+| **🚧 P0 阻塞/缺信息秒级穿透（`blocked_escalation`）** | 原生 `waitingForInput` / 未决 `runtime_requests`（ask/secret/approval）、行首显式阻塞标识（`【阻塞上报】`/`【需主控介入】`/`[BLOCKED_NEED_CEO]`/`[NEEDS_INFO]`）或高置信语义卡死/要凭据/扫码/验证码（自动排除风险提示与指标表） | **最高优先级，无条件绕过单棒静默闸、`proactive_enabled: false` 与 90s 栅栏**，秒级唤醒本项目 `⭐ <项目名>｜大衍` 单口解阻或转达老板（子容器本轮已自发上报则自动去重） |
+| **🚨 P0 瞬态自愈与致命告警（`error_exhausted`）** | `STREAM_IDLE_TIMEOUT` / `NETWORK_ERROR`（含 `transport_error`） / 15m 静默断开 / 会话启动失败等瞬态错误 | 冷却 `20s` 后双重核验仍为同一 `failed` 轮次（若人工已点重试进入 `running` 则自动放弃），自动续跑 **最多 1 次**；休眠离线队列支持唤醒后宽限重投；若续跑仍挂或属地域/配额/参数等不可重试错误，推 **macOS 系统弹窗 + 飞书私聊卡片** 并以 `error_exhausted` 上报项目主控 |
 | **🌐 全局断网熔断** | `5 分钟` 内 `≥ 3` 个不同线程异常失败 | 立即撤回待发自动重试、暂停全局自动续跑 `10 分钟`，合并发送 **1 条**全局熔断告警 |
-| **⚡ P1 显式接力汇流（Silence Filter Gate）** | 派发消息**显式含 `[接力回执：relay]` 或 `回调模式：relay`** 且项目 `proactive_enabled != false` 的容器正常 `completed` | 等同项目活跃容器全部收口（**All-Settled 静默 90s**，或超长线并行满 **10min** 防饿死）且主控空闲时，打包为 **1 条《显式接力阶段简报》**排入 `⭐ <项目名>｜大衍`（上限 `3 棒/2h`，主人发言即重置） |
-| **📋 P2 静默收口与最近交付落盘** | 普通单棒任务正常 `completed`（无 `relay` 标记）、`proactive_enabled: false` 下的非异常接力、定时/人工对话轮次、`Provider recovered` | **不唤醒主控 LLM**；任何非主控执行容器正常完工时零 Token 提取首段精简摘要（`<=140字`）与真实 `https://` 交付链接，原子写入 `~/.t3/recent-deliverables.json`（每项目保留最新 5 条，支持 `MAIN_CONTROL_DELIVERABLES_PATH` 覆盖）供看板实时展示 |
+| **🚀 P1 目标驱动事件自推进（`goal_propulsion`）** | 非阻塞单棒完工后满足 4 条件：① `proactive_enabled == true`；② 本自然周 `ops/ceo/weekly-state.json` 目标非空且完成率 `< 100%`；③ 项目前线全空（0 个 `running` 容器）；④ 通过 `15m` 冷却、单日/连续上限与无进展熔断 | 推送轻量 `goal_propulsion` 唤醒 CEO 静默续派下一棒（不向老板刷屏过程）；若连续 `N` 次推进无完成率/新交付链接增量，自动熔断原地自推进并推送 1 次换打法破局提醒 |
+| **⚡ P1 显式接力汇流（`relay_complete`）** | 派发消息**独立指令行/任务头显式含 `[接力回执：relay]` 或 `回调模式：relay`**（拒绝正文引用示例误触发）且 `proactive_enabled != false` | 等同项目活跃容器全部收口（**All-Settled 静默 90s**，或超长线并行满 **10min** 防饿死）且主控空闲时，以 `relay_complete` 打包呈报 `⭐ <项目名>｜大衍`（上限 `3 棒/2h`，主人发言即重置） |
+| **📋 P2 静默收口与最近交付落盘** | 普通单棒任务正常 `completed`（无需自推进或未达触发条件）、`proactive_enabled: false` 下的非异常接力、定时/人工对话轮次、`Provider recovered` | **不唤醒主控 LLM 复读**；任何非主控执行容器正常完工时零 Token 提取首段精简摘要（`<=140字`）与真实 `https://` 交付链接，原子写入 `~/.t3/recent-deliverables.json`（每项目保留最新 5 条，支持 `MAIN_CONTROL_DELIVERABLES_PATH` 覆盖）供看板实时展示 |
 
 ## 常用运维命令（一键启停与零残留回滚）
 

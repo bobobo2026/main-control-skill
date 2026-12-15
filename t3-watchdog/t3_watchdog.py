@@ -44,11 +44,76 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 CEO_TITLE_RE = re.compile(r"^⭐(?:👑)?\s*.+?[｜|]\s*(?:大衍|主控)\s*$")
 TASK_ID_RE = re.compile(r"\b(T-\d{6}-\d{2}[A-Za-z0-9_-]*)\b")
 TICKET_ID_RE = re.compile(r"外部工单号[：:]\s*(D-[A-Za-z0-9_-]+)")
-RELAY_MARKER_RE = re.compile(
-    r"(?:\[\s*接力回执\s*[：:]\s*relay\s*\]"
-    r"|(?:回调模式|接力回执)\s*[*_`]*\s*[：:]\s*[*_`'\"]?\s*relay\s*[*_`'\"]?(?![A-Za-z0-9_]))",
+WEEK_ID_RE = re.compile(r"^(?:(\d{4})-)?W(\d{1,2})$", re.IGNORECASE)
+
+# 精确接力行匹配：仅匹配独立指令行或任务头标记，拒绝正文引用示例文本误触发
+RELAY_STANDALONE_LINE_RE = re.compile(
+    r"^(?:[*_`]*)(?:"
+    r"\[\s*接力回执\s*[：:]\s*relay\s*\]"
+    r"|(?:回调模式|接力回执)\s*[*_`]*\s*[：:]\s*[*_`'\"]?\s*relay\s*[*_`'\"]?"
+    r")(?:[*_`]*)(?:\s*(?:[（(][^）)\n]{0,32}[）)]|[。；;,.])?\s*)?$",
     re.IGNORECASE,
 )
+RELAY_HEADER_LINE_RE = re.compile(
+    r"^(?:"
+    r"(?:[*_`]*(?:任务编号|Task)\s*[：:]\s*[*_`]*T-\d{6}-\d{2}[A-Za-z0-9_-]*[*_`]*\s+)"
+    r"(?:\[\s*接力回执\s*[：:]\s*relay\s*\]|(?:回调模式|接力回执)\s*[*_`]*\s*[：:]\s*[*_`'\"]?relay[*_`'\"]?(?![A-Za-z0-9_]))"
+    r"|\[\s*接力回执\s*[：:]\s*relay\s*\]\s*(?:[*_`]*(?:任务编号|Task)\s*[：:]|\S)"
+    r")",
+    re.IGNORECASE,
+)
+RELAY_META_EXCLUDE_RE = re.compile(
+    r"(?:（如|\(如|例如|比如|示例|否则整行删除|不要写|严禁|禁止|未含|不含|不包含|显式包含|标记行|是否触发|测试)"
+)
+
+# 显式阻塞标识（行首/标题/列表项，排除文档示例引用）
+EXPLICIT_BLOCKED_LINE_RE = re.compile(
+    r"^(?:[#>*•\-\d.)\s_`*]*)"
+    r"(?:"
+    r"【\s*(?:阻塞上报|需主控介入)(?:[｜|:：\s][^】\n]{0,24})?\s*】"
+    r"|\[\s*(?:BLOCKED_NEED_CEO|NEEDS_INFO)\s*\]"
+    r")",
+    re.IGNORECASE,
+)
+BLOCKED_META_EXCLUDE_RE = re.compile(
+    r"(?:命中|例如|比如|示例|如\s*[【\[]|首行标注|标识[：:]|契约|测试|覆盖|正则)"
+)
+ADVISORY_SECTION_RE = re.compile(
+    r"(?:风险提示|风险与注意|风险说明|注意事项|后续可选|可选建议|后续建议|下一步建议|可选方向|附[：:]\s*可选|避坑|参考建议|改进建议|优化建议|非阻塞提示|optional\s+next|next\s+steps)",
+    re.IGNORECASE,
+)
+FULL_COMPLETION_OPENING_RE = re.compile(
+    r"(?:已完成全部|已全部完成|已全线完工|已完工收口|已完成收口|已完成并(?:全部)?通过验收|已完成并验收全绿|已全部落地|已彻底闭环|已严格按序全部落盘|已完成\s*\*\*?T-\d+|任务\s*\*\*?[A-Za-z0-9_-]+\*\*?[^\n]{0,36}(?:已完成|已全部|已完工|已全线完工)|^(?:T-\d{6}-\d{2}[A-Za-z0-9_-]*)\s*(?:已完成|完成)\b)"
+)
+BLOCKED_LINE_NEGATION_RE = re.compile(
+    r"(?:无需|不用|不需要|无阻塞|零阻塞|无\s*CAPTCHA|无CAPTCHA|未遇到|已解决|已排除|已绕过|已解除|已脱敏|可选|如果后续|未来如需|仅作为建议|历史自测|供参考|不阻塞|并非阻塞|没有阻塞|严禁|禁止向老板)"
+)
+SEMANTIC_HARD_STOP_RE = re.compile(
+    r"(?:"
+    r"(?:当前|目前|本任务|本轮|该步骤|执行|流程|推进|注册|发布|登录|构建).{0,16}(?:已阻塞|被阻塞|已卡死|卡住了|卡在|被迫暂停|被迫中断|无法继续(?:推进|执行)?|无法自行(?:完成|解决|推进))"
+    r"|(?:无法继续(?:推进|执行)|暂时无法继续|卡死无法继续|缺少(?:关键|必要)(?:信息|凭据|权限|账号|参数)|缺关键信息|必须(?:先|等|由).{0,18}(?:提供|确认|拍板|扫码|授权|登录).{0,10}才能继续|需(?:要|先)?(?:您|老板|主人|主控|用户).{0,16}(?:提供|补充|确认|拍板|扫码|授权|输入|给).{0,14}(?:后才能继续|才能继续|方可继续|再继续))"
+    r")",
+    re.IGNORECASE,
+)
+SEMANTIC_CREDENTIAL_ASK_RE = re.compile(
+    r"(?:请|需要|麻烦|亟需|等待|需由)(?:您|老板|主人|主控|用户)?(?:现在|先|手动|亲自|协助|帮忙|尽快)?(?:提供|补充|输入|发送|给出|完成|处理|协助)(?:一下)?[^。\n]{0,24}(?:凭据|密码|口令|账号|密钥|Token|API\s*Key|Access\s*Key|Cookie|验证码|短信验证码|接码|短信接码|扫码|二维码|二次验证|2FA|OTP|实名认证|KYC|手机号|授权码)",
+    re.IGNORECASE,
+)
+SEMANTIC_HUMAN_GATE_RE = re.compile(
+    r"(?:卡在|挡在|受阻于|遇到|触发|弹出|拦截于|强制要求)[^。\n]{0,22}(?:CAPTCHA|reCAPTCHA|hCaptcha|Turnstile|人机验证|滑块验证|扫码登录|微信扫码|短信验证码|短信接码|登录墙|二次验证|2FA|实名认证|KYC|手机号)",
+    re.IGNORECASE,
+)
+SEMANTIC_HUMAN_GATE_STOP_SIGNAL_RE = re.compile(
+    r"(?:无法继续|无法自动|无法绕过|无法跳过|已暂停|已停止|停在|请您|请老板|请主人|需要您|需要老板|需要人工|人工介入|手动完成|等待|断点|交接)"
+)
+SEMANTIC_DECISION_BLOCK_RE = re.compile(
+    r"(?:"
+    r"(?:请|需要|等待)(?:您|老板|主人|主控)(?:先)?(?:拍板|确认|回复|决定|授权|选择|提供)[^。\n]{0,30}(?:才能|后再|后继续|再继续|方可|以继续|，然后我|以便继续)"
+    r"|(?:^|[#\s*•\-])(?:阻塞原因|卡点说明|需要老板提供|需要主人提供|待老板确认|待主人确认|需老板拍板|需主人拍板|需人工介入)[：:]"
+    r")",
+    re.IGNORECASE,
+)
+
 MD_LINK_RE = re.compile(r"(?<!!)\[([^\[\]\n]{1,120})\]\((https://[^\s)\]>\"'`]+)\)")
 BARE_HTTPS_RE = re.compile(r"https://[^\s)\]>\"'`]+")
 
@@ -106,10 +171,26 @@ NOISE_URL_EXTENSIONS = (
 GENERIC_LINK_LABELS = frozenset({"link", "url", "href", "here", "链接", "查看", "查看链接", "点击查看"})
 MAX_DELIVERABLES_PER_PROJECT = 5
 
+TRANSIENT_CODES = frozenset(
+    {
+        "STREAM_IDLE_TIMEOUT",
+        "NETWORK_ERROR",
+        "ECONNRESET",
+        "ETIMEDOUT",
+        "ENOTFOUND",
+        "EAI_AGAIN",
+        "CONNECTION_RESET",
+        "UPSTREAM_TIMEOUT",
+        "TRANSIENT_PROVIDER_ERROR",
+    }
+)
+
 TRANSIENT_PATTERNS = (
     "timed out waiting for a response",
     "sent nothing for 15 minutes",
     "stream idle timeout",
+    "network issue connecting",
+    "retry this turn",
     "could not start this turn",
     "provider session failed to open",
     "failed to open antigravity provider session",
@@ -144,6 +225,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "no_auto_retry_thread_ids": [],
     "completion_staging_enabled": True,
     "relay_only_completion_wakeup": True,
+    "blocked_escalation_enabled": True,
+    "goal_propulsion_enabled": True,
+    "goal_propulsion_settle_seconds": 30,
+    "goal_propulsion_cooldown_seconds": 900,
+    "goal_propulsion_daily_cap": 6,
+    "goal_propulsion_consecutive_cap": 4,
+    "goal_propulsion_max_no_progress_streak": 2,
+    "goal_propulsion_breaker_cooldown_seconds": 21600,
+    "no_goal_propulsion_project_ids": [],
     "all_settled_quiet_seconds": 90,
     "max_batch_wait_seconds": 600,
     "max_consecutive_ceo_relays": 3,
@@ -152,6 +242,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "global_outage_window_seconds": 300,
     "global_outage_distinct_threads": 3,
     "global_outage_cooldown_seconds": 600,
+    "offline_retry_ttl_auto_retry_seconds": 3600,
+    "offline_retry_ttl_brief_seconds": 7200,
     "report_interrupted": False,
     "notify_macos_on_heal": True,
     "notify_macos_on_fatal": True,
@@ -174,9 +266,290 @@ def canonical_project_root(path: Optional[str]) -> Optional[str]:
 
 
 def has_explicit_relay_marker(text: Optional[str]) -> bool:
+    """
+    精确接力行匹配：仅识别派发消息中的独立指令行或结构化任务头标记
+    （如独立行 `[接力回执：relay]` / `回调模式：relay` 或 `任务编号：T-xxx [接力回执：relay]`），
+    自动忽略代码块、括号举例及正文文档说明，杜绝误触发。
+    """
     if not text:
         return False
-    return bool(RELAY_MARKER_RE.search(text))
+    in_code = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not s:
+            continue
+        # 去掉列表符与引用前缀
+        line = re.sub(r"^[\s>*•\-]+", "", s).strip()
+        if not line:
+            continue
+        if RELAY_META_EXCLUDE_RE.search(line):
+            continue
+        if RELAY_STANDALONE_LINE_RE.match(line):
+            return True
+        if RELAY_HEADER_LINE_RE.match(line):
+            return True
+    return False
+
+
+def detect_blocked_reply(text: Optional[str]) -> Optional[Dict[str, str]]:
+    """
+    双层阻塞/缺信息检测器（零 Token，高精度低误报）：
+    1. 显式标识层（行首/标题）：【阻塞上报】/【需主控介入】/【阻塞上报｜需主控介入】/[BLOCKED_NEED_CEO]/[NEEDS_INFO]
+    2. 高置信语义层：排除代码块、表格行与「风险提示/后续可选建议/注意事项」段落后，
+       精准识别卡死无法继续、要凭据/Token/账号/扫码/验证码/CAPTCHA、明确待确认后才能继续等硬阻塞。
+    """
+    if not text or not text.strip():
+        return None
+
+    # 剥离代码块
+    non_code_lines: List[str] = []
+    in_code = False
+    for raw in text.splitlines():
+        st = raw.strip()
+        if st.startswith("```"):
+            in_code = not in_code
+            continue
+        if not in_code:
+            non_code_lines.append(raw)
+
+    # Layer 1: 显式阻塞标识（行首/标题，不受普通完工句式抑制）
+    for raw in non_code_lines:
+        s = raw.strip()
+        if not s:
+            continue
+        if BLOCKED_META_EXCLUDE_RE.search(s):
+            continue
+        m = EXPLICIT_BLOCKED_LINE_RE.match(s)
+        if m:
+            excerpt = extract_deliverable_summary("\n".join(non_code_lines), max_chars=240)
+            return {
+                "source": "explicit_marker",
+                "tag": m.group(0).strip(),
+                "excerpt": excerpt,
+            }
+
+    # Layer 2: 按章节过滤掉「风险提示 / 后续可选建议 / 注意事项」等非阻塞建议段及 Markdown 表格行
+    filtered_lines: List[str] = []
+    in_advisory_section = False
+    for raw in non_code_lines:
+        s = raw.strip()
+        if not s:
+            filtered_lines.append("")
+            continue
+        is_heading = bool(re.match(r"^#{1,6}\s+", s) or re.match(r"^\*\*[^*\n]{2,36}\*\*[：:]?\s*$", s))
+        if is_heading:
+            in_advisory_section = bool(ADVISORY_SECTION_RE.search(s))
+            if not in_advisory_section:
+                filtered_lines.append(s)
+            continue
+        if in_advisory_section:
+            continue
+        # 过滤 Markdown 表格行，防止周报指标表（如「唯一硬阻塞为主理人...」）误触发
+        if s.startswith("|") and s.endswith("|"):
+            continue
+        # 过滤单行以「风险提示：/后续可选建议：」开头的非阻塞附注
+        if re.match(r"^(?:[-*•>]\s*)?(?:\*\*)?(?:风险提示|注意事项|后续可选建议|可选建议|后续建议|避坑提醒|供参考)(?:\*\*)?[：:]", s):
+            continue
+        filtered_lines.append(s)
+
+    prose_lines = [ln for ln in filtered_lines if ln]
+    if not prose_lines:
+        return None
+
+    opening = " ".join(prose_lines[:2])
+    looks_fully_completed = bool(FULL_COMPLETION_OPENING_RE.search(opening))
+    full_filtered = "\n".join(prose_lines)
+
+    for ln in prose_lines:
+        if BLOCKED_LINE_NEGATION_RE.search(ln):
+            continue
+        # 2A. 明确硬卡死 / 无法继续推进 / 必须等待输入后才能继续
+        m_hard = SEMANTIC_HARD_STOP_RE.search(ln)
+        if m_hard:
+            # 若开头已宣布全线完工，仅当明确说「无法继续/才能继续/已卡死/缺关键信息」才穿透
+            if not looks_fully_completed or re.search(r"(?:无法继续|才能继续|已卡死|缺(?:少)?(?:关键|必要))", m_hard.group(0)):
+                return {
+                    "source": "semantic_blocked",
+                    "tag": "硬阻塞/无法继续",
+                    "excerpt": clean_digest(ln, max_chars=220),
+                }
+        # 2B. 明确索要凭据/密码/Token/验证码/扫码/KYC
+        m_cred = SEMANTIC_CREDENTIAL_ASK_RE.search(ln)
+        if m_cred:
+            if not looks_fully_completed or re.search(r"(?:才能继续|后继续|亟需|等待|请(?:您|老板|主人)(?:现在|先|尽快))", ln):
+                return {
+                    "source": "semantic_blocked",
+                    "tag": "需凭据/人工验证",
+                    "excerpt": clean_digest(ln, max_chars=220),
+                }
+        # 2C. 遇到 CAPTCHA / 人机验证 / 扫码登录 / 短信验证码 + 明确停顿/人工介入信号
+        if SEMANTIC_HUMAN_GATE_RE.search(ln) and SEMANTIC_HUMAN_GATE_STOP_SIGNAL_RE.search(full_filtered):
+            return {
+                "source": "semantic_blocked",
+                "tag": "人机验证/登录闸门",
+                "excerpt": clean_digest(ln, max_chars=220),
+            }
+        # 2D. 未全线完工时，明确请求老板/主控拍板或确认后才能继续
+        if not looks_fully_completed and SEMANTIC_DECISION_BLOCK_RE.search(ln):
+            return {
+                "source": "semantic_blocked",
+                "tag": "待确认/缺关键信息",
+                "excerpt": clean_digest(ln, max_chars=220),
+            }
+
+    return None
+
+
+def _parse_week_id(raw: Optional[str]) -> Tuple[Optional[int], Optional[int]]:
+    if not raw:
+        return None, None
+    m = WEEK_ID_RE.match(str(raw).strip())
+    if not m:
+        return None, None
+    return (int(m.group(1)) if m.group(1) else None), int(m.group(2))
+
+
+def _compute_objective_rate(obj: Dict[str, Any]) -> float:
+    if isinstance(obj.get("completion_rate"), (int, float)):
+        return max(0.0, min(100.0, float(obj["completion_rate"])))
+    krs = obj.get("key_results")
+    if isinstance(krs, list) and krs:
+        w_sum = 0.0
+        weighted = 0.0
+        for kr in krs:
+            if not isinstance(kr, dict):
+                continue
+            kw = float(kr.get("weight") or 0.0)
+            kr_rate = _compute_objective_rate(kr)
+            w_sum += kw
+            weighted += kw * kr_rate
+        if w_sum > 0:
+            return max(0.0, min(100.0, weighted / w_sum))
+    target = obj.get("target")
+    current = obj.get("current")
+    baseline = obj.get("baseline", 0.0)
+    if isinstance(target, (int, float)) and isinstance(current, (int, float)):
+        t_val = float(target)
+        c_val = float(current)
+        b_val = float(baseline) if isinstance(baseline, (int, float)) else 0.0
+        if t_val == b_val:
+            return 100.0 if c_val >= t_val else 0.0
+        ratio = (c_val - b_val) / (t_val - b_val)
+        return max(0.0, min(100.0, ratio * 100.0))
+    return 0.0
+
+
+def inspect_weekly_goal_state(workspace_root: Optional[str], now_ts: float) -> Dict[str, Any]:
+    """
+    零 Token 读取 <project_root>/ops/ceo/weekly-state.json，判定：
+    1. 是否属于当前自然周且已确认有效目标（goals/objectives 非空）；
+    2. 加权总完成率是否 < 100%；
+    3. 提取未达标目标清单供自推进续力参考。
+    """
+    canon = canonical_project_root(workspace_root)
+    if not canon:
+        return {"eligible": False, "reason": "no_workspace_root"}
+    state_file = Path(canon) / "ops" / "ceo" / "weekly-state.json"
+    if not state_file.is_file():
+        return {"eligible": False, "reason": "missing_weekly_state"}
+    try:
+        doc = json.loads(state_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {"eligible": False, "reason": "invalid_weekly_state_json"}
+    if not isinstance(doc, dict):
+        return {"eligible": False, "reason": "invalid_weekly_state_root"}
+
+    if doc.get("goals_confirmed") is False:
+        return {"eligible": False, "reason": "unconfirmed_goals"}
+    goal_status = str(doc.get("goal_status") or (doc.get("summary") or {}).get("goal_status") or "").strip()
+    if goal_status in ("missing_state_file", "empty_goals", "stale_week", "unconfirmed_goals", "pending_confirmation"):
+        return {"eligible": False, "reason": f"goal_status_{goal_status}"}
+
+    objectives = doc.get("objectives")
+    if objectives is None:
+        objectives = doc.get("goals")
+    if not isinstance(objectives, list) or len(objectives) == 0:
+        return {"eligible": False, "reason": "empty_goals"}
+
+    now_local = dt.datetime.fromtimestamp(now_ts).astimezone()
+    as_of_date = now_local.date()
+    iso_year, iso_week, _ = as_of_date.isocalendar()
+    current_iso_week = f"{iso_year}-W{iso_week:02d}"
+
+    state_week_id = str(doc.get("week_id") or "").strip()
+    sy, sw = _parse_week_id(state_week_id)
+    if not state_week_id or sw is None:
+        return {"eligible": False, "reason": "missing_week_id"}
+    if sy is not None and (sy, sw) != (iso_year, iso_week):
+        return {"eligible": False, "reason": f"week_mismatch:{state_week_id}!={current_iso_week}"}
+    if sy is None and sw != iso_week:
+        return {"eligible": False, "reason": f"week_mismatch:{state_week_id}!={current_iso_week}"}
+
+    end_str = str(doc.get("end_date") or "").strip()
+    if end_str:
+        try:
+            if as_of_date > dt.date.fromisoformat(end_str):
+                return {"eligible": False, "reason": f"past_end_date:{end_str}"}
+        except ValueError:
+            pass
+    start_str = str(doc.get("start_date") or "").strip()
+    if start_str:
+        try:
+            if as_of_date < dt.date.fromisoformat(start_str):
+                return {"eligible": False, "reason": f"before_start_date:{start_str}"}
+        except ValueError:
+            pass
+
+    summary = doc.get("summary") if isinstance(doc.get("summary"), dict) else {}
+    raw_rate = summary.get("weighted_completion_rate")
+    if isinstance(raw_rate, (int, float)):
+        weighted_rate = float(raw_rate)
+    else:
+        w_sum = 0.0
+        weighted = 0.0
+        for obj in objectives:
+            if not isinstance(obj, dict):
+                continue
+            w = float(obj.get("weight") or 0.0)
+            r = _compute_objective_rate(obj)
+            w_sum += w
+            weighted += w * r
+        if w_sum > 0:
+            weighted_rate = weighted / w_sum
+        else:
+            rates = [_compute_objective_rate(o) for o in objectives if isinstance(o, dict)]
+            weighted_rate = sum(rates) / len(rates) if rates else 0.0
+
+    weighted_rate = round(max(0.0, weighted_rate), 2)
+    if weighted_rate >= 99.999:
+        return {"eligible": False, "reason": "goal_completed_100pct", "week_id": state_week_id, "rate": weighted_rate}
+
+    unfinished: List[Dict[str, Any]] = []
+    for obj in objectives:
+        if not isinstance(obj, dict):
+            continue
+        r = round(_compute_objective_rate(obj), 1)
+        if r < 99.95:
+            unfinished.append(
+                {
+                    "id": str(obj.get("id") or ""),
+                    "title": str(obj.get("title") or obj.get("name") or "未命名目标")[:60],
+                    "rate": r,
+                    "weight": float(obj.get("weight") or 0.0),
+                }
+            )
+    unfinished.sort(key=lambda x: (-x["weight"], x["rate"]))
+    stagnation_tripped = summary.get("stagnation_breakers_tripped") or []
+    return {
+        "eligible": True,
+        "week_id": state_week_id,
+        "rate": weighted_rate,
+        "unfinished_goals": unfinished[:3],
+        "stagnation_tripped_count": len(stagnation_tripped) if isinstance(stagnation_tripped, list) else 0,
+    }
 
 
 def format_iso_local(ts: float) -> str:
@@ -436,7 +809,8 @@ def classify_error_item(run_status: str, error_item_payload: Optional[Dict[str, 
     lower_msg = msg.lower()
     lower_title = title.lower()
 
-    if retryable_flag is False or f_class == "usage_limit" or any(p in lower_msg for p in FATAL_PATTERNS):
+    # 1. 明确不可自动重试错误（地域限制、模型/参数非法、配额耗尽、鉴权失败）优先判 fatal
+    if f_class == "usage_limit" or any(p in lower_msg for p in FATAL_PATTERNS):
         if "location is not supported" in lower_msg:
             diag = "代理/网络出口地区不受上游 API 支持（重试必败，请切换合规代理节点）"
         elif "did not accept the model" in lower_msg or "invalid argument" in lower_msg:
@@ -455,14 +829,17 @@ def classify_error_item(run_status: str, error_item_payload: Optional[Dict[str, 
             "diagnosis": diag,
         }
 
+    # 2. 传输层/网络断连/15m 静默/冷启动握手失败（即使 provider 侧标记 retryable=false 仍可由上层受控续跑 1 次）
     if (
-        code == "STREAM_IDLE_TIMEOUT"
-        or retryable_flag is True
+        code in TRANSIENT_CODES
+        or f_class == "transport_error"
         or any(p in lower_msg for p in TRANSIENT_PATTERNS)
         or "session failed to open" in lower_title
     ):
         if code == "STREAM_IDLE_TIMEOUT" or "timed out" in lower_msg or "15 minutes" in lower_msg:
             diag = "长轮次上游 SSE 断流满 15 分钟触发 T3 保护断开（瞬态超时，适合自动续跑）"
+        elif code == "NETWORK_ERROR" or f_class == "transport_error" or "network issue" in lower_msg:
+            diag = "上游网络连接瞬态中断（transport_error/NETWORK_ERROR，允许冷却后受控单次续跑）"
         elif "session failed to open" in lower_title or "could not start this turn" in lower_msg:
             diag = "Provider 会话握手/冷启动瞬态失败（适合冷却后重试 1 次）"
         else:
@@ -475,6 +852,28 @@ def classify_error_item(run_status: str, error_item_payload: Optional[Dict[str, 
             "title": title,
             "message": msg,
             "diagnosis": diag,
+        }
+
+    if retryable_flag is False:
+        return {
+            "category": "fatal",
+            "code": code or "NON_RETRYABLE",
+            "failure_class": f_class,
+            "retryable_flag": False,
+            "title": title,
+            "message": msg,
+            "diagnosis": "上游标记为不可自动重试错误，需人工介入排查",
+        }
+
+    if retryable_flag is True:
+        return {
+            "category": "transient",
+            "code": code or "TRANSIENT_PROVIDER_ERROR",
+            "failure_class": f_class,
+            "retryable_flag": True,
+            "title": title,
+            "message": msg,
+            "diagnosis": "Provider 标记为可重试错误（允许受控单次续跑）",
         }
 
     return {
@@ -588,7 +987,8 @@ class Notifier:
             method="POST",
             headers={
                 "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": "t3-watchdog/1.0",
+                "User-Agent": "t3-watchdog/1.1",
+                "Connection": "close",
                 "x-t3-watchdog-sig": sig,
             },
         )
@@ -681,10 +1081,13 @@ class T3WatchdogEngine:
             "version": 1,
             "last_sequence": None,
             "processed_runs": {},          # "{run_id}:{status}" -> epoch
+            "processed_blocked_events": {},# dedupe_key -> epoch (runtime_request / waitingForInput / blocked)
             "thread_retry_state": {},      # thread_id -> {consecutive_failures, retry_timestamps, pending_heal_note}
             "pending_retries": {},         # thread_id -> {due_at, run_id, ordinal, project_id, ...}
             "project_buckets": {},         # project_id -> {first_at, last_at, ceo_thread_id, project_title, items: [], failures: []}
             "project_relays": {},          # project_id -> {count, window_started_at}
+            "pending_propulsion": {},      # project_id -> {due_at, project_title, workspace_root, ceo_thread_id, ...}
+            "project_propulsion": {},      # project_id -> {last_propulsion_at, daily_date, daily_count, consecutive_count, no_progress_streak, last_rate, last_link_urls, breaker_tripped_until}
             "recent_failures": [],         # [{ts, thread_id, project_title, thread_title, code, message}]
             "global_outage_until": 0.0,
             "last_global_alert_at": 0.0,
@@ -693,6 +1096,9 @@ class T3WatchdogEngine:
                 "events_scanned": 0,
                 "auto_retries_sent": 0,
                 "fatal_alerts_sent": 0,
+                "blocked_escalations_sent": 0,
+                "goal_propulsions_sent": 0,
+                "propulsion_breakers_tripped": 0,
                 "ceo_briefs_sent": 0,
                 "global_outages_tripped": 0,
                 "silent_completions_recorded": 0,
@@ -726,6 +1132,10 @@ class T3WatchdogEngine:
         if len(pr) > 2000:
             items = sorted(pr.items(), key=lambda kv: kv[1], reverse=True)[:1200]
             self.state["processed_runs"] = dict(items)
+        pb = self.state.get("processed_blocked_events") or {}
+        if len(pb) > 1000:
+            items = sorted(pb.items(), key=lambda kv: kv[1], reverse=True)[:600]
+            self.state["processed_blocked_events"] = dict(items)
         win = float(self.config["global_outage_window_seconds"])
         self.state["recent_failures"] = [
             x for x in self.state["recent_failures"] if now - float(x.get("ts", 0)) <= max(win * 2, 900)
@@ -1064,14 +1474,24 @@ class T3WatchdogEngine:
                     self._handle_run_created(conn, thread_id, payload)
                 elif ev_type == "run.updated":
                     status = str(payload.get("status") or "")
-                    if status in ("failed", "interrupted", "completed"):
-                        self._handle_run_terminal(conn, thread_id, status, payload)
+                    waiting_for_input = bool(
+                        payload.get("waitingForInput")
+                        or payload.get("waiting_for_input")
+                        or status in ("waiting", "waiting_for_input")
+                    )
+                    if status in ("failed", "interrupted", "completed", "waiting", "waiting_for_input") or waiting_for_input:
+                        self._handle_run_terminal(conn, thread_id, status, payload, waiting_for_input=waiting_for_input)
 
             self.state["last_sequence"] = last_seq
 
-            # 推进到期动作：自动续跑冷却队列、项目 P1 汇流桶、离线重试队列
+            # 实时扫描原生 waitingForInput（pending runtime_requests / user_input_request / secret_request）
+            if self.config.get("blocked_escalation_enabled", True):
+                self._scan_pending_input_requests(conn)
+
+            # 推进到期动作：自动续跑冷却队列、项目 P1 汇流桶、目标驱动自推进队列、离线重试队列
             self._process_due_retries(conn)
             self._process_project_buckets(conn)
+            self._process_goal_propulsion(conn)
             self._process_webhook_retry_queue(conn)
 
         self.save_state()
@@ -1209,14 +1629,269 @@ class T3WatchdogEngine:
                     tr_state.pop("pending_task_id", None)
                     tr_state.pop("pending_task_label", None)
 
-        # 若是主人亲自发消息，重置该项目连续自动接力计数
+        # 若是主人亲自发消息，重置该项目连续自动接力计数与目标自推进无进展熔断
         if umid and not umid.startswith(("message:mcp:", "scheduled-task-message:", "message:thread:")):
             trow = conn.execute(
                 "SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id = ?",
                 (thread_id,),
             ).fetchone()
             if trow and trow["project_id"]:
-                self.state["project_relays"].pop(str(trow["project_id"]), None)
+                pid_str = str(trow["project_id"])
+                self.state["project_relays"].pop(pid_str, None)
+                pstate = self.state["project_propulsion"].get(pid_str)
+                if isinstance(pstate, dict):
+                    pstate["consecutive_count"] = 0
+                    pstate["no_progress_streak"] = 0
+                    pstate["breaker_tripped_until"] = 0.0
+
+    def _extract_request_detail(self, payload_obj: Any, fallback_kind: str) -> str:
+        if isinstance(payload_obj, dict):
+            for key in ("question", "prompt", "title", "label", "reason", "description", "message"):
+                val = payload_obj.get(key)
+                if isinstance(val, str) and val.strip():
+                    return clean_digest(val, max_chars=220)
+            qs = payload_obj.get("questions")
+            if isinstance(qs, list) and qs:
+                first_q = qs[0]
+                if isinstance(first_q, dict) and first_q.get("question"):
+                    return clean_digest(str(first_q["question"]), max_chars=220)
+        kind_map = {
+            "user_input": "子容器调用了交互问询，等待选择/答复后才能继续",
+            "user_input_request": "子容器调用了交互问询，等待选择/答复后才能继续",
+            "secret": "子容器请求敏感凭据/密码/Token，等待人工输入后才能继续",
+            "secret_request": "子容器请求敏感凭据/密码/Token，等待人工输入后才能继续",
+            "approval": "子容器等待敏感操作审批确认后才能继续",
+            "approval_request": "子容器等待敏感操作审批确认后才能继续",
+        }
+        return kind_map.get(fallback_kind, "子容器当前处于等待输入态（waitingForInput），请主控介入核查并转达")
+
+    def _scan_pending_input_requests(self, conn: sqlite3.Connection) -> None:
+        """零 Token 扫描 T3 原生 pending runtime_requests 与 user_input/secret/approval 阻塞项。"""
+        tables = {
+            r["name"]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        pending_hits: List[Tuple[str, str, str, str]] = []  # (dedupe_key, thread_id, kind, detail)
+
+        if "orchestration_v2_projection_runtime_requests" in tables:
+            rr_rows = conn.execute(
+                """
+                SELECT runtime_request_id, thread_id, kind, payload_json
+                FROM orchestration_v2_projection_runtime_requests
+                WHERE resolved_at IS NULL
+                  AND status IN ('pending', 'open', 'waiting', 'requested')
+                """
+            ).fetchall()
+            for r in rr_rows:
+                rr_id = str(r["runtime_request_id"])
+                tid = str(r["thread_id"] or "")
+                kind = str(r["kind"] or "user_input")
+                pobj = None
+                try:
+                    pobj = json.loads(r["payload_json"]) if r["payload_json"] else None
+                except Exception:
+                    pass
+                pending_hits.append((f"rtreq:{rr_id}", tid, kind, self._extract_request_detail(pobj, kind)))
+
+        if "orchestration_v2_projection_turn_items" in tables:
+            ti_rows = conn.execute(
+                """
+                SELECT turn_item_id, thread_id, type, payload_json
+                FROM orchestration_v2_projection_turn_items
+                WHERE type IN ('user_input_request', 'secret_request', 'approval_request')
+                  AND status IN ('pending', 'running', 'waiting', 'in_progress', 'requested')
+                """
+            ).fetchall()
+            for r in ti_rows:
+                ti_id = str(r["turn_item_id"])
+                tid = str(r["thread_id"] or "")
+                kind = str(r["type"] or "user_input_request")
+                pobj = None
+                try:
+                    pobj = json.loads(r["payload_json"]) if r["payload_json"] else None
+                except Exception:
+                    pass
+                pending_hits.append((f"titem:{ti_id}", tid, kind, self._extract_request_detail(pobj, kind)))
+
+        if not pending_hits:
+            return
+
+        seen_threads_this_pass: set = set()
+        for dedupe_key, tid, kind, detail in pending_hits:
+            if not tid or (self.hub_thread_id and tid == self.hub_thread_id):
+                continue
+            if dedupe_key in self.state["processed_blocked_events"]:
+                continue
+            if tid in seen_threads_this_pass:
+                self.state["processed_blocked_events"][dedupe_key] = self.now_fn()
+                continue
+
+            trow = conn.execute(
+                """
+                SELECT t.thread_id, t.project_id, t.title AS thread_title, t.deleted_at, t.archived_at,
+                       p.title AS project_title, p.workspace_root
+                FROM orchestration_v2_projection_threads t
+                LEFT JOIN projection_projects p ON p.project_id = t.project_id
+                WHERE t.thread_id = ?
+                """,
+                (tid,),
+            ).fetchone()
+            if not trow or trow["deleted_at"] is not None or trow["archived_at"] is not None:
+                self.state["processed_blocked_events"][dedupe_key] = self.now_fn()
+                continue
+
+            ttitle = str(trow["thread_title"] or tid)
+            if "全局异常与回执收发秘书" in ttitle or is_ceo_title(ttitle):
+                self.state["processed_blocked_events"][dedupe_key] = self.now_fn()
+                continue
+
+            pid = str(trow["project_id"] or "")
+            ptitle = str(trow["project_title"] or "未命名项目")
+            ws_root = str(trow["workspace_root"]) if trow["workspace_root"] else None
+            ceo_info = self._resolve_ceo_thread(conn, pid, ws_root) if pid else None
+            if not ceo_info or ceo_info[0] == tid:
+                self.state["processed_blocked_events"][dedupe_key] = self.now_fn()
+                continue
+
+            self.state["processed_blocked_events"][dedupe_key] = self.now_fn()
+            seen_threads_this_pass.add(tid)
+            self._escalate_blocked_to_ceo(
+                thread_id=tid,
+                thread_title=ttitle,
+                project_id=pid,
+                project_title=ptitle,
+                ceo_info=ceo_info,
+                task_label=None,
+                blocked_source="waiting_for_input",
+                blocked_tag=f"原生等待输入 ({kind})",
+                excerpt=detail,
+                dedupe_seed=dedupe_key,
+            )
+
+    def _ceo_already_notified_by_subagent(
+        self,
+        conn: sqlite3.Connection,
+        ceo_thread_id: str,
+        worker_thread_id: str,
+        worker_title: str,
+        started_ts: Optional[float],
+    ) -> bool:
+        """检查子容器是否已在本轮内主动通过 t3_thread_send 向 CEO 发送了阻塞上报，避免重复唤醒。"""
+        if not ceo_thread_id:
+            return False
+        since_ts = (started_ts - 5.0) if started_ts else (self.now_fn() - 180.0)
+        rows = conn.execute(
+            """
+            SELECT message_id, payload_json
+            FROM orchestration_v2_projection_messages
+            WHERE thread_id = ? AND role = 'user' AND message_id LIKE 'message:mcp:%'
+            ORDER BY rowid DESC LIMIT 6
+            """,
+            (ceo_thread_id,),
+        ).fetchall()
+        for r in rows:
+            try:
+                p = json.loads(r["payload_json"])
+            except Exception:
+                continue
+            created_ts = parse_iso_ts(p.get("createdAt") or p.get("updatedAt"))
+            if created_ts is not None and created_ts < since_ts:
+                continue
+            txt = str(p.get("text") or "")
+            mentions_worker = (worker_thread_id in txt) or (worker_title and worker_title in txt)
+            has_block_kw = any(k in txt for k in ("阻塞上报", "需主控介入", "BLOCKED_NEED_CEO", "NEEDS_INFO"))
+            if mentions_worker and has_block_kw:
+                return True
+        return False
+
+    def _escalate_blocked_to_ceo(
+        self,
+        thread_id: str,
+        thread_title: str,
+        project_id: str,
+        project_title: str,
+        ceo_info: Tuple[str, str],
+        task_label: Optional[str],
+        blocked_source: str,
+        blocked_tag: str,
+        excerpt: str,
+        dedupe_seed: str,
+    ) -> None:
+        """
+        最高优先级阻塞/缺信息秒级穿透闸：
+        无条件绕过单棒静默过滤、proactive_enabled=false、90s 栅栏与接力上限，立即唤醒本项目 CEO。
+        """
+        ceo_tid, ceo_title = ceo_info
+        link = self.thread_link(thread_title, thread_id)
+        t_tag = f"（`{task_label}`）" if task_label else ""
+        batch_id = "blocked-" + hashlib.sha1(f"{thread_id}:{dedupe_seed}".encode("utf-8")).hexdigest()[:16]
+
+        brief_md = "\n".join(
+            [
+                f"🚨【子容器阻塞/缺信息秒级穿透上报】（项目：`{project_title}`｜来源：`{blocked_tag}`）",
+                "",
+                f"- **卡住的执行容器**：{link}{t_tag}",
+                f"- **卡点 / 所需信息摘要**：{excerpt}",
+                "",
+                "> **CEO 单口处置指引（老板只看你，不看子会话）**：",
+                "> 1. 请先按自主决策铁律判断是否可自行解阻（查已有配置/换零成本合规替代路径直接推进）；",
+                "> 2. 确需老板提供信息/凭据/扫码/接码或拍板时，请立刻用最精炼 1–3 行直接向老板转达精确断点与最小化诉求；",
+                "> 3. 拿到老板回复后，请第一时间原样续传上述子容器继续推进。",
+            ]
+        )
+
+        payload_obj = {
+            "project_id": project_id,
+            "project_title": project_title,
+            "ceo_thread_id": ceo_tid,
+            "brief_request_id": batch_id,
+            "trigger_reason": "blocked_escalation",
+            "priority": "high",
+            "blocked_source": blocked_source,
+            "blocked_thread_id": thread_id,
+            "brief_markdown": brief_md,
+        }
+        ok, detail = self.notifier.post_webhook(
+            action="deliver_brief",
+            batch_id=batch_id,
+            coalesce_key=f"blocked:{thread_id}",
+            payload_obj=payload_obj,
+        )
+        if self.config.get("notify_macos_on_fatal", True):
+            self.notifier.send_macos(
+                title=f"🚧 T3 子容器阻塞需介入：{project_title}",
+                subtitle=f"{thread_title} · {blocked_tag}",
+                message=excerpt[:120],
+                sound=True,
+            )
+
+        if ok:
+            self.state["stats"]["blocked_escalations_sent"] = int(
+                self.state["stats"].get("blocked_escalations_sent") or 0
+            ) + 1
+            self.state["stats"]["ceo_briefs_sent"] = int(self.state["stats"].get("ceo_briefs_sent") or 0) + 1
+            self.append_ledger(
+                {
+                    "lane": "P0_blocked_escalated",
+                    "project": project_title,
+                    "ceo_thread_id": ceo_tid,
+                    "thread_id": thread_id,
+                    "thread_title": thread_title,
+                    "blocked_source": blocked_source,
+                    "blocked_tag": blocked_tag,
+                    "batch_id": batch_id,
+                }
+            )
+            self.logger.info("🚨 阻塞穿透已秒级唤醒 [%s] CEO (%s): %s [%s]", project_title, ceo_title, thread_title, blocked_tag)
+        else:
+            self.logger.warning("阻塞穿透 Webhook 投递暂败 (%s)，转入高优离线重试队列", detail)
+            self._enqueue_webhook_retry(
+                "deliver_brief",
+                batch_id,
+                f"blocked:{thread_id}",
+                payload_obj,
+                ttl_sec=int(self.config.get("offline_retry_ttl_brief_seconds", 7200)),
+            )
 
     def _handle_run_terminal(
         self,
@@ -1224,11 +1899,13 @@ class T3WatchdogEngine:
         thread_id: str,
         status: str,
         run_payload: Dict[str, Any],
+        waiting_for_input: bool = False,
     ) -> None:
         run_id = str(run_payload.get("id") or "")
         if not run_id:
             return
-        dedupe_key = f"{run_id}:{status}"
+        dedupe_suffix = "waiting_input" if (waiting_for_input and status not in ("completed", "failed", "interrupted")) else status
+        dedupe_key = f"{run_id}:{dedupe_suffix}"
         if dedupe_key in self.state["processed_runs"]:
             return
         self.state["processed_runs"][dedupe_key] = self.now_fn()
@@ -1263,6 +1940,34 @@ class T3WatchdogEngine:
         ceo_info = self._resolve_ceo_thread(conn, project_id, workspace_root) if project_id else None
         origin, task_label, pure_task_id, is_relay = self._inspect_run_origin(conn, thread_id, run_ordinal, umid)
 
+        # 原生 waitingForInput / waiting 状态：直接走最高优阻塞穿透闸
+        if waiting_for_input and not is_ceo and ceo_info and ceo_info[0] != thread_id:
+            if self.config.get("blocked_escalation_enabled", True):
+                msg_row = conn.execute(
+                    """
+                    SELECT json_extract(payload_json, '$.text') AS txt
+                    FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ? AND run_id = ? AND type = 'assistant_message'
+                    ORDER BY ordinal DESC LIMIT 1
+                    """,
+                    (thread_id, run_id),
+                ).fetchone()
+                raw_txt = msg_row["txt"] if msg_row else None
+                excerpt = extract_deliverable_summary(raw_txt, max_chars=220) if raw_txt else "子容器处于 waitingForInput 等待输入状态，请介入核查并转达老板。"
+                self._escalate_blocked_to_ceo(
+                    thread_id=thread_id,
+                    thread_title=thread_title,
+                    project_id=project_id,
+                    project_title=project_title,
+                    ceo_info=ceo_info,
+                    task_label=task_label,
+                    blocked_source="waiting_for_input",
+                    blocked_tag="waitingForInput",
+                    excerpt=excerpt,
+                    dedupe_seed=f"waitrun:{run_id}",
+                )
+            return
+
         if status == "completed":
             self._on_run_completed(
                 conn=conn,
@@ -1273,6 +1978,7 @@ class T3WatchdogEngine:
                 workspace_root=workspace_root,
                 run_id=run_id,
                 run_ordinal=run_ordinal,
+                started_ts=started_ts,
                 completed_ts=completed_ts,
                 duration_sec=duration_sec,
                 is_ceo=is_ceo,
@@ -1282,7 +1988,7 @@ class T3WatchdogEngine:
                 pure_task_id=pure_task_id,
                 is_relay=is_relay,
             )
-        else:
+        elif status in ("failed", "interrupted"):
             self._on_run_failed_or_interrupted(
                 conn=conn,
                 thread_id=thread_id,
@@ -1292,6 +1998,7 @@ class T3WatchdogEngine:
                 workspace_root=workspace_root,
                 run_id=run_id,
                 run_ordinal=run_ordinal,
+                started_ts=started_ts,
                 status=status,
                 duration_sec=duration_sec,
                 is_ceo=is_ceo,
@@ -1312,6 +2019,7 @@ class T3WatchdogEngine:
         workspace_root: Optional[str],
         run_id: str,
         run_ordinal: int,
+        started_ts: Optional[float],
         completed_ts: float,
         duration_sec: Optional[float],
         is_ceo: bool,
@@ -1349,8 +2057,45 @@ class T3WatchdogEngine:
         raw_assistant_text = msg_row["txt"] if msg_row else None
         digest = clean_digest(raw_assistant_text)
 
-        # 1. 任何非主控执行容器正常完工（无论 terminal 还是 relay），零 Token 静默落盘 ~/.t3/recent-deliverables.json
         is_execution_container = not is_ceo and (ceo_info is None or ceo_info[0] != thread_id)
+
+        # 0. 最高优先级：阻塞/缺信息秒级穿透闸（绕过一切静默过滤与 proactive_enabled=false）
+        if (
+            self.config.get("blocked_escalation_enabled", True)
+            and is_execution_container
+            and ceo_info is not None
+        ):
+            blocked = detect_blocked_reply(raw_assistant_text)
+            if blocked:
+                if self._ceo_already_notified_by_subagent(conn, ceo_info[0], thread_id, thread_title, started_ts):
+                    self.append_ledger(
+                        {
+                            "lane": "P2_blocked_already_reported",
+                            "project": project_title,
+                            "thread_id": thread_id,
+                            "thread_title": thread_title,
+                            "run_id": run_id,
+                            "blocked_source": blocked["source"],
+                        }
+                    )
+                    self.logger.info("子容器本轮已自行向 CEO 发送阻塞上报，watchdog 去重跳过 [%s] %s", project_title, thread_title)
+                else:
+                    self._escalate_blocked_to_ceo(
+                        thread_id=thread_id,
+                        thread_title=thread_title,
+                        project_id=project_id,
+                        project_title=project_title,
+                        ceo_info=ceo_info,
+                        task_label=task_label,
+                        blocked_source=blocked["source"],
+                        blocked_tag=blocked["tag"],
+                        excerpt=blocked["excerpt"],
+                        dedupe_seed=f"run:{run_id}",
+                    )
+                return
+
+        # 1. 任何非主控执行容器正常完工（无论 terminal 还是 relay），零 Token 静默落盘 ~/.t3/recent-deliverables.json
+        deliv_links = extract_deliverable_links(raw_assistant_text)
         if is_execution_container and workspace_root:
             recorded = self._record_recent_deliverable(
                 workspace_root=workspace_root,
@@ -1388,9 +2133,23 @@ class T3WatchdogEngine:
                     "heal_note": heal_note,
                 }
             )
+            # 若非主控执行容器（如人工/定时续推）完工且项目开启主动推进，也允许排队检查目标自推进
+            if is_execution_container and ceo_info is not None and workspace_root and origin != "scheduled_task":
+                self._schedule_goal_propulsion_check(
+                    project_id=project_id,
+                    project_title=project_title,
+                    workspace_root=workspace_root,
+                    ceo_info=ceo_info,
+                    thread_id=thread_id,
+                    thread_title=thread_title,
+                    task_label=task_label,
+                    summary=extract_deliverable_summary(raw_assistant_text, max_chars=140),
+                    links=deliv_links,
+                )
             return
 
-        # 3. 静默过滤闸（Silence Filter Gate）：普通单棒（未显式声明 relay）默认静默收口，不唤醒主控 LLM
+        # 3. 静默过滤闸（Silence Filter Gate）：普通单棒（未显式声明 relay）默认静默收口，不唤醒主控复读；
+        #    同时排队零 Token 评估目标驱动事件自推进续力（仅在开启主动推进+周目标<100%+前线全空+过熔断时唤醒 CEO）
         if bool(self.config.get("relay_only_completion_wakeup", True)) and not is_relay:
             self.append_ledger(
                 {
@@ -1406,6 +2165,18 @@ class T3WatchdogEngine:
                 }
             )
             self.logger.info("静默过滤闸：单棒完工不唤醒主控，已零 Token 落盘交付 [%s] %s", project_title, thread_title)
+            if workspace_root:
+                self._schedule_goal_propulsion_check(
+                    project_id=project_id,
+                    project_title=project_title,
+                    workspace_root=workspace_root,
+                    ceo_info=ceo_info,
+                    thread_id=thread_id,
+                    thread_title=thread_title,
+                    task_label=task_label,
+                    summary=extract_deliverable_summary(raw_assistant_text, max_chars=140),
+                    links=deliv_links,
+                )
             return
 
         # 4. 项目主动推进总开关检查：proactive_enabled == false 时，非异常 relay 唤醒一并静默跳过
@@ -1494,6 +2265,306 @@ class T3WatchdogEngine:
         )
         self.logger.info("P1 显式接力入桶待汇流 [%s] %s (%s)", project_title, thread_title, task_label or f"ordinal:{run_ordinal}")
 
+    def _schedule_goal_propulsion_check(
+        self,
+        project_id: str,
+        project_title: str,
+        workspace_root: str,
+        ceo_info: Tuple[str, str],
+        thread_id: str,
+        thread_title: str,
+        task_label: Optional[str],
+        summary: str,
+        links: List[Dict[str, str]],
+    ) -> None:
+        if not self.config.get("goal_propulsion_enabled", True):
+            return
+        if project_id in set(self.config.get("no_goal_propulsion_project_ids") or []):
+            return
+        now = self.now_fn()
+        settle = max(0.0, float(self.config.get("goal_propulsion_settle_seconds", 30)))
+        self.state["pending_propulsion"][project_id] = {
+            "due_at": now + settle,
+            "project_id": project_id,
+            "project_title": project_title,
+            "workspace_root": workspace_root,
+            "ceo_thread_id": ceo_info[0],
+            "ceo_title": ceo_info[1],
+            "last_thread_id": thread_id,
+            "last_thread_title": thread_title,
+            "last_task_label": task_label,
+            "last_summary": summary,
+            "last_links": links,
+        }
+
+    def _process_goal_propulsion(self, conn: sqlite3.Connection) -> None:
+        """
+        目标驱动事件自推进续力引擎（严格 4 条件 + 4 重防风暴熔断）：
+        1. proactive_enabled == true；
+        2. 当前自然周存在未达标目标（weighted_completion_rate < 100%）；
+        3. 本项目前线已全空（无其他 running/queued 容器、无 pending_retries、无待发 bucket、CEO 空闲）；
+        4. 通过冷却窗（>=15m）、单日上限、连续上限与「连续 N 次无进展熔断换打法升级」。
+        """
+        if not self.config.get("goal_propulsion_enabled", True):
+            self.state["pending_propulsion"].clear()
+            return
+
+        now = self.now_fn()
+        in_global_outage = now < float(self.state.get("global_outage_until") or 0.0)
+        today_str = dt.datetime.fromtimestamp(now).astimezone().strftime("%Y-%m-%d")
+
+        for project_id in list(self.state["pending_propulsion"].keys()):
+            pending = self.state["pending_propulsion"][project_id]
+            if now < float(pending.get("due_at") or 0.0):
+                continue
+            self.state["pending_propulsion"].pop(project_id, None)
+
+            if in_global_outage:
+                continue
+
+            project_title = str(pending.get("project_title") or project_id)
+            workspace_root = pending.get("workspace_root")
+            ceo_tid = str(pending.get("ceo_thread_id") or "")
+
+            # 条件 1：项目主动推进开关必须为开启态
+            if not self.is_project_proactive_enabled(workspace_root):
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": "proactive_disabled",
+                        "project": project_title,
+                    }
+                )
+                continue
+
+            # 条件 2：当前自然周存在有效未达标目标（< 100%）
+            goal_info = inspect_weekly_goal_state(workspace_root, now)
+            if not goal_info.get("eligible"):
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": goal_info.get("reason", "goal_not_eligible"),
+                        "project": project_title,
+                    }
+                )
+                continue
+
+            # 条件 3：前线彻底空闲（无 running/queued 执行容器、CEO 空闲、无待重试或待汇流桶）
+            if project_id in self.state["project_buckets"]:
+                continue
+            if any(str(pr.get("project_id") or "") == project_id for pr in self.state["pending_retries"].values()):
+                continue
+            ceo_busy = conn.execute(
+                "SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ? AND status IN ('running', 'queued') LIMIT 1",
+                (ceo_tid,),
+            ).fetchone()
+            if ceo_busy:
+                continue
+            running_rows = conn.execute(
+                """
+                SELECT DISTINCT t.thread_id, t.title
+                FROM orchestration_v2_projection_runs r
+                JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+                WHERE t.project_id = ?
+                  AND t.deleted_at IS NULL AND t.archived_at IS NULL
+                  AND r.status IN ('running', 'queued')
+                  AND t.thread_id != ?
+                """,
+                (project_id, ceo_tid),
+            ).fetchall()
+            active_workers = [
+                r["thread_id"]
+                for r in running_rows
+                if str(r["thread_id"]) != (self.hub_thread_id or "") and not is_ceo_title(r["title"])
+            ]
+            if active_workers:
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": "frontline_still_running",
+                        "project": project_title,
+                        "active_workers": len(active_workers),
+                    }
+                )
+                continue
+
+            # 条件 4：严格防风暴熔断（冷却窗 + 单日上限 + 连续上限 + 连续无进展熔断升级）
+            pstate = self.state["project_propulsion"].setdefault(
+                project_id,
+                {
+                    "last_propulsion_at": 0.0,
+                    "daily_date": today_str,
+                    "daily_count": 0,
+                    "consecutive_count": 0,
+                    "no_progress_streak": 0,
+                    "last_rate": None,
+                    "last_link_urls": [],
+                    "breaker_tripped_until": 0.0,
+                },
+            )
+            if pstate.get("daily_date") != today_str:
+                pstate["daily_date"] = today_str
+                pstate["daily_count"] = 0
+
+            cur_rate = float(goal_info["rate"])
+            prev_rate = pstate.get("last_rate")
+            prev_links = set(pstate.get("last_link_urls") or [])
+            cur_links = {str(lk.get("url")) for lk in (pending.get("last_links") or []) if lk.get("url")}
+            rate_improved = prev_rate is not None and cur_rate > float(prev_rate) + 0.01
+            has_new_links = bool(cur_links - prev_links)
+
+            if rate_improved:
+                pstate["no_progress_streak"] = 0
+                pstate["consecutive_count"] = 0
+                pstate["breaker_tripped_until"] = 0.0
+
+            # 4a. 若无进展熔断期仍生效，严格禁止原地空转
+            if now < float(pstate.get("breaker_tripped_until") or 0.0):
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": "stagnation_breaker_active",
+                        "project": project_title,
+                        "rate": cur_rate,
+                    }
+                )
+                continue
+
+            # 4b. 冷却窗校验（默认 >= 15 分钟）
+            cooldown_sec = float(self.config.get("goal_propulsion_cooldown_seconds", 900))
+            last_prop_at = float(pstate.get("last_propulsion_at") or 0.0)
+            if last_prop_at > 0 and (now - last_prop_at) < cooldown_sec:
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": "cooldown_active",
+                        "project": project_title,
+                        "remaining_sec": round(cooldown_sec - (now - last_prop_at), 1),
+                    }
+                )
+                continue
+
+            # 4c. 单日/连续推进上限校验
+            daily_cap = int(self.config.get("goal_propulsion_daily_cap", 6))
+            consec_cap = int(self.config.get("goal_propulsion_consecutive_cap", 4))
+            if int(pstate.get("daily_count") or 0) >= daily_cap or int(pstate.get("consecutive_count") or 0) >= consec_cap:
+                self.append_ledger(
+                    {
+                        "lane": "P2_propulsion_skipped",
+                        "reason": "propulsion_cap_reached",
+                        "project": project_title,
+                        "daily_count": pstate.get("daily_count"),
+                        "consecutive_count": pstate.get("consecutive_count"),
+                    }
+                )
+                continue
+
+            # 4d. 连续无进展判定与熔断换打法升级
+            propulsion_mode = "auto_continue"
+            max_no_prog = int(self.config.get("goal_propulsion_max_no_progress_streak", 2))
+            if last_prop_at > 0 and not rate_improved and not has_new_links:
+                pstate["no_progress_streak"] = int(pstate.get("no_progress_streak") or 0) + 1
+            elif has_new_links:
+                pstate["no_progress_streak"] = 0
+
+            if int(pstate.get("no_progress_streak") or 0) >= max_no_prog:
+                propulsion_mode = "stagnation_pivot"
+                breaker_cd = float(self.config.get("goal_propulsion_breaker_cooldown_seconds", 21600))
+                pstate["breaker_tripped_until"] = now + breaker_cd
+                self.state["stats"]["propulsion_breakers_tripped"] = int(
+                    self.state["stats"].get("propulsion_breakers_tripped") or 0
+                ) + 1
+
+            # 组装轻量 goal_propulsion 信号唤醒 CEO
+            last_link = self.thread_link(
+                str(pending.get("last_thread_title") or pending.get("last_thread_id") or "执行容器"),
+                str(pending.get("last_thread_id") or ""),
+            )
+            t_tag = f"（`{pending['last_task_label']}`）" if pending.get("last_task_label") else ""
+            unfinished_lines = [
+                f"  - `{g['id']}` {g['title']}：当前 `{g['rate']}%`"
+                for g in (goal_info.get("unfinished_goals") or [])
+            ]
+            if propulsion_mode == "stagnation_pivot":
+                header = f"⚠️【目标自推进无进展熔断升级 · 请换打法破局】（项目：`{project_title}`｜`{goal_info['week_id']}` 完成率 `{cur_rate}%`）"
+                guidance = (
+                    "> **熔断提示**：连续 "
+                    f"`{pstate['no_progress_streak']}` 轮自推进后，本周目标完成率与有效交付链接均无实质增量；已自动熔断原地自推进 "
+                    f"`{int(float(self.config.get('goal_propulsion_breaker_cooldown_seconds', 21600)) // 3600)} 小时`。\n"
+                    "> 请 CEO 立即复盘根因并**更换高杠杆打法/渠道破局**，或判断若确已撞到外部硬卡死则一次性精炼请示老板（老板发言或目标进展提升后自动解除熔断）。"
+                )
+            else:
+                header = f"🚀【目标驱动自推进续力信号】（项目：`{project_title}`｜`{goal_info['week_id']}` 完成率 `{cur_rate}%`｜前线已空闲）"
+                guidance = (
+                    "> **静默自推进指引**：本项目已开启主动推进、本周目标未达 `100%` 且当前前线已无 `running` 执行容器。"
+                    "请遵循自主决策铁律，**静默决定并直接续派最高杠杆下一棒**（默认单棒 `terminal` 零回调），推进中间过程**无需向老板刷屏播报**。"
+                )
+
+            lines = [
+                header,
+                "",
+                f"- **刚收口容器**：{last_link}{t_tag}",
+                f"- **刚完结摘要**：{pending.get('last_summary') or '已完成本轮交付'}",
+                f"- **当前周目标进度**：`{goal_info['week_id']}` 加权完成率 **`{cur_rate}%`**（前线在跑：`0` 条）",
+            ]
+            if unfinished_lines:
+                lines.append("- **优先攻坚未达标目标**：")
+                lines.extend(unfinished_lines)
+            lines.extend(["", guidance])
+            brief_md = "\n".join(lines)
+
+            batch_id = "propel-" + hashlib.sha1(f"{project_id}:{int(now)}:{propulsion_mode}".encode("utf-8")).hexdigest()[:16]
+            payload_obj = {
+                "project_id": project_id,
+                "project_title": project_title,
+                "ceo_thread_id": ceo_tid,
+                "brief_request_id": batch_id,
+                "trigger_reason": "goal_propulsion",
+                "propulsion_mode": propulsion_mode,
+                "week_id": goal_info["week_id"],
+                "weighted_completion_rate": cur_rate,
+                "brief_markdown": brief_md,
+            }
+            ok, detail = self.notifier.post_webhook(
+                action="deliver_brief",
+                batch_id=batch_id,
+                coalesce_key=f"propel:{project_id}",
+                payload_obj=payload_obj,
+            )
+
+            pstate["last_propulsion_at"] = now
+            pstate["daily_count"] = int(pstate.get("daily_count") or 0) + 1
+            pstate["consecutive_count"] = int(pstate.get("consecutive_count") or 0) + 1
+            pstate["last_rate"] = cur_rate
+            pstate["last_link_urls"] = sorted(prev_links | cur_links)[-30:]
+
+            if ok:
+                self.state["stats"]["goal_propulsions_sent"] = int(
+                    self.state["stats"].get("goal_propulsions_sent") or 0
+                ) + 1
+                self.state["stats"]["ceo_briefs_sent"] = int(self.state["stats"].get("ceo_briefs_sent") or 0) + 1
+                self.append_ledger(
+                    {
+                        "lane": "P1_propulsion_breaker_escalated" if propulsion_mode == "stagnation_pivot" else "P1_goal_propulsion",
+                        "project": project_title,
+                        "ceo_thread_id": ceo_tid,
+                        "week_id": goal_info["week_id"],
+                        "rate": cur_rate,
+                        "propulsion_mode": propulsion_mode,
+                        "batch_id": batch_id,
+                    }
+                )
+                self.logger.info("🚀 目标驱动自推进已唤醒 [%s] CEO (%s, rate=%s%%)", project_title, propulsion_mode, cur_rate)
+            else:
+                self.logger.warning("目标驱动自推进 Webhook 投递暂败 (%s)，转入离线重试队列", detail)
+                self._enqueue_webhook_retry(
+                    "deliver_brief",
+                    batch_id,
+                    f"propel:{project_id}",
+                    payload_obj,
+                    ttl_sec=int(self.config.get("offline_retry_ttl_brief_seconds", 7200)),
+                )
+
     def _on_run_failed_or_interrupted(
         self,
         conn: sqlite3.Connection,
@@ -1504,6 +2575,7 @@ class T3WatchdogEngine:
         workspace_root: Optional[str],
         run_id: str,
         run_ordinal: int,
+        started_ts: Optional[float],
         status: str,
         duration_sec: Optional[float],
         is_ceo: bool,
@@ -1513,6 +2585,35 @@ class T3WatchdogEngine:
         pure_task_id: str = "",
         is_relay: bool = False,
     ) -> None:
+        # 即使 run 以 interrupted/failed 结束，若末条回复含显式阻塞标识，也立即穿透上报 CEO
+        is_execution_container = not is_ceo and (ceo_info is None or ceo_info[0] != thread_id)
+        if self.config.get("blocked_escalation_enabled", True) and is_execution_container and ceo_info is not None:
+            msg_row = conn.execute(
+                """
+                SELECT json_extract(payload_json, '$.text') AS txt
+                FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ? AND run_id = ? AND type = 'assistant_message'
+                ORDER BY ordinal DESC LIMIT 1
+                """,
+                (thread_id, run_id),
+            ).fetchone()
+            raw_txt = msg_row["txt"] if msg_row else None
+            blocked = detect_blocked_reply(raw_txt)
+            if blocked and blocked["source"] == "explicit_marker":
+                if not self._ceo_already_notified_by_subagent(conn, ceo_info[0], thread_id, thread_title, started_ts):
+                    self._escalate_blocked_to_ceo(
+                        thread_id=thread_id,
+                        thread_title=thread_title,
+                        project_id=project_id,
+                        project_title=project_title,
+                        ceo_info=ceo_info,
+                        task_label=task_label,
+                        blocked_source=blocked["source"],
+                        blocked_tag=blocked["tag"],
+                        excerpt=blocked["excerpt"],
+                        dedupe_seed=f"run:{run_id}",
+                    )
+                return
         err_row = conn.execute(
             """
             SELECT payload_json
@@ -1875,7 +2976,13 @@ class T3WatchdogEngine:
                 self.logger.info("已派发自动续跑 Webhook: [%s] %s (%s)", item["project_title"], item["thread_title"], batch_id)
             else:
                 self.logger.warning("自动续跑 Webhook 投递暂败 (%s)，转入离线重试队列", detail)
-                self._enqueue_webhook_retry("auto_retry", batch_id, f"retry:{tid}", payload_obj, ttl_sec=600)
+                self._enqueue_webhook_retry(
+                    "auto_retry",
+                    batch_id,
+                    f"retry:{tid}",
+                    payload_obj,
+                    ttl_sec=int(self.config.get("offline_retry_ttl_auto_retry_seconds", 3600)),
+                )
 
     def _process_project_buckets(self, conn: sqlite3.Connection) -> None:
         now = self.now_fn()
@@ -1996,7 +3103,7 @@ class T3WatchdogEngine:
                 continue
 
             # 4. 组装高密度《中间服务区 · 异常升级/显式接力简报》并派发
-            trigger_reason = "failure_escalation" if is_urgent else "explicit_relay"
+            trigger_reason = "error_exhausted" if is_urgent else "relay_complete"
             brief_md = self._render_ceo_brief(bucket, still_running, int(relay_info["count"]) + 1)
             raw_key = f"{project_id}:{int(bucket['first_at'])}:{len(bucket['items'])}:{len(bucket['failures'])}"
             batch_id = "brief-" + hashlib.sha1(raw_key.encode("utf-8")).hexdigest()[:16]
@@ -2028,14 +3135,21 @@ class T3WatchdogEngine:
                         "project": bucket["project_title"],
                         "ceo_thread_id": ceo_tid,
                         "batch_id": batch_id,
+                        "trigger_reason": trigger_reason,
                         "completed_count": len(bucket["items"]),
                         "failure_count": len(bucket["failures"]),
                     }
                 )
-                self.logger.info("已向 [%s] 主控呈报汇流简报 (%s)", bucket["project_title"], batch_id)
+                self.logger.info("已向 [%s] 主控呈报汇流简报 (%s, %s)", bucket["project_title"], batch_id, trigger_reason)
             else:
                 self.logger.warning("主控简报 Webhook 投递暂败 (%s)，转入离线重试队列", detail)
-                self._enqueue_webhook_retry("deliver_brief", batch_id, f"brief:{project_id}", payload_obj, ttl_sec=1200)
+                self._enqueue_webhook_retry(
+                    "deliver_brief",
+                    batch_id,
+                    f"brief:{project_id}",
+                    payload_obj,
+                    ttl_sec=int(self.config.get("offline_retry_ttl_brief_seconds", 7200)),
+                )
 
     def _render_ceo_brief(
         self,
@@ -2097,6 +3211,7 @@ class T3WatchdogEngine:
         now = self.now_fn()
         self.state["webhook_retry_queue"].append(
             {
+                "created_at": now,
                 "due_at": now + 15.0,
                 "attempts": 1,
                 "expires_at": now + float(ttl_sec),
@@ -2110,11 +3225,17 @@ class T3WatchdogEngine:
     def _process_webhook_retry_queue(self, conn: sqlite3.Connection) -> None:
         now = self.now_fn()
         remaining = []
+        backoff_schedule = (15.0, 45.0, 90.0, 180.0, 300.0, 600.0)
         for entry in self.state["webhook_retry_queue"]:
-            if now > float(entry["expires_at"]):
+            attempts = int(entry.get("attempts") or 1)
+            created_at = float(entry.get("created_at") or (float(entry["expires_at"]) - 1200.0))
+            expired = now > float(entry["expires_at"])
+            # 休眠唤醒宽限：若笔记本休眠导致一次重试都未跑过就越过 expires_at（且未超 6h），唤醒后给 1 次最后投递机会
+            post_sleep_grace = expired and attempts == 1 and (now - created_at) <= 21600.0
+            if expired and not post_sleep_grace:
                 self.logger.warning("离线 Webhook 超过有效期已丢弃: %s", entry["batch_id"])
                 continue
-            if now < float(entry["due_at"]):
+            if not post_sleep_grace and now < float(entry["due_at"]):
                 remaining.append(entry)
                 continue
 
@@ -2135,10 +3256,10 @@ class T3WatchdogEngine:
                 payload_obj=entry["payload_obj"],
             )
             if ok:
-                self.logger.info("离线队列重投 Webhook 成功: %s", entry["batch_id"])
-            elif int(entry["attempts"]) < 3:
-                entry["attempts"] = int(entry["attempts"]) + 1
-                entry["due_at"] = now + (45.0 if entry["attempts"] == 2 else 120.0)
+                self.logger.info("离线队列重投 Webhook 成功: %s%s", entry["batch_id"], " (休眠唤醒宽限)" if post_sleep_grace else "")
+            elif not post_sleep_grace and attempts < len(backoff_schedule):
+                entry["attempts"] = attempts + 1
+                entry["due_at"] = now + backoff_schedule[min(attempts, len(backoff_schedule) - 1)]
                 remaining.append(entry)
         self.state["webhook_retry_queue"] = remaining
 
@@ -2158,6 +3279,9 @@ class T3WatchdogEngine:
             wait = min(15.0, quiet_sec) if bucket.get("urgent") else quiet_sec
             due = float(bucket.get("next_check_at") or (float(bucket["last_at"]) + wait))
             deadlines.append(due)
+
+        for prop in (self.state.get("pending_propulsion") or {}).values():
+            deadlines.append(float(prop["due_at"]))
 
         for entry in self.state["webhook_retry_queue"]:
             deadlines.append(float(entry["due_at"]))
@@ -2324,9 +3448,12 @@ def main() -> int:
             "auto_retry_enabled": engine.config.get("auto_retry_enabled"),
             "completion_staging_enabled": engine.config.get("completion_staging_enabled"),
             "relay_only_completion_wakeup": engine.config.get("relay_only_completion_wakeup"),
+            "blocked_escalation_enabled": engine.config.get("blocked_escalation_enabled"),
+            "goal_propulsion_enabled": engine.config.get("goal_propulsion_enabled"),
             "deliverables_path": str(engine.deliverables_path),
             "proactive_controls_path": str(engine.proactive_controls_path),
             "pending_retries_count": len(engine.state.get("pending_retries") or {}),
+            "pending_propulsion_count": len(engine.state.get("pending_propulsion") or {}),
             "active_project_buckets": {
                 k: {
                     "project_title": v.get("project_title"),

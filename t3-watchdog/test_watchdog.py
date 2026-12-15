@@ -12,6 +12,7 @@ test_watchdog.py — t3-watchdog 全链路单元测试与防风暴熔断回归�
 """
 
 import contextlib
+import datetime as dt
 import json
 import os
 import sqlite3
@@ -24,9 +25,12 @@ from t3_watchdog import (
     Notifier,
     T3WatchdogEngine,
     canonical_project_root,
+    classify_error_item,
+    detect_blocked_reply,
     extract_deliverable_links,
     extract_deliverable_summary,
     has_explicit_relay_marker,
+    inspect_weekly_goal_state,
 )
 
 
@@ -143,6 +147,17 @@ class WatchdogTestFixture:
                 title TEXT NOT NULL,
                 thread_id TEXT
             );
+            CREATE TABLE orchestration_v2_projection_runtime_requests (
+                runtime_request_id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                node_id TEXT,
+                provider_turn_id TEXT,
+                kind TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT,
+                payload_json TEXT NOT NULL
+            );
             """
         )
         conn.commit()
@@ -175,6 +190,7 @@ class WatchdogTestFixture:
         error_title: str = "Provider error",
         duration_sec: int = 1200,
         completed_at: Optional[str] = None,
+        waiting_for_input: bool = False,
     ) -> str:
         run_id = f"run:{tid}:{ordinal}"
         if origin == "mcp":
@@ -191,8 +207,8 @@ class WatchdogTestFixture:
             created_by = "agent"
 
         req_at = "2026-12-14T05:25:50Z"
-        comp_at = (completed_at or "2026-12-14T05:45:50Z") if status != "running" else None
-        run_payload = {
+        comp_at = (completed_at or "2026-12-14T05:45:50Z") if status not in ("running", "waiting") else None
+        run_payload: Dict[str, Any] = {
             "id": run_id,
             "threadId": tid,
             "ordinal": ordinal,
@@ -202,6 +218,8 @@ class WatchdogTestFixture:
             "startedAt": req_at,
             "completedAt": comp_at,
         }
+        if waiting_for_input:
+            run_payload["waitingForInput"] = True
 
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
@@ -245,7 +263,7 @@ class WatchdogTestFixture:
                     ),
                 )
 
-            ev_type = "run.created" if status == "running" else "run.updated"
+            ev_type = "run.created" if (status == "running" and not waiting_for_input) else "run.updated"
             self.seq += 1
             conn.execute(
                 "INSERT INTO orchestration_events (event_id, stream_id, event_type, occurred_at, payload_json) VALUES (?, ?, ?, ?, ?)",
@@ -352,7 +370,7 @@ class TestT3Watchdog(unittest.TestCase):
         wh2 = self.notifier.webhook_calls[1]
         self.assertEqual(wh2["action"], "deliver_brief")
         self.assertEqual(wh2["payload"]["ceo_thread_id"], "ceo-cn")
-        self.assertEqual(wh2["payload"]["trigger_reason"], "explicit_relay")
+        self.assertEqual(wh2["payload"]["trigger_reason"], "relay_complete")
         brief = wh2["payload"]["brief_markdown"]
         self.assertIn("T-261214-01", brief)
         self.assertIn("STREAM_IDLE_TIMEOUT", brief)
@@ -390,7 +408,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 2)
         self.assertEqual(self.notifier.webhook_calls[1]["action"], "deliver_brief")
-        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["trigger_reason"], "failure_escalation")
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["trigger_reason"], "error_exhausted")
         self.assertIn("异常升级与阶段汇流简报", self.notifier.webhook_calls[1]["payload"]["brief_markdown"])
 
     def test_fatal_non_retryable_never_retries_and_skips_already_running_thread(self) -> None:
@@ -453,7 +471,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.clock.advance(91)
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 1)
-        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "explicit_relay")
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "relay_complete")
         brief = self.notifier.webhook_calls[0]["payload"]["brief_markdown"]
         self.assertIn("已完结收口容器（2 条）", brief)
         self.assertIn("专线泽初稿完成", brief)
@@ -701,7 +719,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(len(self.notifier.feishu_calls), 1)
         self.assertEqual(len(self.notifier.webhook_calls), 1)
         self.assertEqual(self.notifier.webhook_calls[0]["action"], "deliver_brief")
-        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "failure_escalation")
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "error_exhausted")
 
     def test_proactive_toggled_off_during_quiet_window_suppresses_flush(self) -> None:
         # 入桶时开启，90s 静默期内切换为 false -> 刷桶前复核拦截
@@ -724,6 +742,376 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 0)
         self.assertNotIn("proj-cn", self.engine.state["project_buckets"])
+
+    # ---------------- T-261215-02 新增核心能力与防漏报回归套件 ----------------
+
+    def _write_weekly_state(self, rate: float, week_id: Optional[str] = None, goals: Optional[List[Dict[str, Any]]] = None) -> Path:
+        now_dt = dt.datetime.fromtimestamp(self.clock()).astimezone()
+        iso_y, iso_w, _ = now_dt.date().isocalendar()
+        wid = week_id if week_id is not None else f"{iso_y}-W{iso_w:02d}"
+        ws_dir = self.proj_dir / "ops" / "ceo"
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        ws_path = ws_dir / "weekly-state.json"
+        objs = goals if goals is not None else [
+            {"id": "O1", "title": "商业变现破零", "weight": 0.6, "completion_rate": rate},
+            {"id": "O2", "title": "渠道流量增长", "weight": 0.4, "completion_rate": rate},
+        ]
+        doc = {
+            "schema_version": "1.0",
+            "project": "proj-cn",
+            "goals_confirmed": True,
+            "goal_status": "active",
+            "week_id": wid,
+            "objectives": objs,
+            "summary": {
+                "week_id": wid,
+                "goals_ready": True,
+                "goal_status": "active",
+                "weighted_completion_rate": rate,
+            },
+        }
+        ws_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        return ws_path
+
+    def test_waiting_for_input_and_runtime_request_penetrate_ceo_even_when_proactive_disabled(self) -> None:
+        # 即使项目关闭主动推进，阻塞/等待输入也必须最高优穿透 CEO！
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": False}}}),
+            encoding="utf-8",
+        )
+
+        # 场景 1: run.updated 携带 waitingForInput=True
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="running",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-11 登录后台拉数",
+            assistant_text="请扫描页面二维码完成登录确认。",
+            waiting_for_input=True,
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        wh1 = self.notifier.webhook_calls[0]
+        self.assertEqual(wh1["action"], "deliver_brief")
+        self.assertEqual(wh1["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(wh1["payload"]["blocked_source"], "waiting_for_input")
+        self.assertEqual(wh1["payload"]["ceo_thread_id"], "ceo-cn")
+
+        # 场景 2: 原生 orchestration_v2_projection_runtime_requests 出现 pending 凭据请求
+        with contextlib.closing(sqlite3.connect(self.fx.db_path)) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO orchestration_v2_projection_runtime_requests
+                (runtime_request_id, thread_id, kind, status, created_at, resolved_at, payload_json)
+                VALUES (?, ?, 'secret', 'pending', '2026-12-15T04:00:00Z', NULL, ?)
+                """,
+                ("rr-001", "worker-x", json.dumps({"title": "请输入 Stripe API Secret Key"}, ensure_ascii=False)),
+            )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        wh2 = self.notifier.webhook_calls[1]
+        self.assertEqual(wh2["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertIn("Stripe API Secret Key", wh2["payload"]["brief_markdown"])
+        # 幂等去重：再次扫描不重复发送
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+
+    def test_blocked_explicit_and_semantic_penetration_vs_normal_risk_tips_no_false_positive(self) -> None:
+        # 1. 普通顺利完工 + 附带「风险提示」与「后续可选建议」+ 指标表：严禁误判阻塞！
+        normal_with_risks = (
+            "已完成任务 **T-261215-21** 全量部署与回归验收，所有检查全绿。\n\n"
+            "| 维度 | 状态 | 说明 |\n"
+            "| --- | --- | --- |\n"
+            "| O1 | 0% | 当前唯一硬阻塞为主理人 2 分钟实名开关 |\n\n"
+            "### 风险提示\n"
+            "- 如果后续需要切换海外新区域，需要提供对应 API Token 并确认代理节点。\n\n"
+            "### 后续可选建议\n"
+            "- 建议本周五前请老板拍板是否追加方向 B 投放预算。\n"
+        )
+        self.assertIsNone(detect_blocked_reply(normal_with_risks))
+
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-21 完成常规发布",
+            assistant_text=normal_with_risks,
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 2. 显式阻塞标识【阻塞上报｜需主控介入】立即穿透唤醒 CEO（绕过 90s 静默窗）
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-22 绑定收款账号",
+            assistant_text="【阻塞上报｜需主控介入】\n当前停在 Stripe KYC 实名步骤，需老板扫码完成人脸验证后才能继续。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["blocked_source"], "explicit_marker")
+
+        # 3. 无显式标记，但高置信语义阻塞（遇 CAPTCHA / 短信验证码 / 强制要求 +86 手机号接码）：秒级穿透！
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=3,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-23 注册联盟后台",
+            assistant_text="已定位官方注册入口，但卡在人机验证 CAPTCHA 与短信验证码步骤，无法自动绕过，请老板协助接码后才能继续。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["blocked_source"], "semantic_blocked")
+
+    def test_blocked_dedupes_when_subagent_already_reported_to_ceo(self) -> None:
+        # 模拟子容器已主动向 ceo-cn 发过阻塞上报消息 -> watchdog 检测到后去重不再二次推送
+        with contextlib.closing(sqlite3.connect(self.fx.db_path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, 'user', ?)",
+                (
+                    "message:mcp:worker-ze:blocked-report-1",
+                    "ceo-cn",
+                    json.dumps(
+                        {
+                            "createdBy": "agent",
+                            "createdAt": "2026-12-14T05:45:40Z",
+                            "text": "【阻塞上报｜需主控介入】来源 worker-ze：需老板扫码确认。",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-24 执行注册",
+            assistant_text="[BLOCKED_NEED_CEO]\n已主动向主控发送阻塞上报，等待扫码。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+    def test_goal_driven_propulsion_fires_when_all_four_conditions_met_and_respects_all_guards(self) -> None:
+        # 准备本周未达标目标（30.0%）
+        self._write_weekly_state(rate=30.0)
+
+        # 护栏 1：若同项目仍有其他 running 执行容器 -> 不触发自推进
+        self.fx.emit_run("worker-x", ordinal=1, status="running", origin="mcp", prompt_text="并行跑数中")
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-31 第一棒单棒任务",
+            assistant_text="已完成第一棒落地：https://my.feishu.cn/docx/Prop01",
+            completed_at="2026-12-14T06:00:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 条件全满足：worker-x 也完工，前线彻底空闲 + proactive_enabled=true + 周目标 30% < 100% -> 触发 goal_propulsion!
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-32 收尾任务",
+            assistant_text="并行跑数已收口：https://my.feishu.cn/docx/Prop02",
+            completed_at="2026-12-14T06:02:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        wh1 = self.notifier.webhook_calls[0]
+        self.assertEqual(wh1["action"], "deliver_brief")
+        self.assertEqual(wh1["payload"]["trigger_reason"], "goal_propulsion")
+        self.assertEqual(wh1["payload"]["propulsion_mode"], "auto_continue")
+        self.assertIn("30.0%", wh1["payload"]["brief_markdown"])
+
+        # 护栏 2：15 分钟冷却期内再完工 -> 严禁重复推进
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-33 冷却期内完工",
+            assistant_text="冷却期内产出：https://my.feishu.cn/docx/Prop03",
+            completed_at="2026-12-14T06:06:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+
+        # 护栏 3：连续 2 次推进无进度且无新交付链接 -> 第 2 次触发熔断换打法升级（stagnation_pivot），此后彻底暂停原地推进！
+        self.clock.advance(950)  # 过 15m 冷却
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=3,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-34 巡检无增量 1",
+            assistant_text="复核完毕，当前指标仍维持 30.0%，暂无新链接。",
+            completed_at="2026-12-14T06:25:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        # no_progress_streak=1 (<2)，允许第 2 次推进
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["propulsion_mode"], "auto_continue")
+
+        self.clock.advance(950)  # 再过 15m 冷却
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=4,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-35 巡检无增量 2",
+            assistant_text="再次核查完毕，指标仍维持 30.0%，无新增产物。",
+            completed_at="2026-12-14T06:45:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        # no_progress_streak=2 -> 触发 stagnation_pivot 熔断升级！
+        self.assertEqual(len(self.notifier.webhook_calls), 3)
+        self.assertEqual(self.notifier.webhook_calls[2]["payload"]["propulsion_mode"], "stagnation_pivot")
+        self.assertIn("无进展熔断升级", self.notifier.webhook_calls[2]["payload"]["brief_markdown"])
+
+        # 熔断生效后即使再过 20 分钟也不再推进
+        self.clock.advance(1200)
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=5,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-36 熔断期内完工",
+            assistant_text="仍有零星操作完成。",
+            completed_at="2026-12-14T07:10:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 3)
+
+    def test_goal_propulsion_blocked_when_proactive_disabled_or_goal_100pct_or_stale_week(self) -> None:
+        # 1. proactive_enabled=false -> 不触发
+        self._write_weekly_state(rate=40.0)
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": False}}}),
+            encoding="utf-8",
+        )
+        self.fx.emit_run("worker-ze", ordinal=1, status="completed", origin="mcp", assistant_text="单棒完工 A")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 2. 重新开启但本周目标已达 100% -> 不触发
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": True}}}),
+            encoding="utf-8",
+        )
+        self._write_weekly_state(rate=100.0)
+        self.fx.emit_run("worker-ze", ordinal=2, status="completed", origin="mcp", assistant_text="单棒完工 B")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 3. 过期旧周账本（如 2025-W01）-> 不触发
+        self._write_weekly_state(rate=20.0, week_id="2025-W01")
+        self.assertFalse(inspect_weekly_goal_state(str(self.proj_dir), self.clock())["eligible"])
+        self.fx.emit_run("worker-ze", ordinal=3, status="completed", origin="mcp", assistant_text="单棒完工 C")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+    def test_exact_relay_line_matching_rejects_inline_spec_examples(self) -> None:
+        # 必须拒绝正文示例/括号举例/代码块/否定句中的 relay 字样（回归修复 T-261214-08 真实误报）
+        spec_prompt = (
+            "请在仓库落地静默过滤闸：\n"
+            "- 执行线程对应派发消息中显式包含接力标记（如 [接力回执：relay] 或 回调模式：relay）的任务完工需交棒；\n"
+            "- 严禁在普通单棒写 [接力回执：relay]；\n"
+            "```\n"
+            "[接力回执：relay]\n"
+            "```\n"
+            "无需回投主控。"
+        )
+        self.assertFalse(has_explicit_relay_marker(spec_prompt))
+        # 独立指令行与规范任务头仍精确命中
+        self.assertTrue(has_explicit_relay_marker("任务编号：T-261215-05\n[接力回执：relay]\n请完成第一棒"))
+        self.assertTrue(has_explicit_relay_marker("- **回调模式**：`relay`"))
+        self.assertTrue(has_explicit_relay_marker("任务编号：T-261215-06 [接力回执：relay] 执行接力"))
+
+    def test_network_error_retryable_false_auto_heals_and_post_sleep_offline_grace_recovers(self) -> None:
+        # 回归修复 15:20 ordinal:10 漏报：transport_error + NETWORK_ERROR + retryable=False 必须判为 transient 并自动续跑！
+        cls = classify_error_item(
+            "failed",
+            {
+                "title": "Provider error",
+                "status": "failed",
+                "failure": {
+                    "class": "transport_error",
+                    "code": "NETWORK_ERROR",
+                    "retryable": False,
+                    "message": "There was a network issue connecting to Antigravity. Retry this turn.",
+                },
+            },
+        )
+        self.assertEqual(cls["category"], "transient")
+
+        # 模拟离线/休眠导致首次投递失败，且时钟直接跳变 90 分钟超过 ttl -> 唤醒后必须给 1 次宽限重投而不是直接丢弃！
+        fail_first = {"should_fail": True}
+        orig_post = self.notifier.post_webhook
+
+        def flaky_post(action: str, batch_id: str, coalesce_key: str, payload_obj: Dict[str, Any]) -> Tuple[bool, str]:
+            if fail_first["should_fail"]:
+                return False, "network_error:ssl_eof"
+            return orig_post(action, batch_id, coalesce_key, payload_obj)
+
+        self.notifier.post_webhook = flaky_post  # type: ignore[assignment]
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="failed",
+            origin="mcp",
+            error_failure={
+                "class": "transport_error",
+                "code": "NETWORK_ERROR",
+                "retryable": False,
+                "message": "There was a network issue connecting to Antigravity. Retry this turn.",
+            },
+        )
+        self.engine.poll_once()
+        self.clock.advance(21)
+        self.engine.poll_once()
+        # 首次离线失败进入 webhook_retry_queue
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        self.assertEqual(len(self.engine.state["webhook_retry_queue"]), 1)
+
+        # 模拟笔记本休眠 90 分钟（> 60m TTL）后唤醒且网络恢复
+        fail_first["should_fail"] = False
+        self.clock.advance(5400)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["action"], "auto_retry")
+        self.assertEqual(len(self.engine.state["webhook_retry_queue"]), 0)
 
     def test_deliverables_atomic_write_dedupe_and_cap_five(self) -> None:
         # 连续产生 7 条不同交付 + 重复 task_id 刷新 + 主控自身完结（应排除）
@@ -867,6 +1255,376 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 0)
         self.assertNotIn("proj-cn", self.engine.state["project_buckets"])
+
+    # ---------------- T-261215-02 新增核心能力与防漏报回归套件 ----------------
+
+    def _write_weekly_state(self, rate: float, week_id: Optional[str] = None, goals: Optional[List[Dict[str, Any]]] = None) -> Path:
+        now_dt = dt.datetime.fromtimestamp(self.clock()).astimezone()
+        iso_y, iso_w, _ = now_dt.date().isocalendar()
+        wid = week_id if week_id is not None else f"{iso_y}-W{iso_w:02d}"
+        ws_dir = self.proj_dir / "ops" / "ceo"
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        ws_path = ws_dir / "weekly-state.json"
+        objs = goals if goals is not None else [
+            {"id": "O1", "title": "商业变现破零", "weight": 0.6, "completion_rate": rate},
+            {"id": "O2", "title": "渠道流量增长", "weight": 0.4, "completion_rate": rate},
+        ]
+        doc = {
+            "schema_version": "1.0",
+            "project": "proj-cn",
+            "goals_confirmed": True,
+            "goal_status": "active",
+            "week_id": wid,
+            "objectives": objs,
+            "summary": {
+                "week_id": wid,
+                "goals_ready": True,
+                "goal_status": "active",
+                "weighted_completion_rate": rate,
+            },
+        }
+        ws_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        return ws_path
+
+    def test_waiting_for_input_and_runtime_request_penetrate_ceo_even_when_proactive_disabled(self) -> None:
+        # 即使项目关闭主动推进，阻塞/等待输入也必须最高优穿透 CEO！
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": False}}}),
+            encoding="utf-8",
+        )
+
+        # 场景 1: run.updated 携带 waitingForInput=True
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="running",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-11 登录后台拉数",
+            assistant_text="请扫描页面二维码完成登录确认。",
+            waiting_for_input=True,
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        wh1 = self.notifier.webhook_calls[0]
+        self.assertEqual(wh1["action"], "deliver_brief")
+        self.assertEqual(wh1["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(wh1["payload"]["blocked_source"], "waiting_for_input")
+        self.assertEqual(wh1["payload"]["ceo_thread_id"], "ceo-cn")
+
+        # 场景 2: 原生 orchestration_v2_projection_runtime_requests 出现 pending 凭据请求
+        with contextlib.closing(sqlite3.connect(self.fx.db_path)) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO orchestration_v2_projection_runtime_requests
+                (runtime_request_id, thread_id, kind, status, created_at, resolved_at, payload_json)
+                VALUES (?, ?, 'secret', 'pending', '2026-12-15T04:00:00Z', NULL, ?)
+                """,
+                ("rr-001", "worker-x", json.dumps({"title": "请输入 Stripe API Secret Key"}, ensure_ascii=False)),
+            )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        wh2 = self.notifier.webhook_calls[1]
+        self.assertEqual(wh2["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertIn("Stripe API Secret Key", wh2["payload"]["brief_markdown"])
+        # 幂等去重：再次扫描不重复发送
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+
+    def test_blocked_explicit_and_semantic_penetration_vs_normal_risk_tips_no_false_positive(self) -> None:
+        # 1. 普通顺利完工 + 附带「风险提示」与「后续可选建议」+ 指标表：严禁误判阻塞！
+        normal_with_risks = (
+            "已完成任务 **T-261215-21** 全量部署与回归验收，所有检查全绿。\n\n"
+            "| 维度 | 状态 | 说明 |\n"
+            "| --- | --- | --- |\n"
+            "| O1 | 0% | 当前唯一硬阻塞为主理人 2 分钟实名开关 |\n\n"
+            "### 风险提示\n"
+            "- 如果后续需要切换海外新区域，需要提供对应 API Token 并确认代理节点。\n\n"
+            "### 后续可选建议\n"
+            "- 建议本周五前请老板拍板是否追加方向 B 投放预算。\n"
+        )
+        self.assertIsNone(detect_blocked_reply(normal_with_risks))
+
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-21 完成常规发布",
+            assistant_text=normal_with_risks,
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 2. 显式阻塞标识【阻塞上报｜需主控介入】立即穿透唤醒 CEO（绕过 90s 静默窗）
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-22 绑定收款账号",
+            assistant_text="【阻塞上报｜需主控介入】\n当前停在 Stripe KYC 实名步骤，需老板扫码完成人脸验证后才能继续。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(self.notifier.webhook_calls[0]["payload"]["blocked_source"], "explicit_marker")
+
+        # 3. 无显式标记，但高置信语义阻塞（遇 CAPTCHA / 短信验证码 / 强制要求 +86 手机号接码）：秒级穿透！
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=3,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-23 注册联盟后台",
+            assistant_text="已定位官方注册入口，但卡在人机验证 CAPTCHA 与短信验证码步骤，无法自动绕过，请老板协助接码后才能继续。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["trigger_reason"], "blocked_escalation")
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["blocked_source"], "semantic_blocked")
+
+    def test_blocked_dedupes_when_subagent_already_reported_to_ceo(self) -> None:
+        # 模拟子容器已主动向 ceo-cn 发过阻塞上报消息 -> watchdog 检测到后去重不再二次推送
+        with contextlib.closing(sqlite3.connect(self.fx.db_path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, 'user', ?)",
+                (
+                    "message:mcp:worker-ze:blocked-report-1",
+                    "ceo-cn",
+                    json.dumps(
+                        {
+                            "createdBy": "agent",
+                            "createdAt": "2026-12-14T05:45:40Z",
+                            "text": "【阻塞上报｜需主控介入】来源 worker-ze：需老板扫码确认。",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-24 执行注册",
+            assistant_text="[BLOCKED_NEED_CEO]\n已主动向主控发送阻塞上报，等待扫码。",
+        )
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+    def test_goal_driven_propulsion_fires_when_all_four_conditions_met_and_respects_all_guards(self) -> None:
+        # 准备本周未达标目标（30.0%）
+        self._write_weekly_state(rate=30.0)
+
+        # 护栏 1：若同项目仍有其他 running 执行容器 -> 不触发自推进
+        self.fx.emit_run("worker-x", ordinal=1, status="running", origin="mcp", prompt_text="并行跑数中")
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-31 第一棒单棒任务",
+            assistant_text="已完成第一棒落地：https://my.feishu.cn/docx/Prop01",
+            completed_at="2026-12-14T06:00:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 条件全满足：worker-x 也完工，前线彻底空闲 + proactive_enabled=true + 周目标 30% < 100% -> 触发 goal_propulsion!
+        self.fx.emit_run(
+            "worker-x",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-32 收尾任务",
+            assistant_text="并行跑数已收口：https://my.feishu.cn/docx/Prop02",
+            completed_at="2026-12-14T06:02:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        wh1 = self.notifier.webhook_calls[0]
+        self.assertEqual(wh1["action"], "deliver_brief")
+        self.assertEqual(wh1["payload"]["trigger_reason"], "goal_propulsion")
+        self.assertEqual(wh1["payload"]["propulsion_mode"], "auto_continue")
+        self.assertIn("30.0%", wh1["payload"]["brief_markdown"])
+
+        # 护栏 2：15 分钟冷却期内再完工 -> 严禁重复推进
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=2,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-33 冷却期内完工",
+            assistant_text="冷却期内产出：https://my.feishu.cn/docx/Prop03",
+            completed_at="2026-12-14T06:06:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(120)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+
+        # 护栏 3：连续 2 次推进无进度且无新交付链接 -> 第 2 次触发熔断换打法升级（stagnation_pivot），此后彻底暂停原地推进！
+        self.clock.advance(950)  # 过 15m 冷却
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=3,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-34 巡检无增量 1",
+            assistant_text="复核完毕，当前指标仍维持 30.0%，暂无新链接。",
+            completed_at="2026-12-14T06:25:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        # no_progress_streak=1 (<2)，允许第 2 次推进
+        self.assertEqual(len(self.notifier.webhook_calls), 2)
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["propulsion_mode"], "auto_continue")
+
+        self.clock.advance(950)  # 再过 15m 冷却
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=4,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-35 巡检无增量 2",
+            assistant_text="再次核查完毕，指标仍维持 30.0%，无新增产物。",
+            completed_at="2026-12-14T06:45:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        # no_progress_streak=2 -> 触发 stagnation_pivot 熔断升级！
+        self.assertEqual(len(self.notifier.webhook_calls), 3)
+        self.assertEqual(self.notifier.webhook_calls[2]["payload"]["propulsion_mode"], "stagnation_pivot")
+        self.assertIn("无进展熔断升级", self.notifier.webhook_calls[2]["payload"]["brief_markdown"])
+
+        # 熔断生效后即使再过 20 分钟也不再推进
+        self.clock.advance(1200)
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=5,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261215-36 熔断期内完工",
+            assistant_text="仍有零星操作完成。",
+            completed_at="2026-12-14T07:10:00Z",
+        )
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 3)
+
+    def test_goal_propulsion_blocked_when_proactive_disabled_or_goal_100pct_or_stale_week(self) -> None:
+        # 1. proactive_enabled=false -> 不触发
+        self._write_weekly_state(rate=40.0)
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": False}}}),
+            encoding="utf-8",
+        )
+        self.fx.emit_run("worker-ze", ordinal=1, status="completed", origin="mcp", assistant_text="单棒完工 A")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 2. 重新开启但本周目标已达 100% -> 不触发
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": True}}}),
+            encoding="utf-8",
+        )
+        self._write_weekly_state(rate=100.0)
+        self.fx.emit_run("worker-ze", ordinal=2, status="completed", origin="mcp", assistant_text="单棒完工 B")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 3. 过期旧周账本（如 2025-W01）-> 不触发
+        self._write_weekly_state(rate=20.0, week_id="2025-W01")
+        self.assertFalse(inspect_weekly_goal_state(str(self.proj_dir), self.clock())["eligible"])
+        self.fx.emit_run("worker-ze", ordinal=3, status="completed", origin="mcp", assistant_text="单棒完工 C")
+        self.engine.poll_once()
+        self.clock.advance(35)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+    def test_exact_relay_line_matching_rejects_inline_spec_examples(self) -> None:
+        # 必须拒绝正文示例/括号举例/代码块/否定句中的 relay 字样（回归修复 T-261214-08 真实误报）
+        spec_prompt = (
+            "请在仓库落地静默过滤闸：\n"
+            "- 执行线程对应派发消息中显式包含接力标记（如 [接力回执：relay] 或 回调模式：relay）的任务完工需交棒；\n"
+            "- 严禁在普通单棒写 [接力回执：relay]；\n"
+            "```\n"
+            "[接力回执：relay]\n"
+            "```\n"
+            "无需回投主控。"
+        )
+        self.assertFalse(has_explicit_relay_marker(spec_prompt))
+        # 独立指令行与规范任务头仍精确命中
+        self.assertTrue(has_explicit_relay_marker("任务编号：T-261215-05\n[接力回执：relay]\n请完成第一棒"))
+        self.assertTrue(has_explicit_relay_marker("- **回调模式**：`relay`"))
+        self.assertTrue(has_explicit_relay_marker("任务编号：T-261215-06 [接力回执：relay] 执行接力"))
+
+    def test_network_error_retryable_false_auto_heals_and_post_sleep_offline_grace_recovers(self) -> None:
+        # 回归修复 15:20 ordinal:10 漏报：transport_error + NETWORK_ERROR + retryable=False 必须判为 transient 并自动续跑！
+        cls = classify_error_item(
+            "failed",
+            {
+                "title": "Provider error",
+                "status": "failed",
+                "failure": {
+                    "class": "transport_error",
+                    "code": "NETWORK_ERROR",
+                    "retryable": False,
+                    "message": "There was a network issue connecting to Antigravity. Retry this turn.",
+                },
+            },
+        )
+        self.assertEqual(cls["category"], "transient")
+
+        # 模拟离线/休眠导致首次投递失败，且时钟直接跳变 90 分钟超过 ttl -> 唤醒后必须给 1 次宽限重投而不是直接丢弃！
+        fail_first = {"should_fail": True}
+        orig_post = self.notifier.post_webhook
+
+        def flaky_post(action: str, batch_id: str, coalesce_key: str, payload_obj: Dict[str, Any]) -> Tuple[bool, str]:
+            if fail_first["should_fail"]:
+                return False, "network_error:ssl_eof"
+            return orig_post(action, batch_id, coalesce_key, payload_obj)
+
+        self.notifier.post_webhook = flaky_post  # type: ignore[assignment]
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="failed",
+            origin="mcp",
+            error_failure={
+                "class": "transport_error",
+                "code": "NETWORK_ERROR",
+                "retryable": False,
+                "message": "There was a network issue connecting to Antigravity. Retry this turn.",
+            },
+        )
+        self.engine.poll_once()
+        self.clock.advance(21)
+        self.engine.poll_once()
+        # 首次离线失败进入 webhook_retry_queue
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        self.assertEqual(len(self.engine.state["webhook_retry_queue"]), 1)
+
+        # 模拟笔记本休眠 90 分钟（> 60m TTL）后唤醒且网络恢复
+        fail_first["should_fail"] = False
+        self.clock.advance(5400)
+        self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.notifier.webhook_calls[0]["action"], "auto_retry")
+        self.assertEqual(len(self.engine.state["webhook_retry_queue"]), 0)
 
 
 if __name__ == "__main__":
