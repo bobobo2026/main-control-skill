@@ -749,6 +749,50 @@ end
   assert(has_single_desk, "Single-desk CEO blocked escalation & goal_propulsion contract verified in #{rel}")
 end
 
+# 20h. Default full autonomy (incl. web/browser ops), danger-only escalation & CEO shield (T-261215-04)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_full_autonomy = txt.include?("操作网页") &&
+                      txt.include?("要花钱") &&
+                      txt.include?("重大决策") &&
+                      txt.include?("当场自主放行") &&
+                      (txt.include?("绝不转抛") || txt.include?("不转抛"))
+  assert(has_full_autonomy, "Default full autonomy (incl. web ops), danger-only gate & CEO shield verified in #{rel}")
+end
+
+[
+  "dsh/references/ceo-ledger-templates.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_autonomy_ref = (txt.include?("操作网页") || txt.include?("web pages/browsers")) &&
+                     (txt.include?("要花钱") || txt.include?("spending real money")) &&
+                     (txt.include?("重大决策") || txt.include?("major strategic decisions"))
+  assert(has_autonomy_ref, "Full autonomy & danger-only escalation aligned in #{rel}")
+end
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  no_blanket_gate = !txt.include?("不发布、不推送、不碰生产")
+  assert(no_blanket_gate, "No residual blanket conservative gate ('不发布、不推送、不碰生产') in #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
