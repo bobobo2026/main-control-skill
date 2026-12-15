@@ -732,6 +732,23 @@ end
   assert(has_act_first, "Act-first autonomous decision & two-condition escalation rule verified in #{rel}")
 end
 
+# 20g. Boss single-desk CEO model, sub-agent blocked escalation & goal_propulsion loop (T-261215-03)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_single_desk = txt.include?("不看子") &&
+                    txt.include?("【阻塞上报｜需主控介入】") &&
+                    txt.include?("[BLOCKED_NEED_CEO]") &&
+                    txt.include?("goal_propulsion")
+  assert(has_single_desk, "Single-desk CEO blocked escalation & goal_propulsion contract verified in #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
