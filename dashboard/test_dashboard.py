@@ -20,7 +20,9 @@ from typing import Any
 from dashboard.collector import (
     CollectorConfig,
     canonical_root,
+    classify_main_control_title,
     collect_dashboard_snapshot,
+    extract_truth_board,
 )
 from dashboard.server import create_server
 
@@ -829,6 +831,189 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
                 os.environ.pop("MAIN_CONTROL_DELIVERABLES_PATH", None)
             else:
                 os.environ["MAIN_CONTROL_DELIVERABLES_PATH"] = old_env
+
+    def test_main_control_generation_detection_v3_legacy_and_unknown(self) -> None:
+        # 1. Pure classifier checks (strict against noisy thread titles)
+        self.assertEqual(classify_main_control_title("🧠 药膳｜大衍3"), "v3")
+        self.assertEqual(classify_main_control_title("🧠 main-control-skill | 大衍3.0"), "v3")
+        self.assertEqual(classify_main_control_title("⭐ 药膳｜大衍"), "legacy")
+        self.assertEqual(classify_main_control_title("⭐ Claude视频中国风｜主控"), "legacy")
+        self.assertEqual(classify_main_control_title("⭐ Claude视频中国风｜主控 ,你帮我看看"), "unknown")
+        self.assertEqual(classify_main_control_title("harness自进化 ｜ 主控职责与Skill演进"), "unknown")
+        self.assertEqual(classify_main_control_title(""), "unknown")
+        self.assertEqual(classify_main_control_title(None), "unknown")
+
+        # 2. Enrich T3 registry with legacy titles & SQLite with v3 upgrade + legacy + noisy thread
+        proj_v3_only = self.base / "projects" / "v3-only-project"
+        proj_v3_only.mkdir(parents=True)
+
+        t3_data = json.loads(self.t3_reg.read_text(encoding="utf-8"))
+        t3_data["projects"][0]["title"] = "⭐ 阿尔法项目｜大衍"
+        t3_data["projects"][1]["title"] = "⭐ 贝塔（T3名）｜大衍"
+        _write_json(self.t3_reg, t3_data)
+
+        conn = sqlite3.connect(str(self.t3_db))
+        conn.execute(
+            "INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)",
+            ("proj-alpha", "阿尔法项目", str(self.proj_a), None, None),
+        )
+        conn.execute(
+            "INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)",
+            ("proj-v3only", "大衍三号实验项目", str(proj_v3_only), None, None),
+        )
+        conn.execute(
+            """
+            CREATE TABLE orchestration_v2_projection_threads (
+                thread_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                title TEXT,
+                updated_at TEXT,
+                deleted_at TEXT,
+                archived_at TEXT
+            )
+            """
+        )
+        # Alpha upgraded in live T3 thread to v3 (must supersede legacy title in registry!)
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-alpha-v3", "proj-alpha", "🧠 阿尔法项目｜大衍3", "2026-12-15T22:00:00Z", None, None),
+        )
+        # Gamma has legacy 主控 title in live T3 thread
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-gamma-leg", "proj-1", "⭐ 伽马T3项目｜主控", "2026-12-15T21:00:00Z", None, None),
+        )
+        # Ignored project has noisy thread only -> stays excluded
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-ignored-noise", "proj-2", "未建账本 ｜ 主控讨论记录", "2026-12-15T21:00:00Z", None, None),
+        )
+        # v3-only project discovered cleanly even without weekly-state.json
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-v3-only", "proj-v3only", "🧠 大衍三号实验项目｜大衍3", "2026-12-15T22:30:00Z", None, None),
+        )
+        conn.commit()
+        conn.close()
+
+        snap = collect_dashboard_snapshot(self.config)
+        by_root = {p["root"]: p for p in snap["projects"]}
+        gc = snap["overview"]["generation_counts"]
+
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_generation"], "v3")
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_generation_label"], "🧠 大衍3")
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_title"], "🧠 阿尔法项目｜大衍3")
+
+        self.assertEqual(by_root[canonical_root(self.proj_b)]["main_control_generation"], "legacy")
+        self.assertEqual(by_root[canonical_root(self.proj_b)]["main_control_generation_label"], "⭐ 旧版")
+
+        self.assertEqual(by_root[canonical_root(self.proj_t3_only)]["main_control_generation"], "legacy")
+        self.assertEqual(by_root[canonical_root(self.proj_no_state)]["main_control_generation"], "unknown")
+        self.assertEqual(by_root[canonical_root(self.proj_no_state)]["main_control_generation_label"], "未标注")
+
+        self.assertIn(canonical_root(proj_v3_only), by_root)
+        self.assertEqual(by_root[canonical_root(proj_v3_only)]["main_control_generation"], "v3")
+        self.assertNotIn(canonical_root(self.proj_t3_ignored), by_root)
+
+        self.assertEqual(gc["v3"], 2)
+        self.assertEqual(gc["legacy"], 2)
+        self.assertEqual(gc["unknown"], 7)
+
+    def test_truth_board_parsing_missing_empty_hot_reload_and_xss_escaping(self) -> None:
+        # 1. Missing & empty truth-board.md return None cleanly
+        self.assertIsNone(extract_truth_board(self.proj_a / "ops" / "ceo" / "truth-board.md"))
+        empty_tb = self.proj_b / "ops" / "ceo" / "truth-board.md"
+        empty_tb.write_text("   \n---\n  ", encoding="utf-8")
+        self.assertIsNone(extract_truth_board(empty_tb))
+
+        # 2. Structured truth-board.md with Outcome, Blockers/Pitfalls, fenced code & XSS payloads
+        alpha_tb = self.proj_a / "ops" / "ceo" / "truth-board.md"
+        alpha_tb.write_text(
+            "# 阿尔法一页纸共享真相板\n"
+            "> 更新时间：2026-12-15 22:50\n\n"
+            "## 真实业务结果（Outcome）\n"
+            "- 7日真实留资已破零：**5 人**（来源 [后台统计](https://example.com/stats)）\n"
+            "| 指标 | 实测值 |\n"
+            "| :--- | :--- |\n"
+            "| 非爬虫 UV | 182 |\n"
+            "```html\n"
+            "<script>ignored_in_fence()</script>\n"
+            "```\n\n"
+            "## 当前卡点 / 已否决雷区\n"
+            "- 雷区：禁止使用 `<script>alert('xss')</script>` 注入或 <img src=x onerror=\"alert(1)\">\n"
+            "- 卡点：独立域名 DNS 尚未切换，影响海外转化信任\n",
+            encoding="utf-8",
+        )
+
+        # 3. Custom-heading fallback truth-board on missing-goal project
+        no_state_tb = self.proj_no_state / "ops" / "ceo" / "truth-board.md"
+        no_state_tb.parent.mkdir(parents=True, exist_ok=True)
+        no_state_tb.write_text(
+            "# 极简备忘\n\n## 当前态势\n- 已完成核心验证，待开启周目标\n",
+            encoding="utf-8",
+        )
+
+        # 4. Serve over HTTP and verify live payload + hot-reload without restart
+        server, thread, base_url = self._start_server()
+        try:
+            st1, _, raw1 = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st1, 200)
+            snap1 = json.loads(raw1.decode("utf-8"))
+            self.assertEqual(snap1["overview"]["projects_with_truth_board_count"], 2)
+
+            by_root = {p["root"]: p for p in snap1["projects"]}
+            tb_a = by_root[canonical_root(self.proj_a)]["truth_board"]
+            self.assertIsNotNone(tb_a)
+            self.assertEqual(tb_a["title"], "阿尔法一页纸共享真相板")
+            self.assertEqual(tb_a["updated_at"], "2026-12-15 22:50")
+            self.assertEqual(len(tb_a["outcomes"]), 2)
+            self.assertIn("5 人", tb_a["outcomes"][0])
+            self.assertIn("非爬虫 UV：182", tb_a["outcomes"][1])
+            self.assertFalse(any("ignored_in_fence" in s for s in tb_a["outcomes"]))
+            self.assertEqual(len(tb_a["blockers_and_pitfalls"]), 2)
+            self.assertEqual(tb_a["highlights"], [])
+
+            tb_ns = by_root[canonical_root(self.proj_no_state)]["truth_board"]
+            self.assertIsNotNone(tb_ns)
+            self.assertEqual(tb_ns["highlights"], ["已完成核心验证，待开启周目标"])
+            self.assertIsNone(by_root[canonical_root(self.proj_b)]["truth_board"])
+
+            # Hot-reload: update Beta with official v3.0 truth-board template format WITHOUT restarting server
+            empty_tb.write_text(
+                "# 贝塔 一页纸共享真相板（Truth Board · 仅内部使用）\n\n"
+                "> 最后校准：2026-12-15 23:12 ｜ 本周：W51 ｜ 规则：仅一手实证可改写 Outcome\n\n"
+                "## 1. 本周目标与真实 Outcome 快照（Output ≠ Outcome）\n"
+                "| 目标 | 真实 Outcome（仅一手实证/独立验真） | 近期 Output（动作量，不计完成率） | 证据出处与采样时间 |\n"
+                "| --- | --- | --- | --- |\n"
+                "| O1：核心留资破零 | 真实订单 3 笔 | 新增落地页 4 页 | 生产日志 12-15 23:00 |\n\n"
+                "## 2. 在跑 / 阻塞事项与所属业务线（含老板直聊进展同步）\n"
+                "| 业务线容器 | 状态 | 当前事项 / 阻塞断点 | 同步来源 |\n"
+                "| --- | --- | --- | --- |\n"
+                "| beta ｜ 增长 | blocked | 等待域名备案通过 | 主控派发 |\n\n"
+                "## 4. 已否决雷区与教训（Kill · 防压缩重踩）\n"
+                "- 禁止再走低质群发渠道（零转化且封号风险）\n",
+                encoding="utf-8",
+            )
+            st2, _, raw2 = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st2, 200)
+            snap2 = json.loads(raw2.decode("utf-8"))
+            self.assertEqual(snap2["overview"]["projects_with_truth_board_count"], 3)
+            tb_b = next(
+                p for p in snap2["projects"] if p["root"] == canonical_root(self.proj_b)
+            )["truth_board"]
+            self.assertEqual(tb_b["updated_at"], "2026-12-15 23:12")
+            self.assertIn("真实订单 3 笔", tb_b["outcomes"][0])
+            self.assertTrue(any("等待域名备案通过" in b for b in tb_b["blockers_and_pitfalls"]))
+            self.assertTrue(any("禁止再走低质群发渠道" in b for b in tb_b["blockers_and_pitfalls"]))
+
+            # Verify frontend app.js escapes XSS payloads in renderTruthBoard & renderGenerationBadge
+            st_js, _, raw_js = _http_request(f"{base_url}/static/app.js")
+            self.assertEqual(st_js, 200)
+            js_src = raw_js.decode("utf-8")
+            self.assertIn("renderTruthBoard", js_src)
+            self.assertIn("renderGenerationBadge", js_src)
+        finally:
+            self._stop_server(server, thread)
 
 
 if __name__ == "__main__":

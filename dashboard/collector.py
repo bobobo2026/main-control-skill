@@ -61,6 +61,38 @@ SOURCE_LABELS: dict[str, str] = {
     "local_scan": "本地发现",
 }
 
+MAIN_CONTROL_GENERATION_LABELS: dict[str, str] = {
+    "v3": "🧠 大衍3",
+    "legacy": "⭐ 旧版",
+    "unknown": "未标注",
+}
+
+_GENERATION_PRIORITY: dict[str, int] = {
+    "unknown": 0,
+    "legacy": 1,
+    "v3": 2,
+}
+
+_V3_MAIN_CONTROL_RE = re.compile(r"^\s*🧠\s+.+?[｜|]\s*大衍\s*3(?:\.0)?\s*$")
+_LEGACY_MAIN_CONTROL_RE = re.compile(r"^\s*⭐\s+.+?[｜|]\s*(?:大衍|主控)\s*$")
+_TRUTH_OUTCOME_HEADING_RE = re.compile(
+    r"outcome|真实结果|真实业务结果|核心结果|业务结果|北极星|当前真相|实测结果|实测基线|达成结果|产出结果",
+    re.IGNORECASE,
+)
+_TRUTH_BLOCKER_HEADING_RE = re.compile(
+    r"卡点|阻塞|瓶颈|风险|待拍板|在跑|blocker",
+    re.IGNORECASE,
+)
+_TRUTH_PITFALL_HEADING_RE = re.compile(
+    r"雷区|否决|禁区|证伪|踩坑|教训|kill|pitfall|veto|dead[\s\-]?end|anti[\s\-]?pattern",
+    re.IGNORECASE,
+)
+_TRUTH_UPDATED_RE = re.compile(
+    r"(?:最后校准|更新时间|更新于|最后更新|updated[_\s-]*at|last\s+updated)\s*[：:]\s*([^｜|\n]+)",
+    re.IGNORECASE,
+)
+_ORDERED_BULLET_RE = re.compile(r"^\d+[.)、]\s+")
+_TABLE_SEP_RE = re.compile(r"^\|?[\s:\-|—]+\|?$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 
 
@@ -171,7 +203,37 @@ class DiscoveredProject:
     registry_updated_at: str | None = None
     main_thread_id: str | None = None
     main_session_id: str | None = None
+    main_control_title: str | None = None
+    main_control_generation: str = "unknown"
     _name_priority: int = 99
+
+
+def classify_main_control_title(title: str | None) -> str:
+    """Classify a main-control title into 'v3' (🧠 <proj>｜大衍3), 'legacy' (⭐ <proj>｜大衍/主控), or 'unknown'."""
+    text = str(title or "").strip()
+    if not text:
+        return "unknown"
+    if _V3_MAIN_CONTROL_RE.match(text):
+        return "v3"
+    if _LEGACY_MAIN_CONTROL_RE.match(text):
+        return "legacy"
+    return "unknown"
+
+
+def _merge_main_control_meta(
+    target: DiscoveredProject, raw_title: str | None
+) -> None:
+    clean_title = str(raw_title or "").strip()
+    if not clean_title:
+        return
+    new_gen = classify_main_control_title(clean_title)
+    new_rank = _GENERATION_PRIORITY.get(new_gen, 0)
+    cur_rank = _GENERATION_PRIORITY.get(target.main_control_generation, 0)
+    if new_rank > cur_rank or (new_rank == cur_rank and new_rank > 0 and not target.main_control_title):
+        target.main_control_generation = new_gen
+        target.main_control_title = clean_title
+    elif not target.main_control_title and cur_rank == 0:
+        target.main_control_title = clean_title
 
 
 def load_calc_module() -> ModuleType:
@@ -224,6 +286,7 @@ def _register_candidate(
     registry_updated_at: str | None = None,
     main_thread_id: str | None = None,
     main_session_id: str | None = None,
+    main_control_title: str | None = None,
 ) -> None:
     try:
         canon = canonical_root(raw_root)
@@ -233,7 +296,7 @@ def _register_candidate(
 
     existing = registry.get(canon)
     if existing is None:
-        registry[canon] = DiscoveredProject(
+        item = DiscoveredProject(
             root=canon,
             display_name=clean_name,
             sources=[source],
@@ -242,6 +305,8 @@ def _register_candidate(
             main_session_id=main_session_id or None,
             _name_priority=name_priority if (name or "").strip() else 99,
         )
+        _merge_main_control_meta(item, main_control_title)
+        registry[canon] = item
         return
 
     if source not in existing.sources:
@@ -257,6 +322,7 @@ def _register_candidate(
         not existing.registry_updated_at or registry_updated_at > existing.registry_updated_at
     ):
         existing.registry_updated_at = registry_updated_at
+    _merge_main_control_meta(existing, main_control_title)
 
 
 def _read_registry_json(
@@ -294,6 +360,7 @@ def _read_registry_json(
             registry_updated_at=str(item.get("updated_at") or "") or None,
             main_thread_id=str(item.get("main_thread_id") or "") or None,
             main_session_id=str(item.get("main_session_id") or "") or None,
+            main_control_title=str(item.get("title") or "") or None,
         )
 
 
@@ -306,15 +373,40 @@ def _read_t3_sqlite_projects(
         return
     scratch_canon = canonical_root(Path.home() / ".t3" / "scratch")
     conn: sqlite3.Connection | None = None
+    thread_meta_by_project: dict[str, tuple[str, str, str]] = {}
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=1.5)
         rows = conn.execute(
             """
-            SELECT title, workspace_root
+            SELECT project_id, title, workspace_root
             FROM projection_projects
             WHERE deleted_at IS NULL AND archived_at IS NULL
             """
         ).fetchall()
+        # Optional enrichment from live T3 threads table (ignore cleanly if absent in minimal DBs)
+        for table_name in ("orchestration_v2_projection_threads", "projection_threads"):
+            try:
+                t_rows = conn.execute(
+                    f"""
+                    SELECT project_id, thread_id, title
+                    FROM {table_name}
+                    WHERE deleted_at IS NULL AND archived_at IS NULL
+                    ORDER BY updated_at DESC
+                    """
+                ).fetchall()
+            except sqlite3.Error:
+                continue
+            for proj_id, thread_id, thread_title in t_rows:
+                pid = str(proj_id or "").strip()
+                t_title = str(thread_title or "").strip()
+                if not pid or not t_title:
+                    continue
+                gen = classify_main_control_title(t_title)
+                if gen == "unknown":
+                    continue
+                cur = thread_meta_by_project.get(pid)
+                if cur is None or _GENERATION_PRIORITY[gen] > _GENERATION_PRIORITY[cur[0]]:
+                    thread_meta_by_project[pid] = (gen, t_title, str(thread_id or "").strip())
     except Exception as exc:
         warnings.append(f"只读查询 T3 项目库 {db_path} 失败：{exc}")
         return
@@ -325,7 +417,7 @@ def _read_t3_sqlite_projects(
             except Exception:
                 pass
 
-    for title, workspace_root in rows:
+    for project_id, title, workspace_root in rows:
         raw_root = str(workspace_root or "").strip()
         if not raw_root:
             continue
@@ -336,13 +428,25 @@ def _read_t3_sqlite_projects(
         if canon == scratch_canon:
             continue
         state_file = Path(canon) / "ops" / "ceo" / "weekly-state.json"
-        if canon in registry or state_file.exists():
+        truth_board_file = Path(canon) / "ops" / "ceo" / "truth-board.md"
+        t_meta = thread_meta_by_project.get(str(project_id or "").strip())
+        mc_gen = t_meta[0] if t_meta else "unknown"
+        mc_title = t_meta[1] if t_meta else None
+        mc_thread_id = t_meta[2] if t_meta else None
+        if (
+            canon in registry
+            or state_file.exists()
+            or truth_board_file.exists()
+            or mc_gen == "v3"
+        ):
             _register_candidate(
                 registry,
                 canon,
                 str(title or ""),
                 "t3_project",
                 name_priority=2,
+                main_thread_id=mc_thread_id,
+                main_control_title=mc_title,
             )
 
 
@@ -363,7 +467,8 @@ def _scan_extra_dirs_for_weekly_state(
             if not child.is_dir() or child.name.startswith("."):
                 continue
             state_file = child / "ops" / "ceo" / "weekly-state.json"
-            if state_file.exists():
+            truth_board_file = child / "ops" / "ceo" / "truth-board.md"
+            if state_file.exists() or truth_board_file.exists():
                 _register_candidate(
                     registry,
                     str(child),
@@ -597,6 +702,185 @@ def extract_ledger_summary(ledger_path: Path) -> dict[str, Any] | None:
         "highlights": highlights,
         "mtime": mtime_iso,
         "path": str(ledger_path),
+    }
+
+
+def _clean_truth_line(text: str, *, max_len: int = 140) -> str:
+    s = _MD_LINK_RE.sub(r"\1", text)
+    s = s.replace("**", "").replace("__", "").replace("`", "")
+    s = "".join(ch for ch in s if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > max_len:
+        s = s[: max_len - 3].rstrip() + "..."
+    return s
+
+
+def _classify_truth_heading(heading_text: str) -> str:
+    out_match = _TRUTH_OUTCOME_HEADING_RE.search(heading_text)
+    pit_match = _TRUTH_PITFALL_HEADING_RE.search(heading_text)
+    blk_match = _TRUTH_BLOCKER_HEADING_RE.search(heading_text)
+    matches = []
+    if out_match:
+        matches.append((out_match.start(), "outcome"))
+    if pit_match:
+        matches.append((pit_match.start(), "pitfall"))
+    if blk_match:
+        matches.append((blk_match.start(), "blocker"))
+    if not matches:
+        return "other"
+    matches.sort(key=lambda pair: pair[0])
+    return matches[0][1]
+
+
+def extract_truth_board(truth_board_path: Path) -> dict[str, Any] | None:
+    """Strictly read-only parser for `<project_root>/ops/ceo/truth-board.md`.
+
+    Extracts compact plain-text bullet points for Outcome and Blockers/Pitfalls
+    (falling back to top highlights for custom headings). Returns None cleanly
+    when absent, empty, or unreadable.
+    """
+    if not truth_board_path.exists() or not truth_board_path.is_file():
+        return None
+    try:
+        with truth_board_path.open("r", encoding="utf-8", errors="replace") as fh:
+            content = fh.read(131072)
+    except OSError:
+        return None
+    if not content.strip():
+        return None
+
+    lines = content.splitlines()
+    title = ""
+    explicit_updated = ""
+    current_bucket = "other"
+    in_code_fence = False
+
+    outcomes: list[str] = []
+    blockers_only: list[str] = []
+    pitfalls_only: list[str] = []
+    other_items: list[str] = []
+    seen_per_bucket: dict[str, set[str]] = {
+        "outcome": set(),
+        "blocker": set(),
+        "pitfall": set(),
+        "other": set(),
+    }
+
+    def _add_point(bucket: str, text: str) -> None:
+        cleaned = _clean_truth_line(text)
+        if not cleaned or cleaned in seen_per_bucket[bucket]:
+            return
+        if bucket == "outcome":
+            target_list, cap = outcomes, 3
+        elif bucket == "blocker":
+            target_list, cap = blockers_only, 3
+        elif bucket == "pitfall":
+            target_list, cap = pitfalls_only, 3
+        else:
+            target_list, cap = other_items, 4
+        if len(target_list) >= cap:
+            return
+        seen_per_bucket[bucket].add(cleaned)
+        target_list.append(cleaned)
+
+    total_lines = len(lines)
+    idx = 0
+    while idx < total_lines:
+        stripped = lines[idx].strip()
+        idx += 1
+
+        if stripped.startswith(("```", "~~~")):
+            in_code_fence = not in_code_fence
+            continue
+        if in_code_fence or not stripped or stripped.startswith("---"):
+            continue
+
+        if stripped.startswith("# ") and not title:
+            title = _clean_truth_line(stripped[2:], max_len=80)
+            continue
+
+        if stripped.startswith("##"):
+            heading_body = stripped.lstrip("#").strip()
+            current_bucket = _classify_truth_heading(heading_body)
+            continue
+
+        if stripped.startswith(">"):
+            quote_body = stripped.lstrip(">").strip()
+            upd_m = _TRUTH_UPDATED_RE.search(quote_body)
+            if upd_m and not explicit_updated:
+                explicit_updated = _clean_truth_line(upd_m.group(1), max_len=48)
+            continue
+
+        # Handle compact Markdown tables (skip header row before separator & separator itself)
+        if stripped.startswith("|") and stripped.endswith("|"):
+            if _TABLE_SEP_RE.match(stripped):
+                continue
+            next_line = lines[idx].strip() if idx < total_lines else ""
+            if next_line and _TABLE_SEP_RE.match(next_line):
+                continue
+            cells = [
+                _clean_truth_line(c, max_len=60)
+                for c in stripped.strip("|").split("|")
+            ]
+            cells = [c for c in cells if c and c not in ("—", "-", "N/A")]
+            if cells:
+                compact_cells = cells[:3]
+                row_text = (
+                    f"{compact_cells[0]}：{' · '.join(compact_cells[1:])}"
+                    if len(compact_cells) >= 2
+                    else compact_cells[0]
+                )
+                _add_point(current_bucket, row_text)
+            continue
+
+        bullet_text: str | None = None
+        if stripped.startswith(("- ", "* ", "• ")):
+            bullet_text = stripped[2:].strip()
+        elif _ORDERED_BULLET_RE.match(stripped):
+            bullet_text = _ORDERED_BULLET_RE.sub("", stripped, count=1).strip()
+
+        candidate = bullet_text if bullet_text is not None else stripped
+        upd_m = _TRUTH_UPDATED_RE.match(_clean_truth_line(candidate, max_len=140))
+        if upd_m and not explicit_updated:
+            explicit_updated = _clean_truth_line(upd_m.group(1), max_len=48)
+            continue
+
+        _add_point(current_bucket, candidate)
+
+    # Combine blockers & pitfalls compactly (preserve both when both exist, max 4 total)
+    blockers: list[str] = []
+    if blockers_only and pitfalls_only:
+        blockers.extend(blockers_only[:2])
+        for item in pitfalls_only:
+            if item not in blockers and len(blockers) < 4:
+                blockers.append(item)
+        for item in blockers_only[2:]:
+            if item not in blockers and len(blockers) < 4:
+                blockers.append(item)
+    else:
+        blockers = (blockers_only + pitfalls_only)[:4]
+
+    fallback_highlights = other_items if (not outcomes and not blockers) else []
+    total_items = len(outcomes) + len(blockers) + len(fallback_highlights)
+    if total_items == 0:
+        return None
+
+    try:
+        mtime_iso = datetime.fromtimestamp(
+            truth_board_path.stat().st_mtime, tz=DEFAULT_TZ
+        ).isoformat(timespec="seconds")
+    except OSError:
+        mtime_iso = None
+
+    return {
+        "title": title or "一页纸真相板",
+        "outcomes": outcomes,
+        "blockers_and_pitfalls": blockers,
+        "highlights": fallback_highlights,
+        "updated_at": explicit_updated or mtime_iso or "",
+        "mtime": mtime_iso,
+        "path": str(truth_board_path),
+        "total_items": total_items,
     }
 
 
@@ -871,6 +1155,11 @@ def evaluate_project(
     root_exists = root_path.exists()
     state_path = root_path / "ops" / "ceo" / "weekly-state.json"
     ledger_path = root_path / "ops" / "ceo" / "weekly-ledger.md"
+    truth_board_path = root_path / "ops" / "ceo" / "truth-board.md"
+    truth_board = extract_truth_board(truth_board_path) if root_exists else None
+    mc_gen = item.main_control_generation or "unknown"
+    mc_gen_label = MAIN_CONTROL_GENERATION_LABELS.get(mc_gen, "未标注")
+    mc_title = item.main_control_title or ""
 
     if proactive_entry is not None and isinstance(
         proactive_entry.get("proactive_enabled"), bool
@@ -947,6 +1236,9 @@ def evaluate_project(
             "state_exists": state_exists,
             "sources": item.sources,
             "source_labels": [SOURCE_LABELS.get(s, s) for s in item.sources],
+            "main_control_generation": mc_gen,
+            "main_control_generation_label": mc_gen_label,
+            "main_control_title": mc_title,
             "goals_ready": False,
             "goal_status": goal_status,
             "goal_status_short": GOAL_STATUS_SHORT_LABELS.get(goal_status, goal_status),
@@ -974,6 +1266,7 @@ def evaluate_project(
             "stagnation_breakers_tripped": [],
             "warnings": [],
             "objectives": [],
+            "truth_board": truth_board,
             "recent_deliverables": deliverables,
             "updated_at": state_mtime,
             "state_mtime": state_mtime,
@@ -1031,6 +1324,9 @@ def evaluate_project(
         "state_exists": state_exists,
         "sources": item.sources,
         "source_labels": [SOURCE_LABELS.get(s, s) for s in item.sources],
+        "main_control_generation": mc_gen,
+        "main_control_generation_label": mc_gen_label,
+        "main_control_title": mc_title,
         "goals_ready": goals_ready,
         "goal_status": goal_status,
         "goal_status_short": GOAL_STATUS_SHORT_LABELS.get(goal_status, goal_status),
@@ -1060,6 +1356,7 @@ def evaluate_project(
         ),
         "warnings": list(summary.get("warnings") or []),
         "objectives": objectives,
+        "truth_board": truth_board,
         "recent_deliverables": deliverables,
         "updated_at": recorded_updated_at,
         "state_mtime": state_mtime,
@@ -1178,6 +1475,13 @@ def collect_dashboard_snapshot(
     projects_with_deliverables_count = sum(
         1 for p in projects if len(p.get("recent_deliverables") or []) > 0
     )
+    generation_counts: dict[str, int] = {"v3": 0, "legacy": 0, "unknown": 0}
+    for p in projects:
+        g = p.get("main_control_generation") or "unknown"
+        generation_counts[g] = generation_counts.get(g, 0) + 1
+    projects_with_truth_board_count = sum(
+        1 for p in projects if p.get("truth_board") is not None
+    )
 
     elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
@@ -1201,6 +1505,8 @@ def collect_dashboard_snapshot(
             "cron_failed_projects_count": cron_failed_count,
             "deliverables_total_count": deliverables_total_count,
             "projects_with_deliverables_count": projects_with_deliverables_count,
+            "generation_counts": generation_counts,
+            "projects_with_truth_board_count": projects_with_truth_board_count,
             "tier_counts": tier_counts,
         },
         "projects": projects,

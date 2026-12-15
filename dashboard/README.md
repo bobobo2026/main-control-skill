@@ -17,6 +17,9 @@
 4. **最近交付摘要与产物直达链接（零 Token 直读）**：
    - 按 `os.path.realpath(project_root)` 只读聚合 `~/.t3/recent-deliverables.json`（支持 `MAIN_CONTROL_DELIVERABLES_PATH` 覆盖）与项目 `ops/ceo/weekly-state.json` 内可选的 `recent_deliverables`，合并去重后在项目卡片底部紧凑展示最新 3 条（无记录时自动隐藏）；
    - 所有外部链接均经后端与前端双重校验，严格仅放行 `http://` 与 `https://`（拦截 `javascript:` / `data:` 等危险协议），并在新标签页安全打开。
+5. **大衍 3.0 主控代际识别与一页纸真相板只读展示**：
+   - 自动识别 `~/.t3/project-main-controls.json` 及只读 T3 SQLite 线程标题中的主控代际（`🧠 <项目名>｜大衍3` 高亮展示为 `🧠 大衍3`，旧版 `⭐ <项目名>｜大衍` / `⭐ <项目名>｜主控` 展示为 `⭐ 旧版`，未标注时优雅降级），支持按代际筛选与总览计数；
+   - 只读解析各项目可选的 `ops/ceo/truth-board.md`，提取「真实结果 Outcome」「卡点 / 已否决雷区」紧凑纯文本摘要并严格防 XSS 转义展示；文件缺失或为空时安静隐藏零报错。
 
 ## 快速启停
 

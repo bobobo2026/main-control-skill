@@ -7,6 +7,7 @@
   const state = {
     snapshot: null,
     filter: "all",
+    generation: "all",
     search: "",
     sort: "default",
     autoRefresh: true,
@@ -46,6 +47,7 @@
     cntProactiveOn: document.getElementById("cnt-proactive-on"),
     cntProactivePaused: document.getElementById("cnt-proactive-paused"),
     searchInput: document.getElementById("search-input"),
+    generationSelect: document.getElementById("generation-select"),
     sortSelect: document.getElementById("sort-select"),
     btnToggleAllKRs: document.getElementById("btn-toggle-all-krs"),
     contentRoot: document.getElementById("content-root"),
@@ -164,6 +166,18 @@
       if ((deliv.thread_title || "").toLowerCase().includes(q)) return true;
       if ((deliv.summary || "").toLowerCase().includes(q)) return true;
     }
+    if ((project.main_control_generation_label || "").toLowerCase().includes(q)) return true;
+    if ((project.main_control_title || "").toLowerCase().includes(q)) return true;
+    const tb = project.truth_board;
+    if (tb) {
+      for (const line of [
+        ...(tb.outcomes || []),
+        ...(tb.blockers_and_pitfalls || []),
+        ...(tb.highlights || []),
+      ]) {
+        if (String(line || "").toLowerCase().includes(q)) return true;
+      }
+    }
     return false;
   }
 
@@ -174,6 +188,10 @@
       if (state.filter === "missing_goals" && p.goals_ready) return false;
       if (state.filter === "proactive_on" && !p.proactive_enabled) return false;
       if (state.filter === "proactive_paused" && p.proactive_enabled) return false;
+      if (state.generation !== "all") {
+        const gen = p.main_control_generation || "unknown";
+        if (gen !== state.generation) return false;
+      }
       return matchesSearch(p, q);
     });
   }
@@ -391,6 +409,84 @@
     `;
   }
 
+  function renderGenerationBadge(project) {
+    const gen = project.main_control_generation || "unknown";
+    const label = project.main_control_generation_label || (gen === "v3" ? "🧠 大衍3" : gen === "legacy" ? "⭐ 旧版" : "未标注");
+    const cls =
+      gen === "v3"
+        ? "pill-gen-v3"
+        : gen === "legacy"
+          ? "pill-gen-legacy"
+          : "pill-gen-unknown";
+    const tip = project.main_control_title
+      ? `主控标题：${project.main_control_title}`
+      : gen === "unknown"
+        ? "未检测到主控线程代际标注"
+        : label;
+    return `<span class="pill ${cls}" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
+  }
+
+  function renderTruthBoard(project) {
+    const tb = project.truth_board;
+    if (!tb || typeof tb !== "object") return "";
+    const outcomes = Array.isArray(tb.outcomes) ? tb.outcomes : [];
+    const blockers = Array.isArray(tb.blockers_and_pitfalls) ? tb.blockers_and_pitfalls : [];
+    const highlights = Array.isArray(tb.highlights) ? tb.highlights : [];
+    if (outcomes.length === 0 && blockers.length === 0 && highlights.length === 0) {
+      return "";
+    }
+
+    const blocks = [];
+    if (outcomes.length > 0) {
+      const items = outcomes
+        .map((line) => `<li>${escapeHtml(line)}</li>`)
+        .join("");
+      blocks.push(`
+        <div class="truth-group">
+          <div class="truth-group-label truth-label-outcome">真实结果 Outcome</div>
+          <ul class="truth-list">${items}</ul>
+        </div>
+      `);
+    }
+    if (blockers.length > 0) {
+      const items = blockers
+        .map((line) => `<li>${escapeHtml(line)}</li>`)
+        .join("");
+      blocks.push(`
+        <div class="truth-group">
+          <div class="truth-group-label truth-label-blocker">卡点 / 已否决雷区</div>
+          <ul class="truth-list">${items}</ul>
+        </div>
+      `);
+    }
+    if (blocks.length === 0 && highlights.length > 0) {
+      const items = highlights
+        .map((line) => `<li>${escapeHtml(line)}</li>`)
+        .join("");
+      blocks.push(`
+        <div class="truth-group">
+          <ul class="truth-list">${items}</ul>
+        </div>
+      `);
+    }
+
+    const updatedHtml = tb.updated_at
+      ? `<span class="truth-time tabular" title="${escapeHtml(tb.path || "ops/ceo/truth-board.md")}">${escapeHtml(shortTimestamp(tb.updated_at) || tb.updated_at)}</span>`
+      : "";
+
+    return `
+      <div class="truth-board-section" data-truth-board="true">
+        <div class="truth-board-head">
+          <span class="truth-board-title" title="${escapeHtml(tb.title || "一页纸真相板")}">📋 真相板</span>
+          ${updatedHtml}
+        </div>
+        <div class="truth-board-body">
+          ${blocks.join("")}
+        </div>
+      </div>
+    `;
+  }
+
   function renderActiveCard(project) {
     const rate = typeof project.weighted_completion_rate === "number" ? project.weighted_completion_rate : 0;
     const clampedRate = Math.max(0, Math.min(100, rate));
@@ -492,6 +588,7 @@
               ${closedBadge}
             </div>
             <div class="card-badges">
+              ${renderGenerationBadge(project)}
               <span class="pill ${cadenceBadgeClass(project.cadence_tier_display)}">${escapeHtml(project.cadence_tier_label)}</span>
               ${pausedBadge}
               ${cadenceChangeBadge}
@@ -522,6 +619,8 @@
         </div>
 
         ${extraDetailHtml}
+
+        ${renderTruthBoard(project)}
 
         ${renderRecentDeliverables(project)}
 
@@ -565,6 +664,7 @@
               <h3 class="card-title">${escapeHtml(project.name)}</h3>
             </div>
             <div class="card-badges">
+              ${renderGenerationBadge(project)}
               <span class="pill ${missingReasonBadgeClass(project.goal_status)}">${escapeHtml(project.goal_status_short)}</span>
               ${pausedBadge}
               ${sourceBadges}
@@ -578,6 +678,8 @@
         </div>
 
         ${previewHtml}
+
+        ${renderTruthBoard(project)}
 
         ${renderRecentDeliverables(project)}
 
@@ -606,6 +708,16 @@
     els.lastSync.textContent = `更新于 ${shortTimestamp(ov.generated_at) || "刚刚"}`;
 
     els.kpiTotal.textContent = String(ov.total_projects ?? 0);
+    const gc = ov.generation_counts || {};
+    const totalNotes = [
+      `🧠 大衍3 ${gc.v3 ?? 0}`,
+      `⭐ 旧版 ${gc.legacy ?? 0}`,
+      `未标注 ${gc.unknown ?? 0}`,
+    ];
+    if ((ov.projects_with_truth_board_count || 0) > 0) {
+      totalNotes.push(`真相板 ${ov.projects_with_truth_board_count}`);
+    }
+    els.kpiTotalFoot.textContent = totalNotes.join(" · ");
     els.kpiActiveCount.textContent = String(ov.active_goals_count ?? 0);
     els.kpiAvgRate.textContent =
       typeof ov.average_completion_rate === "number"
@@ -829,6 +941,13 @@
     state.search = e.target.value || "";
     renderProjects();
   });
+
+  if (els.generationSelect) {
+    els.generationSelect.addEventListener("change", (e) => {
+      state.generation = e.target.value || "all";
+      renderProjects();
+    });
+  }
 
   els.sortSelect.addEventListener("change", (e) => {
     state.sort = e.target.value || "default";

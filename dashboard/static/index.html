@@ -114,6 +114,12 @@
             autocomplete="off"
           >
         </label>
+        <select id="generation-select" class="select-input" aria-label="主控代际筛选">
+          <option value="all">代际：全部</option>
+          <option value="v3">代际：🧠 大衍3</option>
+          <option value="legacy">代际：⭐ 旧版</option>
+          <option value="unknown">代际：未标注</option>
+        </select>
         <select id="sort-select" class="select-input" aria-label="排序方式">
           <option value="default">排序：默认推荐</option>
           <option value="rate_desc">排序：进度从高到低</option>
@@ -134,7 +140,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span>本地只读外部项目 <code>ops/ceo/weekly-state.json</code> · 口径复用 <code>dsh/scripts/ceo_progress_calc.py</code></span>
+      <span>本地只读外部项目 <code>ops/ceo/weekly-state.json</code> 与 <code>truth-board.md</code> · 口径复用 <code>dsh/scripts/ceo_progress_calc.py</code></span>
       <span id="footer-meta" class="tabular"></span>
     </div>
   </footer>
