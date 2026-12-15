@@ -716,6 +716,22 @@ end
          "Cross-module recent-deliverables.json contract referenced in #{rel}")
 end
 
+# 20f. Act-first autonomous decision rule & strict two-condition escalation gate (T-261215-01)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_act_first = txt.include?("先干再报") &&
+                  (txt.include?("严禁讨授权式反问") || txt.include?("讨授权式反问")) &&
+                  txt.include?("硬卡死") && txt.include?("已决策并开跑") &&
+                  (txt.include?("客观缺少必须由老板提供的信息") || txt.include?("客观缺必须由老板提供的信息"))
+  assert(has_act_first, "Act-first autonomous decision & two-condition escalation rule verified in #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
