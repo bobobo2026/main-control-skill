@@ -850,6 +850,56 @@ assert(global_tpl_txt.include?("own brain") &&
   assert(no_blind_router_dogma, "No residual blind-router or rigid no-subthread-read dogma in #{rel}")
 end
 
+# 20j. Anthropic official main-thread orchestration benchmark & universal pattern absorption (T-261215-06)
+bench_path = File.join(REPO_ROOT, "docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md")
+assert(File.exist?(bench_path), "Anthropic main-thread orchestration benchmark report exists")
+if File.exist?(bench_path)
+  bench_txt = File.read(bench_path, encoding: Encoding::UTF_8)
+  has_anthropic_pillars = bench_txt.include?("Delegate Mode") &&
+                          bench_txt.include?("Shared Task List") &&
+                          bench_txt.include?("TeammateIdle") &&
+                          bench_txt.include?("TaskCompleted") &&
+                          bench_txt.include?("Coordinator Mode") &&
+                          bench_txt.include?("Mandatory Synthesis") &&
+                          bench_txt.include?("Claude Projects") &&
+                          bench_txt.include?("MEMORY.md") &&
+                          bench_txt.include?("Memory-Before-Truncation") &&
+                          bench_txt.include?("Orchestrator-Workers")
+  assert(has_anthropic_pillars, "Benchmark report covers Agent Teams, Coordinator Mode, Claude Projects & Anthropic engineering blogs")
+end
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_anthropic_primitives = txt.include?("反懒惰转发") &&
+                             txt.include?("自包含") &&
+                             (txt.include?("独立新鲜视角验真") || txt.include?("独立验真")) &&
+                             txt.include?("清上下文") &&
+                             txt.include?("Fresh") &&
+                             txt.include?("共享") &&
+                             txt.include?("落盘")
+  assert(has_anthropic_primitives, "Anthropic orchestration primitives (no lazy forwarding, fresh-eyes verify, Continue vs Fresh, shared truth) verified in #{rel}")
+end
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  no_vertical_leak = !txt.include?("小红书") && !txt.include?("抖音") && !txt.include?("视频号") && !txt.include?("短视频")
+  assert(no_vertical_leak, "Zero business-vertical leakage (小红书/抖音/视频号/短视频) in universal doc #{rel}")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [

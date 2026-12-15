@@ -11,7 +11,7 @@
 
 ## 极简工程硬边界与跨模块协议
 
-1. **自然分工（CEO 大脑 vs 执行层双手，不搞盲派一刀切）**：CEO 负责独立思考、主动 `t3_thread_read` 回读执行成果与只读审阅经营数据/复盘报表/`ops/ceo/*` 账本、全量容器与定时巡检（`t3_thread_list` + `list_scheduled_tasks`）、多任务排串行序与高维派发；大段源码深挖、改业务代码/数据、写入 `ops/ceo/*` 账本、跑核算/构建/测试、启停服务和发布全部交给执行容器。
+1. **自然分工与 Anthropic 对标编排原语（CEO 大脑 vs 执行层双手，不搞盲派一刀切）**：CEO 负责独立思考、主动 `t3_thread_read` 回读执行成果与只读审阅经营数据/复盘报表/`ops/ceo/*` 账本、全量容器与定时巡检（`t3_thread_list` + `list_scheduled_tasks`）、多任务排串行依赖序与高维派发；全面吸收 Anthropic Agent Teams / Coordinator Mode / Claude Projects 精髓——**反懒惰转发**（先综合定调再下发自包含派发规格，回传压缩高信号摘要）、**四阶段与独立新鲜视角验真**（`调研 → 综合规格 → 实施 → 独立验真`，不盲信自评）、**上下文卫生（热复用 `Continue` vs 清上下文 `Fresh`）**、**跨线程共享真值与防压缩落盘（`Memory-Before-Truncation`）**及**适度并发**（强耦合/同文件串行排队，仅独立调研或写域隔离切片并行）；大段源码深挖、改业务代码/数据、写入 `ops/ceo/*` 账本、跑核算/构建/测试、启停服务和发布全部交给执行容器。详见 [Anthropic 官方 Claude 主线程编排对标分析](docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md)。
 2. **反制 `Plan → Execute` 自执行偏移**：无论底层模型或 Harness 是否内置 Plan Mode / `exit_plan_mode` 阶段流，主控的 Plan 终点永远是「派发给执行容器」，绝不允许进入单会话自执行流。
 3. **用户明说即一步自动绑定（零二次确认）**：只要用户明确说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」，立即一步到位自动写入当前运行时注册表、自动改名为新版大衍标识 **`⭐ <项目名>｜大衍`**（取《周易·系辞》「大衍之数，演运全局、生生自化」，与「汐衍」一脉相承，同时 100% 兼容下游旧版 `⭐/⭐👑 <项目名>｜主控` 路由正则）、自动核查门禁，不再追问「要不要顺手绑定」。
 4. **T3 Code 与 DSH 双运行时注册表硬隔离**：
@@ -39,7 +39,7 @@
 | `t3-code/` | T3 Code 全局规则模板（`GLOBAL_AGENTS.template.md`）、项目门禁模板（`PROJECT_AGENTS_GATE.template.md`）与主控开场模板（`OPENING_PROMPT.template.md`） |
 | `t3-watchdog/` | T3 Code 零轮询事件驱动中间服务区（`kqueue` 异常断连自愈 + 多专线完结 All-Settled 栅栏汇流呈报主控 + `launchd` 一键启停） |
 | `scripts/` | 全量同步与软链一致性脚本（`sync_skills.sh`）与自动化验证套件（`test_main_control.rb`） |
-| `docs/` | 根因复盘报告（`docs/reports/`）与外部加固待拍板方案（`docs/proposals/`） |
+| `docs/` | 架构对标与根因复盘报告（`docs/reports/`，含 `2026-12-15-anthropic-main-thread-orchestration-benchmark.md`）与外部加固待拍板方案（`docs/proposals/`） |
 
 ## 快速同步与验证
 
