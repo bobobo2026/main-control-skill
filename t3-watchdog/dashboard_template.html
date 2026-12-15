@@ -1591,10 +1591,15 @@
 
   function maskThreadTitle(title, idx, maskedProj) {
     if (!ui.privacyMask) return String(title == null ? '' : title);
-    var t = String(title || '');
-    if (t.indexOf('⭐') === 0 || t.indexOf('大衍') !== -1 || t.indexOf('主控') !== -1) {
+    var t = String(title || '').trim();
+    if (
+      t.indexOf('🧠') === 0 ||
+      t.indexOf('⭐') === 0 ||
+      t.indexOf('👑') === 0 ||
+      /[｜|]\s*(?:大衍\d*|主控)\s*$/.test(t)
+    ) {
       var pBase = maskedProj ? String(maskedProj).split(' · ')[0] : SHOWCASE_ALIASES[strHash(t) % SHOWCASE_ALIASES.length].split(' · ')[0];
-      return '⭐ ' + pBase + '｜大衍';
+      return '🧠 ' + pBase + '｜大衍3';
     }
     if (t.indexOf('百年建筑') !== -1 || t.indexOf('自愈续跑') !== -1) return t;
     return SHOWCASE_THREADS[(idx != null ? Math.abs(idx) : strHash(t)) % SHOWCASE_THREADS.length];
@@ -1668,7 +1673,7 @@
           project_title: '国风工坊 · 历史人文矩阵',
           thread_title: '专线 · 百年建筑史料考据与成片生成',
           url: '#sim', code: 'STREAM_IDLE_TIMEOUT', remaining_sec: 14,
-          message: 'kqueue <0.4ms 捕获断流！正在执行 20s 冷却与零信任状态锁校验，零打扰 ⭐ 大衍主控...'
+          message: 'kqueue <0.4ms 捕获断流！正在执行 20s 冷却与零信任状态锁校验，零打扰 🧠 大衍3 主控...'
         }];
         clone.kpis.pending_retries_count = 1;
       } else {
@@ -1688,7 +1693,7 @@
       if (ui.simStep === 0) {
         clone.staging_buckets = [{
           project_title: '全域增长 · 多专线矩阵',
-          ceo_title: '⭐ 全域增长｜大衍',
+          ceo_title: '🧠 全域增长｜大衍3',
           urgent: false, completed_count: 2, failure_count: 0,
           remaining_sec: 72, progress_ratio: 0.24, items: []
         }];
@@ -1696,7 +1701,7 @@
       } else if (ui.simStep === 1) {
         clone.staging_buckets = [{
           project_title: '全域增长 · 多专线矩阵',
-          ceo_title: '⭐ 全域增长｜大衍',
+          ceo_title: '🧠 全域增长｜大衍3',
           urgent: false, completed_count: 3, failure_count: 0,
           remaining_sec: 11, progress_ratio: 0.88, items: []
         }];
@@ -2167,7 +2172,7 @@
     var stats = (s.watchdog && s.watchdog.stats) || {};
     var nodeGuides = {
       ceo: {
-        tag: '⭐ 大衍战略控制面',
+        tag: '🧠 大衍3 战略控制面',
         cls: 'tag-primary',
         desc: '硬门禁锁定<strong>「只调度、不下场写代码」</strong>；保留纯净长记忆，仅接收汐衍压缩后的高密度阶段简报。'
       },
@@ -2202,7 +2207,7 @@
       heal: [
         '<strong>Step 1/3 · 纳秒断流捕获</strong>：专线跑至 22m46s 触发 15m SSE 静默超时，<code>kqueue</code> 在 &lt;0.4ms 内捕获 WAL 落盘！',
         '<strong>Step 2/3 · 20s 冷却与零信任核验</strong>：复核主人未手动点 Retry 且非全局断网，签发 HMAC 自愈令至无状态秘书...',
-        '<strong>Step 3/3 · 静默自愈闭环</strong>：秘书二次读库确认后自动续跑 #7 轮！全程 <strong>0 打扰 ⭐ 大衍战略上下文</strong>。'
+        '<strong>Step 3/3 · 静默自愈闭环</strong>：秘书二次读库确认后自动续跑 #7 轮！全程 <strong>0 打扰 🧠 大衍3 战略上下文</strong>。'
       ],
       batch: [
         '<strong>Step 1/3 · 碎片回执拦截入桶</strong>：2 条并行专线率先完结，第 3 条仍在运行 —— 汐衍收发室自动蓄水暂缓打扰大衍...',
@@ -2715,7 +2720,7 @@
         : (pr.staged_items_count > 0
             ? '<span class="tag tag-warn">待汇流 ' + pr.staged_items_count + '</span>'
             : '<span class="tag tag-neutral">' + esc(pr.last_active_str) + '</span>');
-      var ceoTxt = ui.privacyMask ? ('⭐ ' + dn.split(' · ')[0] + '｜大衍') : (pr.ceo_title || '未绑定大衍');
+      var ceoTxt = ui.privacyMask ? ('🧠 ' + dn.split(' · ')[0] + '｜大衍3') : (pr.ceo_title || '未绑定大衍3');
 
       html += '<div class="proj-card" data-inspect-proj="' + j + '">' +
         '<div class="feed-head">' +
@@ -2740,7 +2745,7 @@
         var pr = m.raw;
         openInspector({
           badge: m.dispName,
-          title: ui.privacyMask ? ('⭐ ' + m.dispName.split(' · ')[0] + '｜大衍') : (pr.ceo_title || m.dispName),
+          title: ui.privacyMask ? ('🧠 ' + m.dispName.split(' · ')[0] + '｜大衍3') : (pr.ceo_title || m.dispName),
           url: pr.ceo_url,
           kvs: [
             ['持久业务容器', String(pr.thread_count) + ' 条'],
@@ -2866,7 +2871,7 @@
 '2️⃣ 轮询烧钱：为了盯子线程死活，每分钟跑 cron 空耗 Token；\n' +
 '3️⃣ 长轮次假死：20+ 分钟重任务遇到上游 SSE 断流直接躺平，没人点 Retry 就停摆半天。\n\n' +
 '今天刚把「大衍 × 汐衍」双层自治架构拼上最后一块拼图：\n' +
-'• ⭐ 大衍（战略主控）：硬门禁锁定只派发不下场，冲刺/稳态/巡航三档自适应脉冲；\n' +
+'• 🧠 大衍3（战略主控）：硬门禁锁定只派发不下场，冲刺/稳态/巡航三档自适应脉冲；\n' +
 '• 🛡️ 汐衍（kqueue 内核收发室）：直接挂载 SQLite WAL 内核事件，平时 0% CPU、0 Token 休眠，故障落盘 <0.4ms 唤醒；\n' +
 '• ⚡ 20s 断流静默自愈 + 5m≥3线全局断网熔断防风暴；\n' +
 '• 📬 All-Settled 90s 栅栏：同项目多条并行专线全部收口后，自动蒸馏成 1 封高密度简报呈报大衍。\n\n' +
@@ -2882,7 +2887,7 @@
 '【00:10-00:28 核心黑科技】（点上方 SHOT 02：触发断流自愈光束动画）\n' +
 '“普通人用 Agent 遇到 15 分钟超时断流，没人盯着点 Retry 就直接停摆；看这个神经拓扑光束——汐衍收发室直接挂载 macOS kqueue 内核事件，不到 1 毫秒捕获断流，冷却 20 秒校验后自动续跑，全程零打扰 CEO，平时更是 0% CPU、0 Token 轮询！”\n\n' +
 '【00:28-00:46 高光闭环】（点上方 SHOT 03：演示 90s 栅栏合批）\n' +
-'“再看多条专线同时干活时怎么防刷屏：先跑完的回执会被 90 秒 All-Settled 栅栏拦截蓄水，等全项目并行专线全部收口，才自动蒸馏成一封高密度简报呈报给『⭐ 大衍主控』无缝接力下一棒！”\n\n' +
+'“再看多条专线同时干活时怎么防刷屏：先跑完的回执会被 90 秒 All-Settled 栅栏拦截蓄水，等全项目并行专线全部收口，才自动蒸馏成一封高密度简报呈报给『🧠 大衍3 主控』无缝接力下一棒！”\n\n' +
 '【00:46-01:00 硬核收尾】（点上方 SHOT 04 或悬停 7 日曲线与联动环形图）\n' +
 '“如果上游全局断网，5 分钟熔断盾一键防雪崩。过去 7 天真机自主跑完 ' + cSum + ' 轮交付，稳态成功率 ' + rate + '%——这才是真正带内核自愈的多智能体操作系统。”'
       },
@@ -3054,12 +3059,12 @@
       (function(p, idx) {
         var dn = maskProjectName(p.title, idx);
         all.push({
-          label: '⭐ 集群：' + dn,
+          label: '🧠 集群：' + dn,
           sub: '容器 ' + p.thread_count + (p.running_count ? (' · 在跑 ' + p.running_count) : ''),
           act: function() {
             openInspector({
               badge: dn,
-              title: ui.privacyMask ? ('⭐ ' + dn.split(' · ')[0] + '｜大衍') : (p.ceo_title || dn),
+              title: ui.privacyMask ? ('🧠 ' + dn.split(' · ')[0] + '｜大衍3') : (p.ceo_title || dn),
               url: p.ceo_url,
               kvs: [['持久容器', p.thread_count], ['并行在跑', p.running_count], ['24h完结', p.completed_runs_24h], ['最近活跃', p.last_active_str]],
               body: maskText(p.latest_summary || '该集群由大衍主控统一调度，写域硬隔离生效中。')

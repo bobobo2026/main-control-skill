@@ -14,7 +14,7 @@ t3_watchdog.py — T3 Code 零轮询事件驱动中间服务区（异常自愈 +
      5 分钟 ≥3 线程全局断网熔断时，秒级推送 macOS 系统弹窗 + 飞书私聊告警 + 上报对应项目 CEO。
    - P1 阶段收口微批汇流：仅针对主控 MCP 派发的业务执行容器（排除秘书自身、主控自身、定时任务与主人手敲互动），
      按项目开启 All-Settled 90s 静默栅栏（或 10min 防饿死上限），趁 CEO 空闲时打包为 1 条高密度
-     《阶段收口汇流简报》排入 `⭐ <项目名>｜大衍` 队列。
+     《阶段收口汇流简报》排入 `🧠 <项目名>｜大衍3`（向下兼容 `⭐ <项目名>｜大衍` / `主控`）队列。
    - P2 静默台账：例行定时任务正常完结、人工对话轮次与已自愈事件静默记入 `~/.t3-watchdog/ledger/`。
 """
 
@@ -41,7 +41,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-CEO_TITLE_RE = re.compile(r"^⭐(?:👑)?\s*.+?[｜|]\s*(?:大衍|主控)\s*$")
+CEO_TITLE_RE = re.compile(
+    r"^(?:(?:🧠|⭐(?:\s*👑)?|👑)\s*)?[^\s🧠⭐👑｜|][^｜|\r\n]*?[｜|]\s*(?:大衍\d*|主控)\s*$"
+)
+CEO_DAYAN_VER_RE = re.compile(r"[｜|]\s*大衍(\d*)\s*$")
 TASK_ID_RE = re.compile(r"\b(T-\d{6}-\d{2}[A-Za-z0-9_-]*)\b")
 TICKET_ID_RE = re.compile(r"外部工单号[：:]\s*(D-[A-Za-z0-9_-]+)")
 WEEK_ID_RE = re.compile(r"^(?:(\d{4})-)?W(\d{1,2})$", re.IGNORECASE)
@@ -704,7 +707,37 @@ def extract_deliverable_links(text: Optional[str], max_links: int = 6) -> List[D
 def is_ceo_title(title: Optional[str]) -> bool:
     if not title:
         return False
-    return bool(CEO_TITLE_RE.match(title.strip()))
+    s = str(title).strip()
+    if not s or "全局异常与回执收发秘书" in s:
+        return False
+    return bool(CEO_TITLE_RE.match(s))
+
+
+def ceo_title_rank(title: Optional[str]) -> int:
+    """
+    为主控标题计算世代优先级（越高越优先，非主控返回 0）：
+    - 5: 新版 v3.0 `🧠 <项目名>｜大衍3`（及 `🧠 ...｜大衍<n>=3+`）
+    - 4: `🧠 <项目名>｜大衍` 或带版本后缀 `｜大衍3+`（无 🧠 前缀）
+    - 3: 历史 v2 `⭐ <项目名>｜大衍` / 通用 `｜大衍`
+    - 2: 历史升级皇冠 `⭐👑 <项目名>｜主控`
+    - 1: 历史基础 `⭐ <项目名>｜主控` / 通用 `｜主控`
+    """
+    if not is_ceo_title(title):
+        return 0
+    s = str(title).strip()
+    has_brain = s.startswith("🧠")
+    m = CEO_DAYAN_VER_RE.search(s)
+    if m:
+        ver_str = m.group(1)
+        ver_num = int(ver_str) if ver_str.isdigit() else 0
+        if has_brain and ver_num >= 3:
+            return 5
+        if has_brain or ver_num >= 3:
+            return 4
+        return 3
+    if "👑" in s:
+        return 2
+    return 1
 
 
 def parse_iso_ts(ts: Optional[str]) -> Optional[float]:
@@ -1261,16 +1294,33 @@ class T3WatchdogEngine:
             self.logger.warning("原子写入 %s 失败: %s", self.deliverables_path, exc)
             return False
 
+    def _registered_ceo_thread_ids(self) -> set:
+        tids: set = set()
+        if not self.registry_path.is_file():
+            return tids
+        try:
+            reg = json.loads(self.registry_path.read_text(encoding="utf-8"))
+            for entry in reg.get("projects", []):
+                if not entry.get("enabled", True):
+                    continue
+                tid = str(entry.get("main_thread_id") or "").strip()
+                if tid:
+                    tids.add(tid)
+        except Exception as exc:
+            self.logger.debug("读取注册表主控集合失败: %s", exc)
+        return tids
+
     def _resolve_ceo_thread(self, conn: sqlite3.Connection, project_id: str, workspace_root: Optional[str]) -> Optional[Tuple[str, str]]:
         # 1. 优先读 ~/.t3/project-main-controls.json
         if workspace_root and self.registry_path.is_file():
             try:
                 reg = json.loads(self.registry_path.read_text(encoding="utf-8"))
-                norm_root = os.path.abspath(os.path.expanduser(workspace_root))
+                norm_root = canonical_project_root(workspace_root) or os.path.abspath(os.path.expanduser(workspace_root))
                 for entry in reg.get("projects", []):
                     if not entry.get("enabled", True):
                         continue
-                    eroot = os.path.abspath(os.path.expanduser(str(entry.get("root") or "")))
+                    raw_eroot = str(entry.get("root") or "")
+                    eroot = canonical_project_root(raw_eroot) or os.path.abspath(os.path.expanduser(raw_eroot))
                     tid = str(entry.get("main_thread_id") or "").strip()
                     if eroot == norm_root and tid:
                         row = conn.execute(
@@ -1282,20 +1332,36 @@ class T3WatchdogEngine:
             except Exception as exc:
                 self.logger.debug("解析注册表失败: %s", exc)
 
-        # 2. 回退查 statev2.sqlite 同项目下的 ⭐ 大衍 / 旧版 ⭐/⭐👑 主控线程
+        # 2. 回退查 statev2.sqlite 同项目下的主控线程：
+        #    同时支持新版 `🧠 <项目名>｜大衍3`、旧版 `⭐ <项目名>｜大衍` / `⭐/⭐👑 <项目名>｜主控` 及通用 `｜大衍\d*` / `｜主控`
         rows = conn.execute(
             """
-            SELECT thread_id, title
+            SELECT thread_id, title, updated_at
             FROM orchestration_v2_projection_threads
             WHERE project_id = ? AND deleted_at IS NULL AND archived_at IS NULL
-              AND title LIKE '⭐%'
+              AND (
+                  title LIKE '🧠%'
+                  OR title LIKE '⭐%'
+                  OR title LIKE '👑%'
+                  OR title LIKE '%｜大衍%'
+                  OR title LIKE '%|大衍%'
+                  OR title LIKE '%｜主控%'
+                  OR title LIKE '%|主控%'
+              )
             ORDER BY updated_at DESC
             """,
             (project_id,),
         ).fetchall()
+        candidates: List[Tuple[int, float, str, str]] = []
         for r in rows:
-            if is_ceo_title(r["title"]):
-                return str(r["thread_id"]), str(r["title"])
+            ttitle = str(r["title"] or "")
+            rank = ceo_title_rank(ttitle)
+            if rank > 0:
+                candidates.append((rank, parse_iso_ts(r["updated_at"]) or 0.0, str(r["thread_id"]), ttitle))
+        if candidates:
+            candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            _, _, best_tid, best_title = candidates[0]
+            return best_tid, best_title
         return None
 
     def _classify_run_origin(
@@ -1522,12 +1588,13 @@ class T3WatchdogEngine:
                 """
             ).fetchall()
 
+            registered_ceo_tids = self._registered_ceo_thread_ids()
             for r in rows:
                 tid = str(r["thread_id"])
                 ttitle = str(r["thread_title"] or tid)
                 if (self.hub_thread_id and tid == self.hub_thread_id) or "全局异常与回执收发秘书" in ttitle:
                     continue
-                if is_ceo_title(ttitle):
+                if is_ceo_title(ttitle) or tid in registered_ceo_tids:
                     continue
                 canon = canonical_project_root(str(r["workspace_root"]))
                 if not canon:
@@ -1936,8 +2003,8 @@ class T3WatchdogEngine:
         completed_ts = parse_iso_ts(run_payload.get("completedAt")) or self.now_fn()
         duration_sec = (completed_ts - started_ts) if started_ts else None
 
-        is_ceo = is_ceo_title(thread_title)
         ceo_info = self._resolve_ceo_thread(conn, project_id, workspace_root) if project_id else None
+        is_ceo = is_ceo_title(thread_title) or bool(ceo_info and ceo_info[0] == thread_id)
         origin, task_label, pure_task_id, is_relay = self._inspect_run_origin(conn, thread_id, run_ordinal, umid)
 
         # 原生 waitingForInput / waiting 状态：直接走最高优阻塞穿透闸
@@ -2324,7 +2391,10 @@ class T3WatchdogEngine:
 
             project_title = str(pending.get("project_title") or project_id)
             workspace_root = pending.get("workspace_root")
-            ceo_tid = str(pending.get("ceo_thread_id") or "")
+            resolved_ceo = self._resolve_ceo_thread(conn, project_id, workspace_root)
+            ceo_tid = resolved_ceo[0] if resolved_ceo else str(pending.get("ceo_thread_id") or "")
+            if not ceo_tid:
+                continue
 
             # 条件 1：项目主动推进开关必须为开启态
             if not self.is_project_proactive_enabled(workspace_root):
@@ -2693,7 +2763,8 @@ class T3WatchdogEngine:
         tr_state["retry_timestamps"] = [t for t in tr_state.get("retry_timestamps", []) if now - float(t) <= 1800]
 
         can_auto_retry = (
-            cls["category"] == "transient"
+            is_execution_container
+            and cls["category"] == "transient"
             and bool(self.config.get("auto_retry_enabled", True))
             and not in_global_outage
             and project_id not in set(self.config.get("no_auto_retry_project_ids") or [])
@@ -2746,16 +2817,15 @@ class T3WatchdogEngine:
             self.logger.info("P0 瞬态断连入队自愈 (%ss 后续跑): [%s] %s (%s)", cooldown, project_title, thread_title, cls["code"])
             return
 
-        # 走到此处：非瞬态错误 / 自动续跑后仍失败 / 全局断网熔断期 → 升级 P0 告警
-        reason_tag = (
-            "全局上游熔断期内暂停重试"
-            if in_global_outage
-            else (
-                f"自动续跑已达上限 (连续失败 {tr_state['consecutive_failures']} 次)"
-                if cls["category"] == "transient"
-                else "不可自动重试错误"
-            )
-        )
+        # 走到此处：主控线程 / 非瞬态错误 / 自动续跑后仍失败 / 全局断网熔断期 → 升级 P0 告警（不误当执行容器续跑）
+        if not is_execution_container:
+            reason_tag = "主控线程不触发自动续跑"
+        elif in_global_outage:
+            reason_tag = "全局上游熔断期内暂停重试"
+        elif cls["category"] == "transient":
+            reason_tag = f"自动续跑已达上限 (连续失败 {tr_state['consecutive_failures']} 次)"
+        else:
+            reason_tag = "不可自动重试错误"
         self._escalate_fatal_failure(
             thread_id=thread_id,
             thread_title=thread_title,
@@ -2914,6 +2984,9 @@ class T3WatchdogEngine:
         for tid in due_tids:
             item = self.state["pending_retries"].pop(tid)
             if in_global_outage:
+                continue
+            if item.get("is_ceo") or is_ceo_title(item.get("thread_title")):
+                self.logger.info("安全门禁：跳过主控线程待续跑项 (%s)", item.get("thread_title"))
                 continue
 
             # 发送前最后一道本地真值锁：必须仍处于同一条 failed run！

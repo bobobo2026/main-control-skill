@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from t3_watchdog import (
     TASK_ID_RE,
     TICKET_ID_RE,
+    canonical_project_root,
+    ceo_title_rank,
     classify_error_item,
     clean_digest,
     format_duration,
@@ -134,6 +136,25 @@ def build_live_snapshot(
                         "latest_summary": None,
                     }
 
+            # 1.5 读取 ~/.t3/project-main-controls.json 绑定主控映射（优先级高于标题回退）
+            reg_bound_by_root: Dict[str, str] = {}
+            reg_path_cfg = watchdog_config.get("t3_registry_path") or "~/.t3/project-main-controls.json"
+            reg_path = Path(os.path.expanduser(str(reg_path_cfg)))
+            if reg_path.is_file():
+                try:
+                    reg_doc = json.loads(reg_path.read_text(encoding="utf-8"))
+                    for entry in reg_doc.get("projects", []):
+                        if not entry.get("enabled", True):
+                            continue
+                        raw_r = str(entry.get("root") or "")
+                        eroot = canonical_project_root(raw_r) or os.path.abspath(os.path.expanduser(raw_r))
+                        mtid = str(entry.get("main_thread_id") or "").strip()
+                        if eroot and mtid:
+                            reg_bound_by_root[eroot] = mtid
+                except Exception:
+                    pass
+            reg_bound_tids = set(reg_bound_by_root.values())
+
             # 2. 线程归属与主控识别
             threads_meta: Dict[str, Dict[str, Any]] = {}
             if "orchestration_v2_projection_threads" in tables:
@@ -154,7 +175,16 @@ def build_live_snapshot(
                     pid = str(t["project_id"])
                     ttitle = str(t["title"] or tid)
                     uts = parse_iso_ts(t["updated_at"]) or 0.0
-                    is_ceo = is_ceo_title(ttitle)
+                    proj = projects_map.get(pid)
+                    bound_tid = None
+                    if proj and proj.get("workspace_root"):
+                        p_root = canonical_project_root(proj["workspace_root"]) or os.path.abspath(
+                            os.path.expanduser(proj["workspace_root"])
+                        )
+                        bound_tid = reg_bound_by_root.get(p_root)
+                    title_rank = ceo_title_rank(ttitle)
+                    is_bound_ceo = (bound_tid is not None and tid == bound_tid) or (tid in reg_bound_tids)
+                    is_ceo = (title_rank > 0) or is_bound_ceo
                     threads_meta[tid] = {
                         "thread_id": tid,
                         "project_id": pid,
@@ -162,18 +192,21 @@ def build_live_snapshot(
                         "updated_ts": uts,
                         "is_ceo": is_ceo,
                     }
-                    proj = projects_map.get(pid)
                     if proj:
                         proj["thread_count"] += 1
                         if uts > proj["last_active_ts"]:
                             proj["last_active_ts"] = uts
                             proj["latest_thread_title"] = ttitle
-                        is_upgraded = ("大衍" in ttitle) or ("👑" in ttitle)
-                        if is_ceo and (proj["ceo_thread_id"] is None or is_upgraded):
-                            proj["ceo_thread_id"] = tid
-                            proj["ceo_title"] = ttitle
-                            proj["ceo_url"] = make_url(tid)
-                            proj["ceo_upgraded_crown"] = is_upgraded
+                        if is_ceo:
+                            # 优先级：注册表显式绑定 > 新版 🧠 <项目名>｜大衍3 (rank 5) > 历史 ⭐ 大衍 (rank 3) > 旧版主控 (rank 1-2)
+                            cand_rank = 100 if (bound_tid is not None and tid == bound_tid) else max(1, title_rank)
+                            cur_rank = int(proj.get("_ceo_rank") or 0)
+                            if proj["ceo_thread_id"] is None or cand_rank > cur_rank:
+                                proj["ceo_thread_id"] = tid
+                                proj["ceo_title"] = ttitle
+                                proj["ceo_url"] = make_url(tid)
+                                proj["ceo_upgraded_crown"] = (title_rank >= 2) or (cand_rank >= 100)
+                                proj["_ceo_rank"] = cand_rank
 
             # 3. 7 日趋势 + 24h 小时脉冲 + 在跑容器 + 近期完结 + 异常谱系（单次扫描 projection_runs，仅 ~1500 行极快）
             today_date = dt.datetime.fromtimestamp(now).date()
@@ -461,7 +494,7 @@ def build_live_snapshot(
             {
                 "project_id": pid,
                 "project_title": b.get("project_title") or pid,
-                "ceo_title": b.get("ceo_title") or "大衍",
+                "ceo_title": b.get("ceo_title") or "大衍3",
                 "ceo_url": make_url(b["ceo_thread_id"]) if b.get("ceo_thread_id") else None,
                 "urgent": bool(b.get("urgent")),
                 "completed_count": len(b.get("items") or []),
@@ -518,6 +551,7 @@ def build_live_snapshot(
     # 格式化项目列表并按（有在跑 > 有待汇流 > 最近活跃时间）排序
     projects_list = []
     for proj in projects_map.values():
+        proj.pop("_ceo_rank", None)
         ts = proj["last_active_ts"]
         proj["last_active_str"] = dt.datetime.fromtimestamp(ts).strftime("%m-%d %H:%M") if ts > 0 else "—"
         projects_list.append(proj)
