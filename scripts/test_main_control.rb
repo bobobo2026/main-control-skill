@@ -89,13 +89,16 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "DSH_MAIN_CONTROLS_PATH" => dsh_reg
   })
   reg = JSON.parse(out)
+  v3_title_re = /\A(?:🧠|⭐(?:\s*👑)?)\s*.+?[｜|]\s*(?:大衍3?|主控)\z/
   assert(code == 0 && reg["registered"] == true && reg["runtime"] == "t3" &&
-         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "⭐ 演示项目｜大衍" &&
-         reg["title"].match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
-         "⭐ 演示项目｜主控".match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
-         "⭐👑 演示项目｜主控".match?(/\A⭐\s*(?:👑\s*)?.+?[｜|]\s*(?:大衍|主控)\z/) &&
+         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "🧠 演示项目｜大衍3" &&
+         reg["title"].match?(v3_title_re) &&
+         "⭐ 演示项目｜大衍".match?(v3_title_re) &&
+         "⭐ 演示项目｜主控".match?(v3_title_re) &&
+         "⭐👑 演示项目｜主控".match?(v3_title_re) &&
+         !"演示项目 ｜ 业务域".match?(v3_title_re) &&
          reg["auto_create_execution_threads"] == true && File.file?(t3_reg) && !File.exist?(dsh_reg),
-         "T3 register_main_control writes ~/.t3 registry with ⭐ <项目名>｜大衍 title (backward-compatible regex) & auto_create=true")
+         "T3 register_main_control writes ~/.t3 registry with 🧠 <项目名>｜大衍3 title (backward-compatible regex) & auto_create=true")
 
   # 4. T3 role detection: main_control on bound thread (including subdir), execution on other thread
   out_mc, _, code_mc = run_ruby(ROLE_SCRIPT, [sub_dir], {
@@ -899,6 +902,46 @@ end
   no_vertical_leak = !txt.include?("小红书") && !txt.include?("抖音") && !txt.include?("视频号") && !txt.include?("短视频")
   assert(no_vertical_leak, "Zero business-vertical leakage (小红书/抖音/视频号/短视频) in universal doc #{rel}")
 end
+
+# 20k. Dayan 3.0 naming (🧠 <项目名>｜大衍3 + legacy compat), one-page truth-board & Output/Outcome separation (T-261215-07)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh-anywhere/SKILL.md",
+  "README.md",
+  "AGENTS.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_v3_title = txt.include?("🧠") && txt.include?("｜大衍3")
+  assert(has_v3_title, "Dayan 3.0 canonical title (🧠 <项目名>｜大衍3) verified in #{rel}")
+end
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "AGENTS.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_truth_board = txt.include?("ops/ceo/truth-board.md") &&
+                    txt.include?("Output") &&
+                    txt.include?("Outcome") &&
+                    (txt.include?("Fresh Eyes") || txt.include?("独立验真"))
+  assert(has_truth_board, "One-page shared truth-board & Output/Outcome hard separation verified in #{rel}")
+end
+
+assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
+       tpl_ref_txt.include?("本周目标与真实 Outcome 快照") &&
+       tpl_ref_txt.include?("在跑 / 阻塞事项与所属业务线") &&
+       tpl_ref_txt.include?("已验证有效打法") &&
+       tpl_ref_txt.include?("已否决雷区与教训"),
+       "ceo-ledger-templates.md provides complete 4-box one-page truth-board template")
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"

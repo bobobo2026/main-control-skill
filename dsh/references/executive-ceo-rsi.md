@@ -1,6 +1,6 @@
 # RSI 自进化执行 CEO 治理模块操作手册（`dsh-main-control` 配套参考）
 
-> 本手册是 `dsh-main-control` 的内建扩展模块，为项目大衍 / 主控（`⭐ <项目名>｜大衍`）提供**周期性自驱推进、量化目标共创、自适应唤醒调频与 RSI 四步自进化闭环**。
+> 本手册是 `dsh-main-control`（**大衍 3.0**）的内建扩展模块，为项目大衍 / 主控（**`🧠 <项目名>｜大衍3`**，向下兼容历史 `⭐ <项目名>｜大衍` / `⭐/⭐👑 <项目名>｜主控`）提供**周期性自驱推进、量化目标共创、一页纸共享真相板、自适应唤醒调频与 RSI 四步自进化闭环**。
 >
 > **核心分工原则（不搞一刀切）**：CEO 负责**大脑层**（目标拆解、主动 `t3_thread_read` 查阅执行结果、只读审阅经营数据/复盘报表与 `ops/ceo/*` 账本、独立复盘验真、定方向、调团队、调频与向老板汇报）；执行层负责**双手层**（拉取外部线上数据、跑 `ceo_progress_calc.py` 核算脚本、**编辑/写入** `ops/ceo/*` 账本、改业务代码、跑测试、构建部署与批量执行）。
 
@@ -32,8 +32,8 @@
 7. **Anthropic 主线程编排四原语（对标 Agent Teams / Coordinator Mode / Claude Projects，详见本仓 `docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md`）**：
    - **四阶段闭环与反懒惰转发（`Research → Synthesis → Implementation → Verification`）**：严禁把模糊原话或原始日志直接甩给执行层（如「按你刚查的看着改」）；执行容器不共享主控对话历史，CEO 必须先做 **Synthesis（综合提炼）**，产出带精确路径、约束与验收标准的**自包含派发规格**，并要求执行层回传**压缩后的高信号摘要（Distilled Findings）**；高风险或关键交付启用**独立新鲜视角验真（Fresh Eyes / Evaluator-Optimizer）**，绝不盲信实现者一句「测过了」。
    - **上下文卫生（`Continue vs. Fresh`）与适度并发**：同文件紧接续改或就地纠偏用**热复用（`Continue`）**保留工作上下文；从广度调研切入窄实现（清探索噪声）、旧路径走偏防锚定偏差、或独立验真时启用**清上下文（`Fresh`）**；多代理成本为单代理的数倍，强耦合/同文件任务坚持串行排队，仅对独立只读调研或写域硬隔离切片并行。
-   - **跨线程共享任务与记忆真值（`Shared Task List` + `Memory-Before-Truncation`）**：长程目标、关键决策、任务状态与依赖序（`blockedBy`/串行序）及时落盘共享文件（`ops/ceo/*`、`MAIN_CONTROL.md`、项目记忆文件），防主控上下文压缩丢失规划，并确保主控托管与老板直连子会话天然共享同一套真值。
-   - **极简可组合原语（Simple, Composable Primitives）**：用清晰的角色边界、明晰 ACI 契约（绝对路径/明确验收/清晰失败信号）与轻量生命周期门禁（对齐 `TeammateIdle` / `TaskCompleted` 思路）驱动团队，拒绝厚重官僚 SOP。
+   - **跨线程共享真相板与记忆真值（`ops/ceo/truth-board.md` + `Shared Task List` + `Memory-Before-Truncation`）**：长期推进的 CEO 项目按需维护轻量一页纸真相板 **`ops/ceo/truth-board.md`**（与 `ops/ceo/weekly-state.json` 互补），严格执行 **Output vs Outcome 强分离**（执行产出 Output ≠ 真实业务结果 Outcome，**仅允许一手外部实证数据或 Fresh Eyes 独立验真改写 Outcome**），采用极简**四格结构**（①本周目标与真实 Outcome 快照、②在跑/阻塞事项与所属业务线含老板直聊同步、③已验证有效打法、④已否决雷区与教训），执行层各改自己那一格，CEO 1 秒只读对齐全局大脑，防长会话压缩失忆、防跨入口割裂、防重踩旧坑。
+   - **极简可组合原语（Simple, Composable Primitives）**：用清晰的角色边界、明晰 ACI 契约（绝对路径/明确验收/清晰失败信号）、日常单棒静默+下次正常对话末尾 2–4 行「顺带回执」与轻量生命周期门禁（对齐 `TeammateIdle` / `TaskCompleted` 思路）驱动团队，拒绝厚重官僚 SOP。
 
 ---
 
@@ -128,11 +128,12 @@
 
 ## 三、结构化账本三件套与通用核算脚本
 
-### 3.1 项目内部账本三件套（由执行容器维护）
+### 3.1 项目内部账本与一页纸共享真相板（由执行容器写入，CEO 随时只读）
 统一放在项目根目录 `ops/ceo/` 下（详细结构与起步模板见 [`ceo-ledger-templates.md`](./ceo-ledger-templates.md)）：
 
 | 文件 | 职责 | 写入者 |
 | --- | --- | --- |
+| `ops/ceo/truth-board.md` | **一页纸共享真相板（按需启用 · 四格极简结构）**：严格分离 **Output（执行产出）** 与 **Outcome（真实业务结果）**，仅允许一手外部实证或 Fresh Eyes 独立验真改写 Outcome；汇集本周目标与 Outcome 快照、在跑/阻塞与直聊同步、已验证有效打法、已否决雷区与教训 | 各业务执行容器（只改自己那一格）/ 运维容器；CEO 只读 1 秒对齐全局 |
 | `ops/ceo/weekly-state.json` | 本周量化目标、权重、KR 基线/目标/当前值、停滞计时器、自动化健康度与历周历史记录的**机器单一真值源** | 项目运维/汇报执行容器 |
 | `ops/ceo/weekly-ledger.md` | 历周完成率评分表、核算输出归档与周度复盘台账（只追加，不删历史） | 项目运维/汇报执行容器 |
 | `ops/ceo/self-evolution-log.md` | RSI 自进化策略判决账本（`Keep & Scale / Kill / Upgrade` 与实验假设追踪） | 项目运维/汇报执行容器 |
