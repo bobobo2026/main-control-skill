@@ -732,7 +732,7 @@ end
   assert(has_act_first, "Act-first autonomous decision & two-condition escalation rule verified in #{rel}")
 end
 
-# 20g. Boss single-desk CEO model, sub-agent blocked escalation & goal_propulsion loop (T-261215-03)
+# 20g. Background blocked escalation, dual-entry handoff & goal_propulsion loop (T-261215-03 / T-261215-05)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -742,11 +742,11 @@ end
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_single_desk = txt.include?("不看子") &&
-                    txt.include?("【阻塞上报｜需主控介入】") &&
-                    txt.include?("[BLOCKED_NEED_CEO]") &&
-                    txt.include?("goal_propulsion")
-  assert(has_single_desk, "Single-desk CEO blocked escalation & goal_propulsion contract verified in #{rel}")
+  has_blocked_propulsion = txt.include?("【阻塞上报｜需主控介入】") &&
+                           txt.include?("[BLOCKED_NEED_CEO]") &&
+                           txt.include?("goal_propulsion") &&
+                           txt.include?("直达链接")
+  assert(has_blocked_propulsion, "Blocked escalation, dual-entry direct link & goal_propulsion contract verified in #{rel}")
 end
 
 # 20h. Default full autonomy (incl. web/browser ops), danger-only escalation & CEO shield (T-261215-04)
@@ -791,6 +791,63 @@ end
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
   no_blanket_gate = !txt.include?("不发布、不推送、不碰生产")
   assert(no_blanket_gate, "No residual blanket conservative gate ('不发布、不推送、不碰生产') in #{rel}")
+end
+
+# 20i. CEO Brain (open-eyed real data review, goal/result-oriented) & seamless dual-entry (T-261215-05)
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "AGENTS.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_ceo_brain = txt.include?("自己的大脑") &&
+                  txt.include?("以目标为导向") &&
+                  txt.include?("以结果为导向") &&
+                  txt.include?("t3_thread_read") &&
+                  (txt.include?("只读查阅") || txt.include?("只读审阅") || txt.include?("只读查账本"))
+  has_dual_entry = (txt.include?("强交互") || txt.include?("强人机交互")) &&
+                   txt.include?("税务") &&
+                   txt.include?("不当笨拙传话筒") &&
+                   txt.include?("直达链接")
+  assert(has_ceo_brain && has_dual_entry,
+         "CEO Brain (open-eyed data/result review) & dual-entry direct-chat fusion verified in #{rel}")
+end
+
+global_tpl_txt = File.read(File.join(REPO_ROOT, "t3-code/GLOBAL_AGENTS.template.md"), encoding: Encoding::UTF_8)
+assert(global_tpl_txt.include?("own brain") &&
+       global_tpl_txt.include?("t3_thread_read") &&
+       global_tpl_txt.include?("read-only") &&
+       global_tpl_txt.include?("dual-entry") &&
+       global_tpl_txt.include?("税务") &&
+       global_tpl_txt.include?("telephone game"),
+       "CEO Brain & dual-entry direct-chat fusion aligned in t3-code/GLOBAL_AGENTS.template.md")
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh-anywhere/SKILL.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "AGENTS.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  no_blind_router_dogma = !txt.include?("不看子 Agent") &&
+                          !txt.include?("老板不看子会话") &&
+                          !txt.include?("绝不 t3_thread_wait 轮询或替容器验收") &&
+                          !txt.include?("不替容器验收动手") &&
+                          !txt.include?("账本读写、代码修改与线上巡检一律派发") &&
+                          !txt.include?("严禁亲自查源码、改账本或跑脚本")
+  assert(no_blind_router_dogma, "No residual blind-router or rigid no-subthread-read dogma in #{rel}")
 end
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
