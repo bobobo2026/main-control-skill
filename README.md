@@ -38,19 +38,19 @@
 | `claude-code/` | Claude Code 版 `SKILL.md` + `MAIN_CONTROL.template.md` |
 | `t3-code/` | T3 Code 全局规则模板（`GLOBAL_AGENTS.template.md`）、项目门禁模板（`PROJECT_AGENTS_GATE.template.md`）与主控开场模板（`OPENING_PROMPT.template.md`） |
 | `t3-watchdog/` | T3 Code 零轮询事件驱动中间服务区（`kqueue` 异常断连自愈 + 多专线完结 All-Settled 栅栏汇流呈报主控 + `launchd` 一键启停） |
-| `scripts/` | 全量同步与软链一致性脚本（`sync_skills.sh`）与自动化验证套件（`test_main_control.rb`） |
+| `scripts/` | 5 大全局目录独立实体副本原子同步脚本（`sync_skills.sh`，替代 `~/.dsh` 软链防 Antigravity 读边界拦截）与自动化验证套件（`test_main_control.rb`） |
 | `docs/` | 架构对标与根因复盘报告（`docs/reports/`，含 `2026-12-15-anthropic-main-thread-orchestration-benchmark.md`）与外部加固待拍板方案（`docs/proposals/`） |
 
 ## 快速同步与验证
 
 ```bash
-# 检查运行态 Skill 与 5 大全局目录软链一致性（只读）
+# 检查 5 大全局 Skill 目录独立实体副本字节一致性与非 ~/.dsh 软链边界（只读）
 ./scripts/sync_skills.sh --check
 
-# 同步源仓库（含 references 与 ceo_progress_calc.py）至 ~/.dsh/skills/ 并修复 5 大全局目录软链
+# 从源仓库（含 references 与 ceo_progress_calc.py）向 ~/.dsh/skills/ 及 4 大全局目录原子同步独立实体副本
 ./scripts/sync_skills.sh --apply
 
-# 运行全量自动化验证（双运行时、防污染、一步绑定、RSI 核算正反用例、预算排名、软链校验）
+# 运行全量自动化验证（双运行时、防污染、一步绑定、RSI 核算正反用例、预算排名、5 目录实体副本与非 ~/.dsh 边界校验）
 ruby scripts/test_main_control.rb --check-runtime
 ```
 

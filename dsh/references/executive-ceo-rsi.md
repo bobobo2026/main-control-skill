@@ -141,22 +141,22 @@
 > **公开构建安全红线**：`ops/ceo/` 属于项目内部经营与复盘资产，**严禁**被复制、打包或部署到任何对外公开目录（如 `dist/`、`dist-global/`、`public/`、`build/`、Nginx 静态根目录、开源发布包）。
 
 ### 3.2 内置零依赖核算脚本（`scripts/ceo_progress_calc.py`）
-位于 `~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py`（仅用 Python 3 标准库，支持跨项目直接复用）：
+位于 `~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py`（DSH 下等价路径 `~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py`，5 大全局目录均为同步实体副本；仅用 Python 3 标准库，支持跨项目直接复用）：
 
 ```bash
 # 标准核算并输出 Markdown + JSON 摘要（严格校验目标与 KR 权重之和 = 1.0）
-python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --strict --format both
 
 # 核算并原子回写 completion_rate / stagnation_tracker / summary 到状态文件
-python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --strict --write-back
 
 # 周末/周一收官核算（把本周纳入连续 2 周 Autopilot 达标判定）
-python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --strict --finalize-week --format both
 # 校验当前自然周目标是否已就位，并联动按项目主动推进开关（未传 --project-root 时可从 <root>/ops/ceo/weekly-state.json 自动推导）
-python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
   --state ops/ceo/weekly-state.json --expected-week 2026-W52 \
   --project-root "$PWD" --proactive-config ~/.t3/project-proactive-controls.json \
   --strict --format both

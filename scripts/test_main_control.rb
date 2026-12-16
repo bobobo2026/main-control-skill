@@ -2,11 +2,11 @@
 # frozen_string_literal: true
 
 # Focused verification suite for main-control-skill governance, dual-runtime
-# scripts, RSI Executive CEO progress calculator, and global symlink alignment.
+# scripts, RSI Executive CEO progress calculator, and 5-root real entity copy sync.
 #
 # Run:
-#   ruby scripts/test_main_control.rb                 # verify repo files & scripts in isolated temp dirs
-#   ruby scripts/test_main_control.rb --check-runtime # also verify ~/.dsh/skills & 5 global skill symlink roots
+#   ruby scripts/test_main_control.rb                 # verify repo files, scripts & sandboxed entity sync
+#   ruby scripts/test_main_control.rb --check-runtime # also verify live 5 global skill roots (real dirs, non-~/.dsh realpath, 100% byte-identical)
 
 require "fileutils"
 require "json"
@@ -943,6 +943,89 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
        tpl_ref_txt.include?("已否决雷区与教训"),
        "ceo-ledger-templates.md provides complete 4-box one-page truth-board template")
 
+# 20l. Antigravity read-boundary fix: explicit non-~/.dsh read paths & sandboxed 5-root entity sync verification (T-261216-02)
+[
+  "dsh/SKILL.md",
+  "dsh-anywhere/SKILL.md",
+  "t3-code/GLOBAL_AGENTS.template.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_safe_path = txt.include?("/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md") &&
+                  txt.include?("/Users/yibo/Projects/main-control-skill/dsh/SKILL.md")
+  no_stale_dsh_read = !txt.include?("/Users/yibo/.dsh/skills/dsh-main-control/SKILL.md")
+  assert(has_safe_path && no_stale_dsh_read,
+         "Safe non-~/.dsh read_file path guidance verified in #{rel}")
+end
+
+CANONICAL_SYNC_PAIRS = [
+  ["dsh/SKILL.md", "dsh-main-control/SKILL.md"],
+  ["dsh/references/executive-ceo-rsi.md", "dsh-main-control/references/executive-ceo-rsi.md"],
+  ["dsh/references/ceo-ledger-templates.md", "dsh-main-control/references/ceo-ledger-templates.md"],
+  ["dsh/scripts/main_control_role.rb", "dsh-main-control/scripts/main_control_role.rb"],
+  ["dsh/scripts/register_main_control.rb", "dsh-main-control/scripts/register_main_control.rb"],
+  ["dsh/scripts/worktree_preflight.rb", "dsh-main-control/scripts/worktree_preflight.rb"],
+  ["dsh/scripts/ceo_progress_calc.py", "dsh-main-control/scripts/ceo_progress_calc.py"],
+  ["dsh-anywhere/SKILL.md", "dsh-main-control-anywhere/SKILL.md"]
+].freeze
+
+SYNC_SCRIPT = File.join(REPO_ROOT, "scripts/sync_skills.sh")
+Dir.mktmpdir("mcs-sync-sandbox-") do |fake_home|
+  fake_dsh = File.join(fake_home, ".dsh")
+  fake_dsh_skills = File.join(fake_dsh, "skills")
+  FileUtils.mkdir_p(File.join(fake_dsh_skills, "dsh-main-control"))
+  FileUtils.mkdir_p(File.join(fake_dsh_skills, "dsh-main-control-anywhere"))
+  File.write(File.join(fake_dsh_skills, "dsh-main-control/SKILL.md"), "stale")
+
+  non_dsh_rel_roots = %w[.gemini/config/skills .claude/skills .agents/skills .codex/skills]
+  non_dsh_rel_roots.each do |rel_root|
+    rdir = File.join(fake_home, rel_root)
+    FileUtils.mkdir_p(rdir)
+    File.symlink(File.join(fake_dsh_skills, "dsh-main-control"), File.join(rdir, "dsh-main-control"))
+    File.symlink(File.join(fake_dsh_skills, "dsh-main-control-anywhere"), File.join(rdir, "dsh-main-control-anywhere"))
+  end
+
+  out_pre, _err_pre, code_pre = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
+  assert(code_pre != 0 && out_pre.include?("symlink must be a real directory"),
+         "sync_skills.sh --check rejects legacy ~/.dsh symlinks in non-DSH global skill roots")
+
+  out_app, err_app, code_app = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--apply")
+  out_post, err_post, code_post = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
+  assert(code_app == 0 && code_post == 0,
+         "sync_skills.sh --apply converts symlinks to real entity copies & passes --check (#{err_app.strip} #{err_post.strip})")
+
+  fake_dsh_real = File.realpath(fake_dsh)
+  all_sandbox_ok = non_dsh_rel_roots.all? do |rel_root|
+    rdir = File.join(fake_home, rel_root)
+    dirs_real = %w[dsh-main-control dsh-main-control-anywhere].all? do |sn|
+      p = File.join(rdir, sn)
+      File.directory?(p) && !File.symlink?(p)
+    end
+    files_ok = CANONICAL_SYNC_PAIRS.all? do |src_rel, dst_rel|
+      dst = File.join(rdir, dst_rel)
+      src = File.join(REPO_ROOT, src_rel)
+      rp = File.realpath(dst)
+      !File.symlink?(dst) && File.file?(dst) &&
+        !rp.start_with?("#{fake_dsh_real}/") && rp != fake_dsh_real &&
+        File.binread(dst) == File.binread(src)
+    end
+    dirs_real && files_ok
+  end
+  assert(all_sandbox_ok,
+         "Sandbox 4 non-DSH skill roots are real non-symlink directories outside ~/.dsh & 100% byte-identical")
+
+  # Drift detection & backup preservation under ~/.dsh/backups/
+  gemini_skill = File.join(fake_home, ".gemini/config/skills/dsh-main-control/SKILL.md")
+  File.write(gemini_skill, "tampered-drift")
+  _od, _ed, code_drift = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
+  _or, _er, code_resync = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--apply")
+  bak_files = Dir.glob(File.join(fake_dsh, "backups/skills-sync-*/gemini-config-skills/dsh-main-control/SKILL.md"))
+  assert(code_drift != 0 && code_resync == 0 && !bak_files.empty? &&
+         File.binread(gemini_skill) == File.binread(File.join(REPO_ROOT, "dsh/SKILL.md")),
+         "sync_skills.sh detects byte drift, archives backup under ~/.dsh/backups/ & restores 100% parity")
+end
+
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
@@ -958,12 +1041,42 @@ path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config
          "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, compact & budget-safe)")
 end
 
-# 22. Optional live runtime & 5-directory symlink audit (+ no split dsh-executive-ceo-rsi)
+# 22. Optional live runtime & 5-directory real-entity audit (+ non-~/.dsh realpath & no split dsh-executive-ceo-rsi)
 if CHECK_RUNTIME
-  sync_script = File.join(REPO_ROOT, "scripts/sync_skills.sh")
-  out, err, code = Open3.capture3("bash", sync_script, "--check")
-  assert(code == 0, "Runtime ~/.dsh/skills (incl. references & ceo_progress_calc.py) & 5 symlink roots are 100% synced (#{err.strip})")
+  out, err, code = Open3.capture3("bash", SYNC_SCRIPT, "--check")
+  assert(code == 0, "Runtime sync_skills.sh --check passes across all 5 global skill roots (#{err.strip})")
   puts out if code != 0
+
+  dsh_real = File.realpath(File.expand_path("~/.dsh"))
+  live_non_dsh_roots = [
+    File.expand_path("~/.gemini/config/skills"),
+    File.expand_path("~/.claude/skills"),
+    File.expand_path("~/.agents/skills"),
+    File.expand_path("~/.codex/skills")
+  ]
+  live_all_roots = [File.expand_path("~/.dsh/skills")] + live_non_dsh_roots
+
+  live_non_dsh_roots.each do |root_dir|
+    %w[dsh-main-control dsh-main-control-anywhere].each do |sname|
+      sdir = File.join(root_dir, sname)
+      is_real_dir = File.directory?(sdir) && !File.symlink?(sdir)
+      skill_md = File.join(sdir, "SKILL.md")
+      rp = File.exist?(skill_md) ? File.realpath(skill_md) : ""
+      outside_dsh = !rp.empty? && !rp.start_with?("#{dsh_real}/") && rp != dsh_real
+      assert(is_real_dir && !File.symlink?(skill_md) && outside_dsh,
+             "Live #{root_dir}/#{sname} is a real directory (not symlink) & SKILL.md realpath never points to ~/.dsh/")
+    end
+  end
+
+  live_all_roots.each do |root_dir|
+    all_identical = CANONICAL_SYNC_PAIRS.all? do |src_rel, dst_rel|
+      src = File.join(REPO_ROOT, src_rel)
+      dst = File.join(root_dir, dst_rel)
+      File.file?(dst) && !File.symlink?(dst) && File.binread(dst) == File.binread(src)
+    end
+    assert(all_identical,
+           "Live #{root_dir} has 100% byte-identical real copies of all #{CANONICAL_SYNC_PAIRS.length} canonical skill files")
+  end
 end
 
 puts "\nSummary: #{$passed} passed, #{$failed} failed"

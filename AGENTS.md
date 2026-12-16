@@ -1,6 +1,6 @@
 # AGENTS.md — main-control-skill 主控与防越界治理工作纪律
 
-> 本仓库 `/Users/yibo/Projects/main-control-skill` 是跨平台主控 Skill（T3 Code / DeepSeek Harness / Claude Code）、防越界硬门禁规范、双运行时角色/注册脚本与全量软链同步机制的**单一真值源**。
+> 本仓库 `/Users/yibo/Projects/main-control-skill` 是跨平台主控 Skill（T3 Code / DeepSeek Harness / Claude Code）、防越界硬门禁规范、双运行时角色/注册脚本与 5 大全局目录独立实体副本原子同步机制的**单一真值源**。
 
 ## 1. 项目内部主控硬门禁（最高优先级 · 任何轮次绝不可违反）
 
@@ -19,6 +19,6 @@
 ## 2. 执行容器工程与安全红线
 
 1. **隔离修改**：本仓为有效 Git 仓库，修改代码/文档前先建立隔离 Git worktree，完成聚焦自测后再合入，不擅自 `git push`。
-2. **口径单一真值源**：修改 `dsh/SKILL.md`、`dsh/references/*`、`dsh/scripts/*` 或 `dsh-anywhere/SKILL.md` 后，通过 `scripts/sync_skills.sh --apply` 同步运行态 `~/.dsh/skills/` 与全部全局软链，并运行 `ruby scripts/test_main_control.rb --check-runtime` 验收全绿。
+2. **口径单一真值源**：修改 `dsh/SKILL.md`、`dsh/references/*`、`dsh/scripts/*` 或 `dsh-anywhere/SKILL.md` 后，通过 `scripts/sync_skills.sh --apply` 原子同步至 `~/.dsh/skills/` 及 4 大全局 Skill 目录（`~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.agents/skills/`、`~/.codex/skills/`，全部为独立实体目录副本，严禁回退为 `~/.dsh` 软链），并运行 `ruby scripts/test_main_control.rb --check-runtime` 验收全绿。
 3. **外部安全边界**：严禁未经用户确认静默批改外部业务仓库的 `AGENTS.md` / 代码，或静默删除/停用全局无关第三方技能（如 `lark-*`）。
 4. **外部工单透传与出口回传**：带 `[外部工单号：D-xxx]` 的任务由主控原样透传给实际执行容器；执行容器交付或需确认方案时，显式读取 `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md`，登记自身会话并向 `📤 大运作｜出口` 推送精简脱敏回复卡。

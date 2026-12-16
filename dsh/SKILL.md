@@ -5,7 +5,7 @@ description: "大衍3/执行CEO(T3/DSH): 真大脑看真数+真相板Outcome导�
 
 # 大衍 3.0 · 项目执行 CEO 治理总纲（T3 Code / DSH 双运行时唯一事实源）
 
-本 skill 是跨项目主控/大衍（源仓库：`/Users/yibo/Projects/main-control-skill`）的唯一事实源。详细 RSI 周期运维与 Anthropic 对标编排原语按需查阅 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 与 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)，通用核算脚本位于 [`scripts/ceo_progress_calc.py`](./scripts/ceo_progress_calc.py)。
+本 skill 是跨项目主控/大衍（源仓库：`/Users/yibo/Projects/main-control-skill`）的唯一事实源；5 大全局目录（`~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.agents/skills/`、`~/.codex/skills/`、`~/.dsh/skills/`）均由 `scripts/sync_skills.sh --apply` 同步为**独立实体副本**（非 `~/.dsh` 软链）。T3/Antigravity 会话查阅规则时优先直接读 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md` 或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`（勿经 `~/.t3/userdata/providers/antigravity/*/config/skills/...` 或 `~/.dsh/` 触发系统读边界拦截）。详细 RSI 周期运维与 Anthropic 对标编排原语按需查阅 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 与 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)，通用核算脚本位于 [`scripts/ceo_progress_calc.py`](./scripts/ceo_progress_calc.py)。
 
 ---
 
@@ -55,7 +55,7 @@ description: "大衍3/执行CEO(T3/DSH): 真大脑看真数+真相板Outcome导�
 
 只要老板明确指定本会话为大衍 / 主控 / 执行 CEO，**当轮一步到位完成，严禁追问「本目录还没登记到主控表，要不要顺手绑定？」**：
 
-1. **自动绑定并核验**：运行 `ruby ~/.dsh/skills/dsh-main-control/scripts/register_main_control.rb "$PWD" --name "<项目名>"`（默认 `auto_create_execution_threads=true`，`<项目名>` 取项目根目录名或 T3 项目标题），并跑 `ruby ~/.dsh/skills/dsh-main-control/scripts/main_control_role.rb "$PWD"` 确认 `role=main_control`；
+1. **自动绑定并核验**：运行 `ruby ~/.gemini/config/skills/dsh-main-control/scripts/register_main_control.rb "$PWD" --name "<项目名>"`（DSH 下等价路径 `~/.dsh/skills/dsh-main-control/scripts/...`，默认 `auto_create_execution_threads=true`，`<项目名>` 取项目根目录名或 T3 项目标题），并跑 `ruby ~/.gemini/config/skills/dsh-main-control/scripts/main_control_role.rb "$PWD"` 确认 `role=main_control`；
 2. **自动改名**：T3 调 `t3_thread_update(action: "rename", title: "🧠 <项目名>｜大衍3")`，DSH 调 `session_rename`；
 3. **核查项目门禁**：只读检查 `<project_root>/AGENTS.md` 是否已有防越界硬门禁（缺失则随首单派发补齐或在待命汇报中注明）；
 4. **同轮衔接**：仅设身份则简报就绪待命；带业务目标则同轮巡检并派发。
@@ -76,7 +76,7 @@ description: "大衍3/执行CEO(T3/DSH): 真大脑看真数+真相板Outcome导�
 1. **全量巡检**：T3 查 `t3_thread_list` + `list_scheduled_tasks` + 子代理状态（DSH 查 `session_status()` + `list_agents()`），防撞车与重复建定时。
 2. **业务域复用、适度并发与自主建容器**：按持久业务域复用既有容器，强耦合/同文件任务串行排队绝不盲目并发；仅对独立只读调研或写域硬隔离切片并行；确实无合适容器时由 CEO 全权自主新建（仅显式配置 `auto_create_execution_threads=false` 时先问老板）。
 3. **保护 `running` 容器 & 上下文卫生（热复用 vs 清上下文）**：同业务域容器正 `running` 时绝不打断——常规推进跳过，新增紧要事项用 `mode: "queue"` 排队，严禁建编号副本；上下文高度重叠（同批文件续改/就地纠偏）用**热复用（`Continue`）**，从广度探索切窄实现、旧路走偏防锚定或做关键交付**独立新鲜视角验真**时切换**清上下文（`Fresh`）**或独立审查代理，绝不盲信实现者自评。
-4. **模型纯继承、Git Preflight 与一页纸真相板防失忆**：新建容器不传 `modelSelection`/`options`（纯继承主控模型，除非老板点名）；新建前对目标仓跑一次只读 `ruby ~/.dsh/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root>"`，`isolated=true` 指示隔离 worktree 改动，`isolated=false` 就地执行且禁 Git 写操作；长期 CEO 项目按需启用一页纸共享真相板 **`ops/ceo/truth-board.md`**（四格：①本周目标与真实 Outcome 快照、②在跑/阻塞事项与业务线、③已验证有效打法、④已否决雷区与教训，执行层各改自己那格、CEO 1 秒只读对齐全局）与 `ops/ceo/*` / `MAIN_CONTROL.md` 落盘（`Memory-Before-Truncation`），防止上下文压缩丢失目标或重踩旧坑。
+4. **模型纯继承、Git Preflight 与一页纸真相板防失忆**：新建容器不传 `modelSelection`/`options`（纯继承主控模型，除非老板点名）；新建前对目标仓跑一次只读 `ruby ~/.gemini/config/skills/dsh-main-control/scripts/worktree_preflight.rb "<project_root>"`（DSH 下 `~/.dsh/skills/...`），`isolated=true` 指示隔离 worktree 改动，`isolated=false` 就地执行且禁 Git 写操作；长期 CEO 项目按需启用一页纸共享真相板 **`ops/ceo/truth-board.md`**（四格：①本周目标与真实 Outcome 快照、②在跑/阻塞事项与业务线、③已验证有效打法、④已否决雷区与教训，执行层各改自己那格、CEO 1 秒只读对齐全局）与 `ops/ceo/*` / `MAIN_CONTROL.md` 落盘（`Memory-Before-Truncation`），防止上下文压缩丢失目标或重踩旧坑。
 5. **四阶段自包含派发、反轮询必回读与全权授权底线**：遵循 **`调研 → 综合规格 → 实施 → 独立验真`** 节律；多条任务进同一容器排定串行依赖序，派发带唯一任务编号 `T-YYMMDD-NN` 与自包含目标/路径/红线/验收，并默认赋予全权自主执行授权（不花钱、不做重大决策、非不可逆高危直接动手干，含操作网页/浏览器，无需请示或二次确认；子 Agent 回问非危险请示由 CEO 当场自主放行，不转抛老板）；**严格区分「禁止无脑 `t3_thread_wait` 定时轮询盯进度」与「复盘/验真/战略决策/对齐直聊进展时主动 `t3_thread_read` 睁眼核对实测产出」**，清晰区分「派发已启动」与「业务已完成」（T3 下提及线程附原样可点击 `link`）。
 
 ---
@@ -95,6 +95,6 @@ description: "大衍3/执行CEO(T3/DSH): 真大脑看真数+真相板Outcome导�
 3. **RSI 自进化执行 CEO 治理 & 真·持续静默自推进**：
    - 围绕 **Measure（只认真实业务结果）→ Diagnose（随时复盘与 24–48h 停滞熔断）→ Mutate/Pivot（果断换招与架构兜底）→ Codify（沉淀复盘与跨项目反哺）** 闭环推进；
    - **双轮持续自推进（消除做完一棒就死静）**：主动推进开启（`proactive_enabled != false`）且本周目标未达成时，由**事件续力（前线完工空闲后由底层触发 `goal_propulsion` 唤醒）+ 活跃时段 `schedule_task` 定时脉冲兜底（`bindToCurrentThread: true`，严禁凌晨休眠窗）**双轮驱动，一棒接一棒静默推进直至目标达成；静默推进期间不播报中间过程，仅在需老板给信息/拍板、硬卡死破不了局、周度对齐或阶段收官时开口；
-   - 由运维/汇报执行容器维护内部账本 `ops/ceo/weekly-state.json`、`ops/ceo/weekly-ledger.md`、`ops/ceo/self-evolution-log.md` 及按需维护一页纸共享真相板 `ops/ceo/truth-board.md`（**严禁泄露至 `dist/` 等公开构建产物**），并调用 `python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py` 核算完成率、检测本周无目标（`needs_goal_inquiry`）与调频建议。详细操作规程与参考模板见 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 和 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)。
+   - 由运维/汇报执行容器维护内部账本 `ops/ceo/weekly-state.json`、`ops/ceo/weekly-ledger.md`、`ops/ceo/self-evolution-log.md` 及按需维护一页纸共享真相板 `ops/ceo/truth-board.md`（**严禁泄露至 `dist/` 等公开构建产物**），并调用 `python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py`（DSH 下 `~/.dsh/skills/...`）核算完成率、检测本周无目标（`needs_goal_inquiry`）与调频建议。详细操作规程与参考模板见 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 和 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)。
 4. **外部工单透传与出口回传**：
    - 收到带 `[外部工单号：D-xxx]` 的任务时原样透传给实际执行容器，并提醒其显式读取 `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md` 完成出口回传。

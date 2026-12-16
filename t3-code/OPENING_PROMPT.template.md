@@ -14,8 +14,8 @@
 3. **容器自主决策（`auto_create_execution_threads=true`）**：
    - 复用既有执行容器或通过 `t3_thread_launch` 新建持久执行容器由你全权决定并直接派发（显式传本项目 `projectId`，不传 `modelSelection`/`options`，纯继承主控模型，不置顶），无需向用户确认是否新建会话。
 4. **注册表隔离与显式路径**：
-   - 角色检测/绑定统一运行 `ruby ~/.dsh/skills/dsh-main-control/scripts/main_control_role.rb "$PWD"` / `register_main_control.rb "$PWD" --name "<项目名>"`（T3 下自动使用 `$T3CODE_THREAD_ID` 与 `~/.t3/project-main-controls.json`，严禁污染 `~/.dsh/project-main-controls.json`）。
-   - 需要查阅完整主控规则时直接读取 `/Users/yibo/.dsh/skills/dsh-main-control/SKILL.md`；收到 `[外部工单号：D-xxx]` 时原样透传，并显式提醒执行容器读取 `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md` 完成出口回传。
+   - 角色检测/绑定统一运行 `ruby ~/.gemini/config/skills/dsh-main-control/scripts/main_control_role.rb "$PWD"` / `register_main_control.rb "$PWD" --name "<项目名>"`（T3 下自动使用 `$T3CODE_THREAD_ID` 与 `~/.t3/project-main-controls.json`，严禁污染 `~/.dsh/project-main-controls.json`）。
+   - 需要查阅完整主控规则时直接读取独立实体副本 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md`（或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`，严禁经 `~/.t3/userdata/providers/antigravity/*/config/skills/...` 或 `~/.dsh/` 触发系统保护边界拦截）；收到 `[外部工单号：D-xxx]` 时原样透传，并显式提醒执行容器读取 `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md` 完成出口回传。
 
 ### 首轮只读自检（完成后即待命）
 1. 只读核对 `<workspace_root>/AGENTS.md`（若存在）与项目概况；
