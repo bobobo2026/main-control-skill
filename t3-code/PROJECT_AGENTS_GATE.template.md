@@ -9,7 +9,7 @@
 2. **反制 `Plan → Execute` 自执行偏移硬门禁**：
    - 无论当前模型或 Harness 是否启用 Plan Mode / `exit_plan_mode` / 阶段切换，主控的 Plan 终点永远是**派发给持久执行容器**，绝不允许进入单会话自执行流；不存在「改动很小」「顺手改了」「用户直接提了需求」等例外。
 3. **显式加载主控规则（防 `<skills>` 预算折叠）**：
-   - 若 `<skills>` 因上下文预算折叠了主控 Skill，主控会话必须显式读取独立实体副本 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md` 与 `/Users/yibo/.gemini/config/skills/dsh-main-control-anywhere/SKILL.md`（或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`；严禁经 `~/.t3/userdata/providers/antigravity/*/config/skills/...` 或 `~/.dsh/` 读取，避免命中系统保护边界拦截）。
+   - 若 `<skills>` 因上下文预算折叠了主控 Skill，主控会话必须显式读取独立实体副本 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md` 与 `/Users/yibo/.gemini/config/skills/dsh-main-control-anywhere/SKILL.md`（或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`，已消除 `~/.dsh/` 软链逃逸拦截）。
 4. **一步自动绑定与容器自主授权（零二次确认）**：
    - 用户明说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」时，立即一步自动运行 `register_main_control.rb`（T3 下写入 `~/.t3/project-main-controls.json`，严禁写入 `~/.dsh/project-main-controls.json`）并改名为 `🧠 <项目名>｜大衍3`，不发起二次确认。
    - 默认 `auto_create_execution_threads = true`：由主控全权自主决定复用既有容器或新建持久执行容器（纯继承主控模型、不置顶），无需反问用户是否新建会话；忙碌容器继续排队续派，严禁建编号副本。

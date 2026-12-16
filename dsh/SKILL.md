@@ -5,7 +5,7 @@ description: "大衍3/执行CEO(T3/DSH): 真大脑看真数+真相板Outcome导�
 
 # 大衍 3.0 · 项目执行 CEO 治理总纲（T3 Code / DSH 双运行时唯一事实源）
 
-本 skill 是跨项目主控/大衍（源仓库：`/Users/yibo/Projects/main-control-skill`）的唯一事实源；5 大全局目录（`~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.agents/skills/`、`~/.codex/skills/`、`~/.dsh/skills/`）均由 `scripts/sync_skills.sh --apply` 同步为**独立实体副本**（非 `~/.dsh` 软链）。T3/Antigravity 会话查阅规则时优先直接读 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md` 或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`（勿经 `~/.t3/userdata/providers/antigravity/*/config/skills/...` 或 `~/.dsh/` 触发系统读边界拦截）。详细 RSI 周期运维与 Anthropic 对标编排原语按需查阅 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 与 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)，通用核算脚本位于 [`scripts/ceo_progress_calc.py`](./scripts/ceo_progress_calc.py)。
+本 skill 是跨项目主控/大衍（源仓库：`/Users/yibo/Projects/main-control-skill`）的唯一事实源；5 大全局目录（`~/.gemini/config/skills/`、`~/.claude/skills/`、`~/.agents/skills/`、`~/.codex/skills/`、`~/.dsh/skills/`）均由 `scripts/sync_skills.sh --apply` 同步为**独立实体副本**（非 `~/.dsh` 软链，杜绝 Antigravity 软链逃逸拦截）。T3/Antigravity 会话优先读 `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md`（`<skills>` 映射路径同源实体畅通）或源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`。详细 RSI 周期运维与 Anthropic 对标编排原语按需查阅 [`references/executive-ceo-rsi.md`](./references/executive-ceo-rsi.md) 与 [`references/ceo-ledger-templates.md`](./references/ceo-ledger-templates.md)，通用核算脚本位于 [`scripts/ceo_progress_calc.py`](./scripts/ceo_progress_calc.py)。
 
 ---
 

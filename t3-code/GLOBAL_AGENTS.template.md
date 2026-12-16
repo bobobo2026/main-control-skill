@@ -22,7 +22,7 @@ When locked to **`role=main_control`**:
 
 ## 2. Explicit Skill Paths (Bypass `<skills>` Context-Budget Folding)
 
-Even if `<skills>` excludes these entries due to context budget limits, read them directly by **real non-`~/.dsh/` absolute path** whenever triggered (NEVER `read_file` via `~/.t3/userdata/providers/antigravity/*/config/skills/...` or `~/.dsh/skills/...`, which hit Antigravity's hardcoded system protection boundary rule):
+Even if `<skills>` excludes these entries due to context budget limits, read them directly by **real non-`~/.dsh/` absolute path** whenever triggered (never point global skill roots via symlinks into `~/.dsh/skills/`, which causes symlink-escape denials under Antigravity's hardcoded system protection boundary rule):
 - **Main-control routing (T3 entity copy / repo SSOT)**: `/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md` (or `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md`)
 - **One-step auto-bind on user declaration**: `/Users/yibo/.gemini/config/skills/dsh-main-control-anywhere/SKILL.md` (or `/Users/yibo/Projects/main-control-skill/dsh-anywhere/SKILL.md`)
 - **External ticket egress reply (`[外部工单号：D-xxx]`)**: `/Users/yibo/Documents/company/deepseekHarness/大运作/skills/egress-reply/SKILL.md`
