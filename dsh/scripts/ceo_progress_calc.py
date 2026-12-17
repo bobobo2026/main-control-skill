@@ -1,31 +1,32 @@
 #!/usr/bin/env python3
-"""Executive CEO RSI Progress, Weighted Completion-Rate & Adaptive Cadence Calculator.
+"""Executive CEO On-Demand Progress & Weighted Completion-Rate Calculator.
 
 Zero-dependency Python 3 CLI bundled with `dsh-main-control` (`scripts/ceo_progress_calc.py`).
 Reads a project's internal ledger `ops/ceo/weekly-state.json`, computes:
   - per-KR and per-objective completion rates (%) supporting higher-is-better,
     lower-is-better, and zero-regression invariant (baseline == target) metrics;
   - overall `weighted_completion_rate`, `elapsed_week_ratio`, and `schedule_delta`;
-  - per-objective stagnation circuit-breaker status (`completed` / `healthy` /
-    `observing` / `tripped`) against the configured 24–48h observation window;
+  - per-objective stagnation indicator (`completed` / `healthy` / `observing` /
+    `tripped`) against the configured 24–48h observation window;
   - weekly goal readiness detection (`missing_state_file` / `empty_goals` /
-    `stale_week` / `unconfirmed_goals`) so missing weekly goals trigger a
-    structured ask-and-propose flow rather than silent 0% idling or raw crashes;
-  - per-project proactive control switch (`~/.t3/project-proactive-controls.json`
-    or `MAIN_CONTROL_PROACTIVE_CONFIG`): when `proactive_enabled == false`,
-    truthfully reports metrics/goal status while forcing `recommended_cadence_tier`
-    to `paused` and suppressing proactive wakeups and goal inquiries;
-  - recommended adaptive wakeup cadence tier (`sprint` / `cruise` / `autopilot`
-    / `pending_goals` / `paused`).
+    `stale_week` / `unconfirmed_goals`) for on-demand reviews when the owner
+    asks to review progress or set goals;
+  - global & per-project proactive propulsion gate (`~/.t3/project-proactive-controls.json`
+    or `MAIN_CONTROL_PROACTIVE_CONFIG`): background proactive propulsion is
+    **DISABLED by default** (`default_proactive_enabled = false`, fail-closed
+    on missing/corrupted config), always emitting `recommended_cadence: "paused"`,
+    `recommended_cadence_tier: "paused"`, `should_proactively_wake: false`, and
+    `should_proactively_ask_goals: false` while preserving pure on-demand
+    progress calculation.
 
 Usage:
-  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --strict --format both
-  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --strict --finalize-week --write-back
-  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --expected-week 2026-W52 --format both
-  python3 ~/.dsh/skills/dsh-main-control/scripts/ceo_progress_calc.py \
+  python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py \
     --state ops/ceo/weekly-state.json --project-root /abs/project --proactive-config ~/.t3/project-proactive-controls.json
 """
 
@@ -43,13 +44,14 @@ from typing import Any
 
 DEFAULT_PROACTIVE_CONFIG_PATH = "~/.t3/project-proactive-controls.json"
 PROACTIVE_CONFIG_ENV_VAR = "MAIN_CONTROL_PROACTIVE_CONFIG"
+DEFAULT_PROACTIVE_ENABLED = False
 
 CADENCE_LABELS = {
-    "sprint": "Sprint（冲刺档 · 每日 2 次主动唤醒）",
-    "cruise": "Cruise（稳态档 · 每日 1 次或隔日唤醒）",
-    "autopilot": "Autopilot（巡航档 · 每周 1–2 次轻巡检）",
-    "pending_goals": "Pending Goals（待确认本周目标 · 先主动询问并附建议草案）",
-    "paused": "Paused（主动推进已暂停 · 禁止自动唤醒与主动催问，仅响应主人主动消息）",
+    "sprint": "Sprint（冲刺档 · 仅显式开启自主推进时参考）",
+    "cruise": "Cruise（稳态档 · 仅显式开启自主推进时参考）",
+    "autopilot": "Autopilot（巡航档 · 仅显式开启自主推进时参考）",
+    "pending_goals": "Pending Goals（待确认本周目标 · 仅按需复盘或显式开启时询问）",
+    "paused": "Paused（自主推进已关闭 · 纯按需核算模式，禁止自动唤醒与主动催问）",
 }
 
 UNCONFIRMED_GOAL_STATUSES = {
@@ -109,11 +111,12 @@ def resolve_proactive_config_path(explicit_config_path: str | None = None) -> Pa
 
 
 def load_proactive_control(project_root: str, config_path: Path) -> dict[str, Any]:
-    """Read per-project proactive toggle with safe fallback to enabled=True (default)."""
+    """Read global/per-project proactive toggle with fail-closed default=False."""
     result: dict[str, Any] = {
         "project_root": project_root,
         "proactive_config_path": str(config_path),
-        "proactive_enabled": True,
+        "default_proactive_enabled": DEFAULT_PROACTIVE_ENABLED,
+        "proactive_enabled": DEFAULT_PROACTIVE_ENABLED,
         "proactive_source": "default",
         "warnings": [],
     }
@@ -126,16 +129,28 @@ def load_proactive_control(project_root: str, config_path: Path) -> dict[str, An
     except (OSError, json.JSONDecodeError) as exc:
         result["warnings"].append(
             f"Proactive controls config is unreadable/corrupted ({config_path}): {exc}; "
-            "safely degrading to proactive_enabled=true (default)."
+            "safely degrading to proactive_enabled=false (default)."
         )
         return result
 
     if not isinstance(parsed, dict):
         result["warnings"].append(
             f"Proactive controls config root must be a JSON object ({config_path}); "
-            "safely degrading to proactive_enabled=true (default)."
+            "safely degrading to proactive_enabled=false (default)."
         )
         return result
+
+    raw_default = parsed.get("default_proactive_enabled")
+    if raw_default is not None:
+        if isinstance(raw_default, bool):
+            result["default_proactive_enabled"] = raw_default
+            result["proactive_enabled"] = raw_default
+            result["proactive_source"] = "default"
+        else:
+            result["warnings"].append(
+                f"Proactive controls config 'default_proactive_enabled' must be a boolean ({config_path}); "
+                "safely degrading to proactive_enabled=false (default)."
+            )
 
     projects = parsed.get("projects")
     if projects is None:
@@ -143,7 +158,7 @@ def load_proactive_control(project_root: str, config_path: Path) -> dict[str, An
     if not isinstance(projects, dict):
         result["warnings"].append(
             f"Proactive controls config 'projects' must be a JSON object ({config_path}); "
-            "safely degrading to proactive_enabled=true (default)."
+            "safely degrading to proactive_enabled=false (default)."
         )
         return result
 
@@ -163,7 +178,7 @@ def load_proactive_control(project_root: str, config_path: Path) -> dict[str, An
     if not isinstance(entry, dict) or not isinstance(entry.get("proactive_enabled"), bool):
         result["warnings"].append(
             f"Proactive controls entry for {project_root} has invalid 'proactive_enabled' value; "
-            "safely degrading to proactive_enabled=true (default)."
+            f"safely degrading to proactive_enabled={str(result['default_proactive_enabled']).lower()} (default)."
         )
         return result
 
@@ -176,7 +191,7 @@ def apply_proactive_control(
     result: dict[str, Any],
     control: dict[str, Any],
 ) -> dict[str, Any]:
-    """Attach per-project proactive control fields and suppress wake/inquiry when disabled."""
+    """Attach proactive control fields and suppress wake/inquiry whenever disabled."""
     s = result["summary"]
     proactive_enabled = bool(control["proactive_enabled"])
     proactive_source = str(control["proactive_source"])
@@ -184,6 +199,7 @@ def apply_proactive_control(
 
     s["project_root"] = control["project_root"]
     s["proactive_config_path"] = control["proactive_config_path"]
+    s["default_proactive_enabled"] = bool(control.get("default_proactive_enabled", DEFAULT_PROACTIVE_ENABLED))
     s["proactive_enabled"] = proactive_enabled
     s["proactive_source"] = proactive_source
     s["should_proactively_wake"] = proactive_enabled
@@ -193,14 +209,17 @@ def apply_proactive_control(
 
     if not proactive_enabled:
         s["recommended_cadence_tier"] = "paused"
+        s["recommended_cadence"] = "paused"
         cur_tier = str(s.get("current_cadence_tier") or "")
         s["cadence_change_needed"] = bool(cur_tier and cur_tier != "paused")
         s["recommended_action"] = "paused_no_proactive_action"
         pause_reason = (
-            f"项目主动推进开关已关闭（proactive_enabled=false, source={proactive_source}）："
-            "禁止自动唤醒执行容器与主动催问缺失周目标，仅在主人主动发消息时正常响应派发"
+            f"后台自主推进已关闭（proactive_enabled=false, source={proactive_source}）："
+            "禁止自动唤醒执行容器与主动催问周目标，仅作为按需进度核算工具在老板主动要求复盘/定目标时使用"
         )
         s["tier_reasons"] = [pause_reason] + list(s.get("tier_reasons") or [])
+    else:
+        s["recommended_cadence"] = s.get("recommended_cadence_tier", "paused")
     return result
 
 
@@ -372,6 +391,7 @@ def build_missing_state_result(
         "goal_inquiry_prompt_hint": hint,
         "current_cadence_tier": "",
         "recommended_cadence_tier": "pending_goals",
+        "recommended_cadence": "pending_goals",
         "cadence_change_needed": False,
         "tier_reasons": [
             "本周尚未设定目标（缺少 ops/ceo/weekly-state.json），禁止静默按 0% 空转；请先主动询问主人并附建议草案"
@@ -658,6 +678,7 @@ def evaluate_state(
             "goal_inquiry_prompt_hint": goal_inquiry_hint,
             "current_cadence_tier": state.get("cadence_tier", ""),
             "recommended_cadence_tier": "pending_goals",
+            "recommended_cadence": "pending_goals",
             "cadence_change_needed": False,
             "tier_reasons": [
                 "本周尚未设定目标（objectives/goals 为空），禁止静默按 0% 空转；请先主动询问主人并附建议草案"
@@ -811,6 +832,7 @@ def evaluate_state(
         "goal_inquiry_prompt_hint": goal_inquiry_hint,
         "current_cadence_tier": state.get("cadence_tier", ""),
         "recommended_cadence_tier": rec_tier,
+        "recommended_cadence": rec_tier,
         "cadence_change_needed": rec_tier != state.get("cadence_tier", ""),
         "tier_reasons": tier_reasons,
         "weighted_completion_rate": weighted_completion_rate,
@@ -839,16 +861,16 @@ def render_markdown(result: dict[str, Any]) -> str:
     guard_status = ops.get("external_guard_status", ops.get("ecs_watchdog_status", "N/A"))
 
     lines: list[str] = []
-    proactive_enabled = s.get("proactive_enabled", True)
+    proactive_enabled = s.get("proactive_enabled", DEFAULT_PROACTIVE_ENABLED)
     proactive_source = s.get("proactive_source", "default")
     if not proactive_enabled:
         lines.append(
-            "### ⏸️ 主动推进已暂停（`proactive_enabled=false`）— 禁止自动唤醒与主动催问"
+            "### ⏸️ 后台自主推进已关闭（`proactive_enabled=false`）— 纯按需核算模式，禁止自动唤醒与主动催问"
         )
         lines.append("")
         lines.append(
-            f"- **主动推进开关**：⏸️ 已关闭（`proactive_source={proactive_source}`）"
-            f" ｜ **允许主动唤醒（`should_proactively_wake`）**：`false`"
+            f"- **自主推进状态**：⏸️ 已关闭（`proactive_source={proactive_source}`）"
+            f" ｜ **允许自动唤醒（`should_proactively_wake`）**：`false`"
             f" ｜ **允许主动催问周目标（`should_proactively_ask_goals`）**：`false`"
         )
         lines.append(

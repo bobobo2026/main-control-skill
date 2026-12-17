@@ -205,9 +205,17 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   assert(pnc == 0 && JSON.parse(pf_non)["isolated"] == false && JSON.parse(pf_non)["head_state"] == "not_git_work_tree",
          "worktree_preflight reports not_git_work_tree on non-git directory")
 
-  # --- RSI Executive CEO Calculator (`ceo_progress_calc.py`) Tests ------------
+  # --- On-Demand Progress Calculator (`ceo_progress_calc.py`) Tests ------------
+  # Default behavior is fail-closed proactive_enabled=false ("paused"); explicit
+  # opt-in config (default_proactive_enabled=true) is also tested for compatibility.
+  opt_in_proactive_cfg = File.join(tmp, "opt-in-proactive-controls.json")
+  File.write(opt_in_proactive_cfg, JSON.pretty_generate(
+    version: 1,
+    default_proactive_enabled: true,
+    projects: {}
+  ))
 
-  # 11. Sprint via zero_to_one + lower-is-better KR + zero-baseline invariant + write-back
+  # 11. Default (no proactive config): fail-closed paused + exact on-demand metrics, lower-is-better KR, 0->0 invariant & write-back
   state_sprint_z2o = {
     schema_version: "1.0",
     project: "demo-z2o",
@@ -265,16 +273,20 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   z2o_sum = JSON.parse(o_z2o)
   # O1 = (0% * 0.5 + 100%[clamped from 160%] * 0.5) = 50%; O2 = (50% * 0.5 + 100% * 0.5) = 75%
-  # Weighted = 0.6*50 + 0.4*75 = 60.0%
+  # Weighted = 0.6*50 + 0.4*75 = 60.0%; default proactive is OFF -> paused!
   assert(c_z2o == 0 && z2o_sum["weighted_completion_rate"] == 60.0 &&
-         z2o_sum["recommended_cadence_tier"] == "sprint" &&
+         z2o_sum["proactive_enabled"] == false && z2o_sum["proactive_source"] == "default" &&
+         z2o_sum["recommended_cadence"] == "paused" && z2o_sum["recommended_cadence_tier"] == "paused" &&
+         z2o_sum["should_proactively_wake"] == false && z2o_sum["should_proactively_ask_goals"] == false &&
          z2o_sum["stagnation_breakers_tripped"].length == 1 &&
          z2o_sum["stagnation_breakers_tripped"][0]["objective_id"] == "O1",
-         "ceo_progress_calc handles zero_to_one sprint, lower-is-better KR, 0->0 invariant, clamping & stagnation breaker (#{e_z2o.strip})")
+         "ceo_progress_calc defaults to proactive_enabled=false (paused) while accurately computing lower-is-better KR, 0->0 invariant, clamping & stagnation breaker (#{e_z2o.strip})")
 
   wb = JSON.parse(File.read(p_z2o))
-  assert(wb["summary"]["weighted_completion_rate"] == 60.0 && wb["objectives"][0]["stagnation_tracker"]["breaker_status"] == "tripped",
-         "ceo_progress_calc --write-back persists recomputed summary and tripped breaker status")
+  assert(wb["summary"]["weighted_completion_rate"] == 60.0 &&
+         wb["summary"]["recommended_cadence"] == "paused" &&
+         wb["objectives"][0]["stagnation_tracker"]["breaker_status"] == "tripped",
+         "ceo_progress_calc --write-back persists recomputed summary (paused) and tripped breaker status")
 
   # 12. Overachievement opt-in flag vs negative clamping
   o_over, _, c_over, _ = run_ceo_calc(
@@ -285,7 +297,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   assert(c_over == 0 && JSON.parse(o_over)["weighted_completion_rate"] == 78.0,
          "ceo_progress_calc --allow-overachievement uncaps KR completion above 100%")
 
-  # 13. Sprint triggered by schedule_delta < -15% in growth phase
+  # 13. Explicit top-level opt-in (default_proactive_enabled=true): schedule_delta < -15% -> sprint
   state_lag = {
     schema_version: "1.0",
     project: "demo-lag",
@@ -302,17 +314,17 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     ],
     history: []
   }
-  # At Dec 18 12:00 (4.5/7 days = 64.29% elapsed), 30% - 64.29% = -34.29% < -15% -> sprint!
   o_lag, _, c_lag, _ = run_ceo_calc(
     state_lag, tmp, "lag.json",
-    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"],
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => opt_in_proactive_cfg }
   )
   lag_sum = JSON.parse(o_lag)
-  assert(c_lag == 0 && lag_sum["recommended_cadence_tier"] == "sprint" && lag_sum["cadence_change_needed"] == true &&
-         lag_sum["schedule_delta"] < -15.0,
-         "ceo_progress_calc upgrades to sprint when schedule_delta < -15%")
+  assert(c_lag == 0 && lag_sum["recommended_cadence"] == "sprint" && lag_sum["recommended_cadence_tier"] == "sprint" &&
+         lag_sum["cadence_change_needed"] == true && lag_sum["schedule_delta"] < -15.0,
+         "ceo_progress_calc computes sprint when explicitly opted in and schedule_delta < -15%")
 
-  # 14. Sprint triggered by cron_failed > 0 even when progress is ahead of schedule
+  # 14. Explicit opt-in: cron_failed > 0 -> sprint
   state_cron_fail = Marshal.load(Marshal.dump(state_lag))
   state_cron_fail[:objectives][0][:current] = 95
   state_cron_fail[:ops_health][:cron_failed] = 1
@@ -320,22 +332,24 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   state_cron_fail[:ops_health][:automation_zero_faults] = false
   o_cf, _, c_cf, _ = run_ceo_calc(
     state_cron_fail, tmp, "cron_fail.json",
-    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"],
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => opt_in_proactive_cfg }
   )
   assert(c_cf == 0 && JSON.parse(o_cf)["recommended_cadence_tier"] == "sprint",
-         "ceo_progress_calc forces sprint when cron_failed > 0 despite high completion")
+         "ceo_progress_calc computes sprint when explicitly opted in and cron_failed > 0")
 
-  # 15. Cruise when growth phase, within +-15%, cron_failed=0, < 2 qualifying weeks
+  # 15. Explicit opt-in: on-track -> cruise
   state_cruise = Marshal.load(Marshal.dump(state_lag))
   state_cruise[:objectives][0][:current] = 60
   o_cr, _, c_cr, _ = run_ceo_calc(
     state_cruise, tmp, "cruise.json",
-    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"]
+    ["--as-of", "2026-12-18T12:00:00+08:00", "--strict", "--format", "json"],
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => opt_in_proactive_cfg }
   )
   assert(c_cr == 0 && JSON.parse(o_cr)["recommended_cadence_tier"] == "cruise",
-         "ceo_progress_calc recommends cruise when on-track (+-15%) and cron_failed=0")
+         "ceo_progress_calc computes cruise when explicitly opted in and on-track")
 
-  # 16. Autopilot when 2 consecutive weeks >= 85% via --finalize-week and zero faults
+  # 16. Explicit opt-in: 2 consecutive weeks >= 85% zero-fault -> autopilot
   state_auto = Marshal.load(Marshal.dump(state_lag))
   state_auto[:objectives][0][:current] = 90
   state_auto[:history] = [
@@ -343,12 +357,13 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   ]
   o_ap, _, c_ap, _ = run_ceo_calc(
     state_auto, tmp, "auto.json",
-    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"]
+    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"],
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => opt_in_proactive_cfg }
   )
   assert(c_ap == 0 && JSON.parse(o_ap)["recommended_cadence_tier"] == "autopilot",
-         "ceo_progress_calc recommends autopilot after 2 consecutive >=85% zero-fault weeks")
+         "ceo_progress_calc computes autopilot when explicitly opted in after 2 consecutive >=85% zero-fault weeks")
 
-  # 17. Tripped stagnation breaker blocks downgrade to autopilot
+  # 17. Explicit opt-in: tripped stagnation breaker blocks downgrade to autopilot
   state_auto_tripped = Marshal.load(Marshal.dump(state_auto))
   state_auto_tripped[:objectives][0][:stagnation_tracker] = {
     strategy_name: "停滞策略",
@@ -358,13 +373,14 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   }
   o_apt, _, c_apt, _ = run_ceo_calc(
     state_auto_tripped, tmp, "auto_tripped.json",
-    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"]
+    ["--as-of", "2026-12-20T20:00:00+08:00", "--strict", "--finalize-week", "--format", "json"],
+    { "MAIN_CONTROL_PROACTIVE_CONFIG" => opt_in_proactive_cfg }
   )
   assert(c_apt == 0 && JSON.parse(o_apt)["recommended_cadence_tier"] == "cruise" &&
          JSON.parse(o_apt)["stagnation_breakers_tripped"].length == 1,
-         "ceo_progress_calc prevents autopilot downgrade when stagnation circuit breaker is tripped")
+         "ceo_progress_calc prevents autopilot downgrade when explicitly opted in and stagnation breaker tripped")
 
-  # 18. Strict weight validation rejects non-1.0 objective weights + Markdown output renders cleanly
+  # 18. Strict weight validation rejects non-1.0 objective weights + Markdown output renders cleanly (paused default)
   state_bad_w = Marshal.load(Marshal.dump(state_cruise))
   state_bad_w[:objectives][0][:weight] = 0.7
   _obw, ebw, cbw, _ = run_ceo_calc(state_bad_w, tmp, "bad_w.json", ["--strict", "--format", "json"])
@@ -375,31 +391,38 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     state_sprint_z2o, tmp, "md.json",
     ["--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "markdown"]
   )
-  assert(c_md == 0 && o_md.include?("weighted_completion_rate") && o_md.include?("停滞熔断告警") && o_md.include?("7/7 PASS"),
-         "ceo_progress_calc renders complete Markdown progress, KR & stagnation alert tables")
+  assert(c_md == 0 && o_md.include?("后台自主推进已关闭") && o_md.include?("weighted_completion_rate") &&
+         o_md.include?("停滞熔断告警") && o_md.include?("7/7 PASS"),
+         "ceo_progress_calc renders paused-by-default Markdown progress, KR & stagnation alert tables")
   assert(z2o_sum["goals_ready"] == true && z2o_sum["goal_status"] == "active" &&
-         z2o_sum["needs_goal_inquiry"] == false && z2o_sum["recommended_action"] == "track_progress",
-         "ceo_progress_calc reports goals_ready=true & active for valid current-week ledger")
+         z2o_sum["needs_goal_inquiry"] == false && z2o_sum["recommended_action"] == "paused_no_proactive_action",
+         "ceo_progress_calc reports goals_ready=true, active & paused_no_proactive_action by default")
 
-  # 18b. Missing state file -> structured ask_and_propose_weekly_goals (no crash, no fake 0%, no file created on --write-back)
+  # 18b. Missing state file -> structured missing_state_file, default proactive=false suppresses auto-inquiry (no crash, no fake 0%, no file created on --write-back)
   missing_path = File.join(tmp, "nonexistent-weekly-state.json")
+  missing_cfg_env = { "MAIN_CONTROL_PROACTIVE_CONFIG" => File.join(tmp, "nonexistent-proactive.json") }
   o_miss, _e_miss, c_miss = Open3.capture3(
+    missing_cfg_env,
     "python3", CEO_CALC_SCRIPT, "--state", missing_path,
     "--as-of", "2026-12-14T15:00:00+08:00", "--strict", "--write-back", "--format", "json"
   )
   miss_sum = JSON.parse(o_miss)
   o_miss_md, _, c_miss_md = Open3.capture3(
+    missing_cfg_env,
     "python3", CEO_CALC_SCRIPT, "--state", missing_path,
     "--as-of", "2026-12-14T15:00:00+08:00", "--strict", "--format", "markdown"
   )
   assert(c_miss == 0 && miss_sum["goals_ready"] == false && miss_sum["goal_status"] == "missing_state_file" &&
-         miss_sum["needs_goal_inquiry"] == true && miss_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
-         miss_sum["weighted_completion_rate"].nil? && miss_sum["recommended_cadence_tier"] == "pending_goals" &&
+         miss_sum["needs_goal_inquiry"] == true && miss_sum["should_proactively_ask_goals"] == false &&
+         miss_sum["should_proactively_wake"] == false && miss_sum["proactive_enabled"] == false &&
+         miss_sum["recommended_cadence"] == "paused" && miss_sum["recommended_cadence_tier"] == "paused" &&
+         miss_sum["recommended_action"] == "paused_no_proactive_action" &&
+         miss_sum["weighted_completion_rate"].nil? &&
          miss_sum["current_iso_week"] == "2026-W51" && !File.exist?(missing_path) &&
-         c_miss_md == 0 && o_miss_md.include?("本周尚未设定有效目标") && o_miss_md.include?("建议草案"),
-         "ceo_progress_calc handles missing state file with structured ask_and_propose_weekly_goals (no crash or silent 0%)")
+         c_miss_md == 0 && o_miss_md.include?("后台自主推进已关闭") && o_miss_md.include?("missing_state_file"),
+         "ceo_progress_calc handles missing state file with paused fail-closed default (no crash, no silent 0%, no auto-nag)")
 
-  # 18c. Empty objectives / empty goals -> structured empty_goals (even with --strict)
+  # 18c. Empty objectives / empty goals -> structured empty_goals (paused by default; pending_goals only if explicitly opted in)
   state_empty_obj = Marshal.load(Marshal.dump(state_cruise))
   state_empty_obj[:objectives] = []
   o_emp, _, c_emp, _ = run_ceo_calc(
@@ -417,10 +440,10 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   eg_sum = JSON.parse(o_eg)
   assert(c_emp == 0 && emp_sum["goals_ready"] == false && emp_sum["goal_status"] == "empty_goals" &&
-         emp_sum["needs_goal_inquiry"] == true && emp_sum["weighted_completion_rate"].nil? &&
-         emp_sum["recommended_cadence_tier"] == "pending_goals" &&
-         c_eg == 0 && eg_sum["goal_status"] == "empty_goals" && eg_sum["needs_goal_inquiry"] == true,
-         "ceo_progress_calc flags empty objectives/goals with needs_goal_inquiry=true & pending_goals")
+         emp_sum["needs_goal_inquiry"] == true && emp_sum["should_proactively_ask_goals"] == false &&
+         emp_sum["weighted_completion_rate"].nil? && emp_sum["recommended_cadence"] == "paused" &&
+         c_eg == 0 && eg_sum["goal_status"] == "empty_goals" && eg_sum["should_proactively_ask_goals"] == false,
+         "ceo_progress_calc flags empty objectives/goals truthfully while suppressing auto-inquiry by default")
 
   # 18d. Stale week (as_of past end_date AND explicit --expected-week ahead of week_id)
   o_stale_date, _, c_sd, _ = run_ceo_calc(
@@ -438,13 +461,14 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   se_sum = JSON.parse(o_stale_exp)
   assert(c_sd == 0 && sd_sum["goals_ready"] == false && sd_sum["goal_status"] == "stale_week" &&
-         sd_sum["needs_goal_inquiry"] == true && sd_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
+         sd_sum["needs_goal_inquiry"] == true && sd_sum["should_proactively_ask_goals"] == false &&
+         sd_sum["recommended_cadence"] == "paused" &&
          sd_sum["current_iso_week"] == "2026-W52" && sd_sum["weighted_completion_rate"] == 60.0 &&
-         c_smd == 0 && o_stale_md.include?("2026-W52") && o_stale_md.include?("本周尚未设定有效目标") &&
-         c_se == 0 && se_sum["goal_status"] == "stale_week" && se_sum["needs_goal_inquiry"] == true,
-         "ceo_progress_calc detects stale_week (past end_date or --expected-week ahead) while preserving historical rate")
+         c_smd == 0 && o_stale_md.include?("stale_week") && o_stale_md.include?("60.00%") &&
+         c_se == 0 && se_sum["goal_status"] == "stale_week" && se_sum["should_proactively_ask_goals"] == false,
+         "ceo_progress_calc detects stale_week (past end_date or --expected-week ahead) while preserving historical rate & paused default")
 
-  # 18e. Unconfirmed draft goals -> unconfirmed_goals
+  # 18e. Unconfirmed draft goals -> unconfirmed_goals (paused by default)
   state_unconf = Marshal.load(Marshal.dump(state_cruise))
   state_unconf[:goals_confirmed] = false
   o_uc, _, c_uc, _ = run_ceo_calc(
@@ -460,9 +484,9 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   pend_sum = JSON.parse(o_pend)
   assert(c_uc == 0 && uc_sum["goals_ready"] == false && uc_sum["goal_status"] == "unconfirmed_goals" &&
-         uc_sum["needs_goal_inquiry"] == true && uc_sum["recommended_action"] == "ask_and_propose_weekly_goals" &&
-         c_pend == 0 && pend_sum["goal_status"] == "unconfirmed_goals" && pend_sum["needs_goal_inquiry"] == true,
-         "ceo_progress_calc flags goals_confirmed=false or goal_status=pending_confirmation as unconfirmed_goals")
+         uc_sum["needs_goal_inquiry"] == true && uc_sum["should_proactively_ask_goals"] == false &&
+         c_pend == 0 && pend_sum["goal_status"] == "unconfirmed_goals" && pend_sum["should_proactively_ask_goals"] == false,
+         "ceo_progress_calc flags unconfirmed_goals while keeping proactive inquiry suppressed by default")
 
   # 18f. Negative boundary: malformed JSON still returns non-zero exit code
   bad_json_path = File.join(tmp, "corrupt.json")
@@ -471,7 +495,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   assert(cb != 0 && eb.include?("Failed to evaluate"),
          "ceo_progress_calc still returns non-zero error on malformed JSON file")
 
-  # --- Per-Project Proactive Switch (`~/.t3/project-proactive-controls.json`) Tests ---
+  # --- Global & Per-Project Proactive Switch (`~/.t3/project-proactive-controls.json`) Tests ---
 
   proactive_cfg = File.join(tmp, "project-proactive-controls.json")
   real_proj_root = File.realpath(proj_dir)
@@ -482,7 +506,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   nested_state_path = File.join(nested_ceo_dir, "weekly-state.json")
   File.write(nested_state_path, JSON.pretty_generate(state_sprint_z2o))
 
-  # 18g. Missing proactive controls file -> defaults to proactive_enabled=true (source=default)
+  # 18g. Missing proactive controls file -> fail-closed default proactive_enabled=false (source=default, paused)
   missing_proactive_cfg = File.join(tmp, "missing-proactive-controls.json")
   o_pd, _, c_pd = Open3.capture3(
     { "MAIN_CONTROL_PROACTIVE_CONFIG" => missing_proactive_cfg },
@@ -490,20 +514,24 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
   )
   pd_sum = JSON.parse(o_pd)
-  assert(c_pd == 0 && pd_sum["proactive_enabled"] == true && pd_sum["proactive_source"] == "default" &&
-         pd_sum["should_proactively_wake"] == true && pd_sum["should_proactively_ask_goals"] == false &&
-         pd_sum["project_root"] == real_proj_root && pd_sum["recommended_cadence_tier"] == "sprint",
-         "ceo_progress_calc defaults to proactive_enabled=true (default) & auto-derives project_root when config missing")
+  assert(c_pd == 0 && pd_sum["proactive_enabled"] == false && pd_sum["default_proactive_enabled"] == false &&
+         pd_sum["proactive_source"] == "default" &&
+         pd_sum["should_proactively_wake"] == false && pd_sum["should_proactively_ask_goals"] == false &&
+         pd_sum["project_root"] == real_proj_root &&
+         pd_sum["recommended_cadence"] == "paused" && pd_sum["recommended_cadence_tier"] == "paused" &&
+         pd_sum["weighted_completion_rate"] == 60.0,
+         "ceo_progress_calc defaults to proactive_enabled=false (paused) & auto-derives project_root when config missing")
 
-  # 18h. Explicit disabled via symlink + trailing slash normalization -> paused, suppresses wake & inquiry, keeps truthful metrics
+  # 18h. Top-level default_proactive_enabled=false & explicit per-project false (symlink + trailing slash normalized)
   File.write(proactive_cfg, JSON.pretty_generate(
     version: 1,
-    updated_at: "2026-12-14T17:15:00+08:00",
+    default_proactive_enabled: false,
+    updated_at: "2026-12-17T11:55:00+08:00",
     projects: {
       "#{real_proj_root}/" => {
         project_name: "演示项目",
         proactive_enabled: false,
-        updated_at: "2026-12-14T17:15:00+08:00",
+        updated_at: "2026-12-17T11:55:00+08:00",
         updated_by: "goals-dashboard"
       }
     }
@@ -522,32 +550,27 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "--project-root", "#{symlink_proj_root}/",
     "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "markdown"
   )
-  assert(c_off == 0 && off_sum["proactive_enabled"] == false && off_sum["proactive_source"] == "explicit" &&
-         off_sum["recommended_cadence_tier"] == "paused" &&
+  assert(c_off == 0 && off_sum["proactive_enabled"] == false && off_sum["default_proactive_enabled"] == false &&
+         off_sum["proactive_source"] == "explicit" &&
+         off_sum["recommended_cadence"] == "paused" && off_sum["recommended_cadence_tier"] == "paused" &&
          off_sum["should_proactively_wake"] == false && off_sum["should_proactively_ask_goals"] == false &&
          off_sum["recommended_action"] == "paused_no_proactive_action" &&
          off_sum["weighted_completion_rate"] == 60.0 && off_sum["goal_status"] == "active" &&
-         c_off_md == 0 && o_off_md.include?("主动推进已暂停") && o_off_md.include?("60.00%"),
-         "ceo_progress_calc respects explicit proactive_enabled=false (symlink/slash normalized): paused tier, truthful rate, wake suppressed")
+         c_off_md == 0 && o_off_md.include?("后台自主推进已关闭") && o_off_md.include?("60.00%"),
+         "ceo_progress_calc respects top-level default_proactive_enabled=false & explicit false (symlink/slash normalized): paused, truthful rate")
 
-  # 18i. Explicit disabled + missing weekly-state.json -> suppresses proactive goal inquiry while still reporting missing_state_file
+  # 18i. Unregistered project under default_proactive_enabled=false + missing weekly-state.json -> paused & suppresses inquiry
   absent_proj = File.join(tmp, "paused-no-goals-proj")
   FileUtils.mkdir_p(absent_proj)
-  real_absent_proj = File.realpath(absent_proj)
   File.write(proactive_cfg, JSON.pretty_generate(
     version: 1,
-    updated_at: "2026-12-14T17:16:00+08:00",
+    default_proactive_enabled: false,
+    updated_at: "2026-12-17T11:56:00+08:00",
     projects: {
-      real_absent_proj => {
-        project_name: "暂停无目标项目",
-        proactive_enabled: false,
-        updated_at: "2026-12-14T17:16:00+08:00",
-        updated_by: "goals-dashboard"
-      },
       real_proj_root => {
         project_name: "演示项目",
         proactive_enabled: true,
-        updated_at: "2026-12-14T17:16:00+08:00",
+        updated_at: "2026-12-17T11:56:00+08:00",
         updated_by: "goals-dashboard"
       }
     }
@@ -560,12 +583,12 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   off_mg_sum = JSON.parse(o_off_mg)
   assert(c_off_mg == 0 && off_mg_sum["goal_status"] == "missing_state_file" &&
-         off_mg_sum["proactive_enabled"] == false && off_mg_sum["proactive_source"] == "explicit" &&
-         off_mg_sum["recommended_cadence_tier"] == "paused" &&
+         off_mg_sum["proactive_enabled"] == false && off_mg_sum["proactive_source"] == "default" &&
+         off_mg_sum["recommended_cadence"] == "paused" && off_mg_sum["recommended_cadence_tier"] == "paused" &&
          off_mg_sum["should_proactively_wake"] == false && off_mg_sum["should_proactively_ask_goals"] == false,
-         "ceo_progress_calc suppresses missing-goal inquiry when proactive_enabled=false while preserving goal_status=missing_state_file")
+         "ceo_progress_calc keeps unregistered project paused under default_proactive_enabled=false while preserving missing_state_file")
 
-  # 18j. Explicit enabled (flipped back to true) -> restores normal cadence & proactive_source=explicit
+  # 18j. Explicit per-project opt-in (proactive_enabled=true) -> overrides default=false with proactive_source=explicit
   o_on, _, c_on = Open3.capture3(
     "python3", CEO_CALC_SCRIPT,
     "--state", nested_state_path,
@@ -574,10 +597,11 @@ Dir.mktmpdir("mcs-test-") do |tmp|
   )
   on_sum = JSON.parse(o_on)
   assert(c_on == 0 && on_sum["proactive_enabled"] == true && on_sum["proactive_source"] == "explicit" &&
-         on_sum["should_proactively_wake"] == true && on_sum["recommended_cadence_tier"] == "sprint",
-         "ceo_progress_calc restores normal cadence with proactive_source=explicit when proactive_enabled=true")
+         on_sum["should_proactively_wake"] == true &&
+         on_sum["recommended_cadence"] == "sprint" && on_sum["recommended_cadence_tier"] == "sprint",
+         "ceo_progress_calc supports explicit per-project opt-in override when proactive_enabled=true")
 
-  # 18k. Corrupted proactive controls JSON -> safe degradation to proactive_enabled=true (default) + explicit warning (no crash)
+  # 18k. Corrupted proactive controls JSON -> fail-closed safe degradation to proactive_enabled=false (paused) + explicit warning (no crash)
   corrupt_proactive_cfg = File.join(tmp, "corrupt-proactive-controls.json")
   File.write(corrupt_proactive_cfg, "{not valid json")
   o_cor, _, c_cor = Open3.capture3(
@@ -587,9 +611,10 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "--as-of", "2026-12-15T12:00:00+08:00", "--strict", "--format", "json"
   )
   cor_sum = JSON.parse(o_cor)
-  assert(c_cor == 0 && cor_sum["proactive_enabled"] == true && cor_sum["proactive_source"] == "default" &&
-         cor_sum["warnings"].any? { |w| w.include?("Proactive controls config") && w.include?("safely degrading") },
-         "ceo_progress_calc safely degrades to default=true with explicit warning on corrupted proactive config JSON")
+  assert(c_cor == 0 && cor_sum["proactive_enabled"] == false && cor_sum["proactive_source"] == "default" &&
+         cor_sum["recommended_cadence"] == "paused" && cor_sum["should_proactively_wake"] == false &&
+         cor_sum["warnings"].any? { |w| w.include?("Proactive controls config") && w.include?("safely degrading") && w.include?("proactive_enabled=false") },
+         "ceo_progress_calc fail-closed degrades to proactive_enabled=false (paused) with explicit warning on corrupted JSON")
 end
 
 # 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
@@ -610,24 +635,23 @@ rule_files.each do |path|
          "Rule consistency verified for #{path.sub(REPO_ROOT + '/', '')}")
 end
 
-# 20. RSI Executive CEO governance coverage in dsh/SKILL.md + references
+# 20. Claude main-thread orchestration + on-demand progress tooling in dsh/SKILL.md + references
 dsh_skill_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
 rsi_ref_txt = File.read(File.join(REPO_ROOT, "dsh/references/executive-ceo-rsi.md"), encoding: Encoding::UTF_8)
 tpl_ref_txt = File.read(File.join(REPO_ROOT, "dsh/references/ceo-ledger-templates.md"), encoding: Encoding::UTF_8)
-assert(dsh_skill_txt.include?("RSI 自进化执行 CEO") &&
+assert(dsh_skill_txt.include?("Claude 主线程") &&
        dsh_skill_txt.include?("list_scheduled_tasks") &&
-       dsh_skill_txt.include?("schedule_task") &&
        dsh_skill_txt.include?("ceo_progress_calc.py") &&
-       dsh_skill_txt.include?("ops/ceo/weekly-state.json") &&
+       dsh_skill_txt.include?("ops/ceo/truth-board.md") &&
        dsh_skill_txt.include?("egress-reply"),
-       "dsh/SKILL.md integrates RSI Executive CEO governance while preserving all baselines")
+       "dsh/SKILL.md focuses on Claude main-thread orchestration while preserving on-demand tooling & baselines")
 assert(rsi_ref_txt.include?("Measure") && rsi_ref_txt.include?("Diagnose") &&
        rsi_ref_txt.include?("Mutate") && rsi_ref_txt.include?("Codify") &&
-       rsi_ref_txt.include?("sprint") && rsi_ref_txt.include?("cruise") && rsi_ref_txt.include?("autopilot") &&
+       tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
        tpl_ref_txt.include?("weekly-state.json") && tpl_ref_txt.include?("self-evolution-log.md"),
-       "dsh/references/ contains complete RSI 4-step SOP, 3-tier cadence & 3-file ledger templates")
+       "dsh/references/ contains on-demand 4-step review reference & truth-board/ledger templates")
 
-# 20b. Missing weekly goals ask-and-propose rule consistency across all docs
+# 20b. On-demand missing-goal draft rule (only when boss asks to review/set goals, NEVER background auto-nag)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -637,9 +661,10 @@ assert(rsi_ref_txt.include?("Measure") && rsi_ref_txt.include?("Diagnose") &&
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_missing_goal_rule = txt.include?("尚未设定") && txt.include?("建议草案") &&
-                          (txt.include?("主动询问") || txt.include?("主动向主人询问") || txt.include?("主动附上"))
-  assert(has_missing_goal_rule, "Missing weekly-goal ask-and-propose rule verified in #{rel}")
+  has_on_demand_goal_rule = txt.include?("尚未设定") && txt.include?("建议草案") &&
+                            (txt.include?("老板主动") || txt.include?("老板在当前消息")) &&
+                            (txt.include?("自动催问") || txt.include?("绝不主动催问"))
+  assert(has_on_demand_goal_rule, "On-demand goal-draft rule (zero background auto-nag) verified in #{rel}")
 end
 
 # 20c. Core Executive CEO Doctrine consistency (owner sets goal, CEO owns all execution)
@@ -660,21 +685,55 @@ end
   assert(has_core_doctrine, "Core Executive CEO doctrine verified in #{rel}")
 end
 
-# 20d. Per-project proactive control switch governance consistency across docs
+# 20d. Background proactive propulsion permanently disabled & ban on propulsion cron creation (T-261217-02)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
   "dsh/references/ceo-ledger-templates.md",
   "dsh-anywhere/SKILL.md",
   "claude-code/SKILL.md",
+  "t3-code/PROJECT_AGENTS_GATE.template.md",
+  "t3-code/OPENING_PROMPT.template.md",
+  "README.md",
+  "AGENTS.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  has_proactive_disabled = txt.include?("后台自主推进") &&
+                           (txt.include?("严禁擅自") || txt.include?("严禁")) &&
+                           txt.include?("定时任务") &&
+                           (txt.include?("只在老板发消息下达任务") || txt.include?("仅在老板发消息下达任务"))
+  no_active_propulsion = !txt.include?("双轮持续自推进") &&
+                         !txt.include?("双轮静默自推进") &&
+                         !txt.include?("真·持续静默自推进") &&
+                         !txt.include?("goal_propulsion") &&
+                         !txt.include?("每周自动汇报总进度") &&
+                         !txt.include?("ceo_wakeup_tasks")
+  assert(has_proactive_disabled && no_active_propulsion,
+         "Background proactive propulsion disabled & propulsion-cron ban verified in #{rel}")
+end
+
+global_tpl_pre = File.read(File.join(REPO_ROOT, "t3-code/GLOBAL_AGENTS.template.md"), encoding: Encoding::UTF_8)
+assert(global_tpl_pre.include?("Background Proactive Propulsion Permanently Disabled") &&
+       global_tpl_pre.include?("NEVER auto-create propulsion") &&
+       global_tpl_pre.include?("Operate ONLY when the owner sends a task message") &&
+       !global_tpl_pre.include?("schedule_task cadence management"),
+       "Background proactive propulsion disabled & propulsion-cron ban aligned in t3-code/GLOBAL_AGENTS.template.md")
+
+[
+  "dsh/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "claude-code/SKILL.md",
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_switch_rule = txt.include?("project-proactive-controls.json") && txt.include?("proactive_enabled")
-  assert(has_switch_rule, "Per-project proactive control switch rule verified in #{rel}")
+  has_default_false_ref = txt.include?("project-proactive-controls.json") &&
+                          txt.include?("default_proactive_enabled") &&
+                          txt.include?("recommended_cadence")
+  assert(has_default_false_ref, "Default proactive_enabled=false / default_proactive_enabled / recommended_cadence contract verified in #{rel}")
 end
 
-# 20e. Identity-driven Executive CEO framing, anti-bureaucracy lean SKILL.md & cross-module relay/deliverables contracts
+# 20e. Identity-driven framing, ultra-lean SKILL.md (< 120 lines) & cross-module relay/deliverables contracts
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -693,8 +752,8 @@ dsh_lines = dsh_skill_txt.lines.length
 has_micromanage = dsh_skill_txt.include?("压缩至 3 行以内") ||
                   dsh_skill_txt.include?("严控 3 行以内") ||
                   dsh_skill_txt.include?("第 1 行：")
-assert(dsh_lines < 160 && !has_micromanage,
-       "dsh/SKILL.md stays lean & de-bureaucratized (#{dsh_lines} lines < 160, no rigid line-count micromanagement)")
+assert(dsh_lines < 120 && !has_micromanage,
+       "dsh/SKILL.md stays ultra-lean & purified (#{dsh_lines} lines < 120, no rigid line-count micromanagement)")
 
 [
   "dsh/SKILL.md",
@@ -719,7 +778,7 @@ end
          "Cross-module recent-deliverables.json contract referenced in #{rel}")
 end
 
-# 20f. Act-first autonomous decision rule & strict two-condition escalation gate (T-261215-01)
+# 20f. Act-first autonomous decision rule & strict escalation gate (T-261215-01)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -732,10 +791,10 @@ end
                   (txt.include?("严禁讨授权式反问") || txt.include?("讨授权式反问")) &&
                   txt.include?("硬卡死") && txt.include?("已决策并开跑") &&
                   (txt.include?("客观缺少必须由老板提供的信息") || txt.include?("客观缺必须由老板提供的信息"))
-  assert(has_act_first, "Act-first autonomous decision & two-condition escalation rule verified in #{rel}")
+  assert(has_act_first, "Act-first autonomous decision & strict escalation rule verified in #{rel}")
 end
 
-# 20g. Background blocked escalation, dual-entry handoff & goal_propulsion loop (T-261215-03 / T-261215-05)
+# 20g. Background blocked escalation & dual-entry direct link handoff (zero goal_propulsion)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -745,11 +804,11 @@ end
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_blocked_propulsion = txt.include?("【阻塞上报｜需主控介入】") &&
-                           txt.include?("[BLOCKED_NEED_CEO]") &&
-                           txt.include?("goal_propulsion") &&
-                           txt.include?("直达链接")
-  assert(has_blocked_propulsion, "Blocked escalation, dual-entry direct link & goal_propulsion contract verified in #{rel}")
+  has_blocked_handoff = txt.include?("【阻塞上报｜需主控介入】") &&
+                        txt.include?("[BLOCKED_NEED_CEO]") &&
+                        txt.include?("直达链接") &&
+                        !txt.include?("goal_propulsion")
+  assert(has_blocked_handoff, "Blocked escalation & dual-entry direct link verified (zero goal_propulsion) in #{rel}")
 end
 
 # 20h. Default full autonomy (incl. web/browser ops), danger-only escalation & CEO shield (T-261215-04)
@@ -1026,7 +1085,7 @@ Dir.mktmpdir("mcs-sync-sandbox-") do |fake_home|
          "sync_skills.sh detects byte drift, archives backup under ~/.dsh/backups/ & restores 100% parity")
 end
 
-# 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions)
+# 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions, no cadence/proactive wording)
 path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
   ["dsh-main-control", File.join(REPO_ROOT, "dsh/SKILL.md")],
@@ -1037,8 +1096,9 @@ path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config
   desc = m ? m[1][/description:\s*"?(.*?)"?\s*$/, 1].to_s : ""
   rendered = "- #{sname} (#{path_prefix}/#{sname}/SKILL.md): #{desc}"
   line_bytes = rendered.bytesize
-  assert(!desc.empty? && line_bytes < 320,
-         "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, compact & budget-safe)")
+  no_proactive_pitch = !desc.include?("调频") && !desc.include?("主动推进") && !desc.include?("全权推进")
+  assert(!desc.empty? && line_bytes < 320 && no_proactive_pitch,
+         "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, no cadence/proactive wording)")
 end
 
 # 22. Optional live runtime & 5-directory real-entity audit (+ non-~/.dsh realpath & no split dsh-executive-ceo-rsi)
