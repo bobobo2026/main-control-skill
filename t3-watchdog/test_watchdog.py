@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from t3_watchdog import (
+    DEFAULT_CONFIG,
     Notifier,
     T3WatchdogEngine,
     canonical_project_root,
@@ -1072,7 +1073,71 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 0)
 
-    def test_goal_driven_propulsion_fires_when_all_four_conditions_met_and_respects_all_guards(self) -> None:
+    def test_goal_propulsion_disabled_by_default_and_default_proactive_false_honored(self) -> None:
+        # 1. 默认配置下 goal_propulsion 彻底关闭，即使前线全空 + 本周目标未达 100% + 项目显式开启也不唤醒主控
+        self.assertFalse(DEFAULT_CONFIG["goal_propulsion_enabled"])
+        self.assertFalse(self.engine.config["goal_propulsion_enabled"])
+        self._write_weekly_state(rate=30.0)
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "projects": {str(self.proj_dir): {"proactive_enabled": True}}}),
+            encoding="utf-8",
+        )
+        self.fx.emit_run(
+            "worker-ze",
+            ordinal=1,
+            status="completed",
+            origin="mcp",
+            prompt_text="任务编号：T-261217-10 单棒功能开发",
+            assistant_text="已完成接口改造并通过验收：https://my.feishu.cn/docx/DefaultOff01",
+        )
+        self.engine.poll_once()
+        self.assertEqual(self.engine.state["pending_propulsion"], {})
+        self.clock.advance(120)
+        self.engine.poll_once()
+        # 绝不发送 goal_propulsion 唤醒，但正常完工静默落盘 recent-deliverables.json 零退化
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+        doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
+        items = doc["projects"][canonical_project_root(str(self.proj_dir))]
+        self.assertEqual(items[0]["task_id"], "T-261217-10")
+
+        # 2. 残留 pending_propulsion 与离线队列中的 goal_propulsion 会在扫描时自动清空丢弃
+        now = self.clock()
+        self.engine.state["pending_propulsion"]["proj-cn"] = {
+            "due_at": now - 10,
+            "project_id": "proj-cn",
+            "project_title": "Claude视频中国风",
+            "workspace_root": str(self.proj_dir),
+            "ceo_thread_id": "ceo-cn",
+        }
+        self.engine.state["webhook_retry_queue"].append(
+            {
+                "created_at": now - 60,
+                "due_at": now - 5,
+                "attempts": 1,
+                "expires_at": now + 3600,
+                "action": "deliver_brief",
+                "batch_id": "propel-stale-01",
+                "coalesce_key": "propel:proj-cn",
+                "payload_obj": {"trigger_reason": "goal_propulsion", "ceo_thread_id": "ceo-cn"},
+            }
+        )
+        self.engine.poll_once()
+        self.assertEqual(self.engine.state["pending_propulsion"], {})
+        self.assertEqual(self.engine.state["webhook_retry_queue"], [])
+        self.assertEqual(len(self.notifier.webhook_calls), 0)
+
+        # 3. project-proactive-controls.json 的顶层 default_proactive_enabled=false 对未登记项目同样生效
+        unlisted_dir = Path(self.tmp.name) / "UnlistedProj"
+        unlisted_dir.mkdir()
+        self.proactive_path.write_text(
+            json.dumps({"version": 1, "default_proactive_enabled": False, "projects": {}}),
+            encoding="utf-8",
+        )
+        self.assertFalse(self.engine.is_project_proactive_enabled(str(unlisted_dir)))
+
+    def test_goal_driven_propulsion_opt_in_respects_all_four_guards(self) -> None:
+        # 显式开启 opt-in 时才启用目标自推进，并保持全部四重护栏
+        self.engine.config["goal_propulsion_enabled"] = True
         # 准备本周未达标目标（30.0%）
         self._write_weekly_state(rate=30.0)
 
@@ -1180,6 +1245,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(len(self.notifier.webhook_calls), 3)
 
     def test_goal_propulsion_blocked_when_proactive_disabled_or_goal_100pct_or_stale_week(self) -> None:
+        self.engine.config["goal_propulsion_enabled"] = True
         # 1. proactive_enabled=false -> 不触发
         self._write_weekly_state(rate=40.0)
         self.proactive_path.write_text(
@@ -1433,7 +1499,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(wh_blk["payload"]["trigger_reason"], "blocked_escalation")
         self.assertEqual(wh_blk["payload"]["ceo_thread_id"], "ceo-mcs-v3")
 
-        # 4. 执行容器正常完结 + 开启主动推进 + 本周目标 45% + 前线全空 -> 静默落盘交付并向 🧠 main-control-skill｜大衍3 推送 goal_propulsion
+        # 4. 执行容器正常完结（即使本周目标仅 45% 且前线全空）-> 仅静默落盘交付，绝不触发已关闭的 goal_propulsion 唤醒主控
         now_dt = dt.datetime.fromtimestamp(self.clock()).astimezone()
         iso_y, iso_w, _ = now_dt.date().isocalendar()
         ws_dir = p_mcs / "ops" / "ceo"
@@ -1477,15 +1543,33 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["thread_id"], "worker-mcs-board")
 
-        # 静默 35s 后触发 goal_propulsion 唤醒 🧠 main-control-skill｜大衍3
+        # 静默 35s 后默认不触发 goal_propulsion（仍只有前面那 1 条 blocked_escalation）
         self.clock.advance(35)
         self.engine.poll_once()
+        self.assertEqual(len(self.notifier.webhook_calls), 1)
+        self.assertEqual(self.engine.state["pending_propulsion"], {})
+
+        # 5. 执行容器遇瞬态超时 -> auto_retry 依然 100% 正常工作（零退化）
+        self.fx.emit_run(
+            "worker-mcs-board",
+            ordinal=3,
+            status="failed",
+            origin="mcp",
+            prompt_text="任务编号：T-261217-12 增量编译验证",
+            error_failure={
+                "class": "provider_error",
+                "code": "STREAM_IDLE_TIMEOUT",
+                "retryable": True,
+                "message": "Antigravity timed out waiting for a response.",
+            },
+        )
+        self.engine.poll_once()
+        self.assertIn("worker-mcs-board", self.engine.state["pending_retries"])
+        self.clock.advance(25)
+        self.engine.poll_once()
         self.assertEqual(len(self.notifier.webhook_calls), 2)
-        wh_prop = self.notifier.webhook_calls[1]
-        self.assertEqual(wh_prop["action"], "deliver_brief")
-        self.assertEqual(wh_prop["payload"]["trigger_reason"], "goal_propulsion")
-        self.assertEqual(wh_prop["payload"]["ceo_thread_id"], "ceo-mcs-v3")
-        self.assertIn("45.0%", wh_prop["payload"]["brief_markdown"])
+        self.assertEqual(self.notifier.webhook_calls[1]["action"], "auto_retry")
+        self.assertEqual(self.notifier.webhook_calls[1]["payload"]["target_thread_id"], "worker-mcs-board")
 
 
 if __name__ == "__main__":

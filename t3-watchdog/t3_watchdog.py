@@ -229,7 +229,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "completion_staging_enabled": True,
     "relay_only_completion_wakeup": True,
     "blocked_escalation_enabled": True,
-    "goal_propulsion_enabled": True,
+    "goal_propulsion_enabled": False,
     "goal_propulsion_settle_seconds": 30,
     "goal_propulsion_cooldown_seconds": 900,
     "goal_propulsion_daily_cap": 6,
@@ -1189,20 +1189,22 @@ class T3WatchdogEngine:
         return f"t3-thread://v2/{self.environment_id}/{thread_id}"
 
     def is_project_proactive_enabled(self, workspace_root: Optional[str]) -> bool:
-        """读取 ~/.t3/project-proactive-controls.json（缺失/损坏/未登记时安全默认 True）。"""
+        """读取 ~/.t3/project-proactive-controls.json（优先读项目显式开关，其次读顶层 default_proactive_enabled，缺失文件时向后兼容默认 True）。"""
         canon = canonical_project_root(workspace_root)
         if not canon or not self.proactive_controls_path.is_file():
             return True
         try:
             data = json.loads(self.proactive_controls_path.read_text(encoding="utf-8"))
         except Exception as exc:
-            self.logger.warning("读取主动推进控制文件失败（按默认开启降级）: %s", exc)
+            self.logger.warning("读取主动推进控制文件失败（按默认降级）: %s", exc)
             return True
         if not isinstance(data, dict):
             return True
+        default_val = data.get("default_proactive_enabled")
+        fallback = default_val if isinstance(default_val, bool) else True
         projects = data.get("projects")
         if not isinstance(projects, dict):
-            return True
+            return fallback
         for raw_key, entry in projects.items():
             if not isinstance(entry, dict):
                 continue
@@ -1210,8 +1212,8 @@ class T3WatchdogEngine:
                 val = entry.get("proactive_enabled")
                 if isinstance(val, bool):
                     return val
-                return True
-        return True
+                return fallback
+        return fallback
 
     def _record_recent_deliverable(
         self,
@@ -2344,7 +2346,7 @@ class T3WatchdogEngine:
         summary: str,
         links: List[Dict[str, str]],
     ) -> None:
-        if not self.config.get("goal_propulsion_enabled", True):
+        if not self.config.get("goal_propulsion_enabled", False):
             return
         if project_id in set(self.config.get("no_goal_propulsion_project_ids") or []):
             return
@@ -2372,7 +2374,7 @@ class T3WatchdogEngine:
         3. 本项目前线已全空（无其他 running/queued 容器、无 pending_retries、无待发 bucket、CEO 空闲）；
         4. 通过冷却窗（>=15m）、单日上限、连续上限与「连续 N 次无进展熔断换打法升级」。
         """
-        if not self.config.get("goal_propulsion_enabled", True):
+        if not self.config.get("goal_propulsion_enabled", False):
             self.state["pending_propulsion"].clear()
             return
 
@@ -3310,6 +3312,16 @@ class T3WatchdogEngine:
                 continue
             if not post_sleep_grace and now < float(entry["due_at"]):
                 remaining.append(entry)
+                continue
+
+            # 若 goal_propulsion 已关闭，直接丢弃离线队列中残留的目标自推进通知
+            if (
+                not self.config.get("goal_propulsion_enabled", False)
+                and entry.get("action") == "deliver_brief"
+                and isinstance(entry.get("payload_obj"), dict)
+                and entry["payload_obj"].get("trigger_reason") == "goal_propulsion"
+            ):
+                self.logger.info("目标自推进已关闭，丢弃离线残留 goal_propulsion: %s", entry["batch_id"])
                 continue
 
             # 若是 auto_retry，重发前再次核实本地 SQLite 状态仍为同一条 failed run

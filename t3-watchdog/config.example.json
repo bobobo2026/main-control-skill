@@ -14,7 +14,7 @@
   "completion_staging_enabled": true,
   "relay_only_completion_wakeup": true,
   "blocked_escalation_enabled": true,
-  "goal_propulsion_enabled": true,
+  "goal_propulsion_enabled": false,
   "goal_propulsion_settle_seconds": 30,
   "goal_propulsion_cooldown_seconds": 900,
   "goal_propulsion_daily_cap": 6,
