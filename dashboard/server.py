@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Zero-dependency local HTTP server for the cross-project weekly goals dashboard.
+"""Zero-dependency strictly read-only local HTTP server for the weekly goals dashboard.
 
 Listens on 127.0.0.1 (default port 8795), serves a single-page dashboard UI,
-reads live project weekly-state files directly from disk (0 LLM tokens), and
-provides `POST /api/proactive` to atomically toggle per-project proactive mode.
+and reads live project weekly-state, truth-board, and deliverables files directly
+from disk (0 LLM tokens, zero file writes).
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import argparse
 import json
 import mimetypes
 import os
-import re
 import signal
 import sys
 import time
@@ -25,32 +24,19 @@ from urllib.parse import unquote, urlparse
 try:
     from dashboard.collector import (
         CollectorConfig,
-        InvalidProactivePayloadError,
-        ProactiveConfigError,
-        UnmanagedProjectError,
         collect_dashboard_snapshot,
-        set_proactive_control,
     )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from dashboard.collector import (
         CollectorConfig,
-        InvalidProactivePayloadError,
-        ProactiveConfigError,
-        UnmanagedProjectError,
         collect_dashboard_snapshot,
-        set_proactive_control,
     )
 
 
 STATIC_DIR = (Path(__file__).resolve().parent / "static").resolve()
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8795
-MAX_JSON_BODY_BYTES = 65536
-
-_LOCAL_ORIGIN_RE = re.compile(
-    r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.IGNORECASE
-)
 
 _EXTRA_MIME_TYPES = {
     ".css": "text/css; charset=utf-8",
@@ -100,19 +86,34 @@ class GoalsDashboardHandler(BaseHTTPRequestHandler):
         content_type: str,
         *,
         cache_control: str = "no-store",
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self._send_bytes(status, encoded, "application/json; charset=utf-8")
+        self._send_bytes(
+            status,
+            encoded,
+            "application/json; charset=utf-8",
+            extra_headers=extra_headers,
+        )
 
     def _serve_static_file(self, rel_path: str) -> None:
         clean = unquote(rel_path).lstrip("/")
@@ -165,6 +166,8 @@ class GoalsDashboardHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "service": "weekly-goals-dashboard",
+                    "readonly": True,
+                    "proactive_mode": "globally_disabled",
                     "host": host,
                     "port": port,
                     "uptime_seconds": round(
@@ -200,108 +203,19 @@ class GoalsDashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path != "/api/proactive":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
-            return
-
-        origin = self.headers.get("Origin")
-        if origin and not _LOCAL_ORIGIN_RE.match(origin.strip()):
+        if parsed.path == "/api/proactive":
             self._send_json(
-                HTTPStatus.FORBIDDEN,
+                HTTPStatus.METHOD_NOT_ALLOWED,
                 {
-                    "error": "Forbidden cross-origin write request",
-                    "code": "forbidden_origin",
+                    "ok": False,
+                    "readonly": True,
+                    "code": "proactive_toggle_disabled",
+                    "error": "自主推进已全局关闭，本看板已锁定为纯净只读观测面板，不再提供前端伪开关写入。",
                 },
+                extra_headers={"Allow": "GET, HEAD"},
             )
             return
-
-        raw_len = self.headers.get("Content-Length")
-        if raw_len is None:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "Missing Content-Length header", "code": "invalid_payload"},
-            )
-            return
-        try:
-            content_length = int(raw_len)
-        except ValueError:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "Invalid Content-Length header", "code": "invalid_payload"},
-            )
-            return
-        if content_length < 0 or content_length > MAX_JSON_BODY_BYTES:
-            self._send_json(
-                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                {"error": "Request body too large", "code": "payload_too_large"},
-            )
-            return
-
-        raw_body = self.rfile.read(content_length)
-        try:
-            body = json.loads(raw_body.decode("utf-8"))
-        except Exception as exc:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": f"Invalid JSON body: {exc}", "code": "invalid_json"},
-            )
-            return
-
-        if not isinstance(body, dict):
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": "JSON body must be an object", "code": "invalid_payload"},
-            )
-            return
-
-        project_root = body.get("project_root")
-        proactive_enabled = body.get("proactive_enabled")
-
-        try:
-            updated = set_proactive_control(
-                self.server.collector_config,
-                project_root,
-                proactive_enabled,
-            )
-        except InvalidProactivePayloadError as exc:
-            self._send_json(
-                HTTPStatus.BAD_REQUEST,
-                {"error": str(exc), "code": "invalid_payload"},
-            )
-            return
-        except UnmanagedProjectError as exc:
-            self._send_json(
-                HTTPStatus.FORBIDDEN,
-                {"error": str(exc), "code": "unmanaged_project"},
-            )
-            return
-        except ProactiveConfigError as exc:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": str(exc), "code": "config_error"},
-            )
-            return
-        except Exception as exc:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"Unexpected error updating proactive control: {exc}"},
-            )
-            return
-
-        snapshot = collect_dashboard_snapshot(self.server.collector_config)
-        matched_project = next(
-            (p for p in snapshot["projects"] if p["root"] == updated["project_root"]),
-            None,
-        )
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "updated": updated,
-                "project": matched_project,
-                "overview": snapshot["overview"],
-            },
-        )
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
 
 def create_server(

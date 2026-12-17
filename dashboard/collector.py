@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Read-only multi-project weekly goal aggregator & proactive-control store.
+"""Strictly read-only multi-project weekly goal, truth-board & deliverables aggregator.
 
-Strictly read-only with respect to all external business repositories (`ops/ceo/*`).
-Directly imports and reuses `dsh/scripts/ceo_progress_calc.py` for completion-rate,
-goal-readiness, stagnation-breaker, and adaptive-cadence calculations.
+Strictly read-only with respect to all external business repositories (`ops/ceo/*`)
+and local `~/.t3/*` / `~/.dsh/*` files. Directly imports and reuses
+`dsh/scripts/ceo_progress_calc.py` for completion-rate, goal-readiness,
+stagnation-breaker, and adaptive-cadence calculations.
 
-Proactive toggle state is persisted atomically to the shared control file:
-`~/.t3/project-proactive-controls.json` (overridable via `MAIN_CONTROL_PROACTIVE_CONFIG`).
+Per-project proactive controls (`~/.t3/project-proactive-controls.json`, overridable
+via `MAIN_CONTROL_PROACTIVE_CONFIG`) are read strictly read-only with
+`default_proactive_enabled` defaulting to `False` (globally disabled).
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ import json
 import os
 import re
 import sqlite3
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -31,10 +32,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CALC_SCRIPT_PATH = REPO_ROOT / "dsh" / "scripts" / "ceo_progress_calc.py"
 DEFAULT_TZ = timezone(timedelta(hours=8))
 MAX_DELIVERABLES_PER_PROJECT = 10
+DEFAULT_PROACTIVE_ENABLED = False
 
 _CALC_MODULE: ModuleType | None = None
 _CALC_LOCK = threading.Lock()
-_PROACTIVE_WRITE_LOCK = threading.Lock()
 
 GOAL_STATUS_SHORT_LABELS: dict[str, str] = {
     "active": "推进中",
@@ -94,18 +95,6 @@ _TRUTH_UPDATED_RE = re.compile(
 _ORDERED_BULLET_RE = re.compile(r"^\d+[.)、]\s+")
 _TABLE_SEP_RE = re.compile(r"^\|?[\s:\-|—]+\|?$")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-
-
-class UnmanagedProjectError(ValueError):
-    """Raised when attempting to toggle proactive control for an unknown project path."""
-
-
-class InvalidProactivePayloadError(ValueError):
-    """Raised when proactive update parameters fail validation."""
-
-
-class ProactiveConfigError(RuntimeError):
-    """Raised when the shared proactive controls file is corrupted during a write."""
 
 
 @dataclass
@@ -499,26 +488,31 @@ def discover_projects(
 
 def load_proactive_controls(
     config_path: Path | None,
-) -> tuple[dict[str, dict[str, Any]], str | None]:
-    """Load `~/.t3/project-proactive-controls.json` read-only, normalizing keys."""
+) -> tuple[dict[str, dict[str, Any]], bool, str | None]:
+    """Load `~/.t3/project-proactive-controls.json` read-only, defaulting to disabled (False)."""
+    default_enabled = DEFAULT_PROACTIVE_ENABLED
     if config_path is None or not config_path.exists():
-        return {}, None
+        return {}, default_enabled, None
     try:
         raw_text = config_path.read_text(encoding="utf-8")
         if not raw_text.strip():
-            return {}, None
+            return {}, default_enabled, None
         data = json.loads(raw_text)
     except Exception as exc:
-        return {}, f"主动推进控制文件 {config_path} 解析失败（已回退默认开启）：{exc}"
+        return {}, default_enabled, f"自主推进配置文件 {config_path} 解析失败（已回退默认关闭）：{exc}"
 
     if not isinstance(data, dict):
-        return {}, f"主动推进控制文件 {config_path} 根结构不是对象（已回退默认开启）"
+        return {}, default_enabled, f"自主推进配置文件 {config_path} 根结构不是对象（已回退默认关闭）"
+
+    raw_default = data.get("default_proactive_enabled")
+    if isinstance(raw_default, bool):
+        default_enabled = raw_default
 
     raw_projects = data.get("projects")
     if raw_projects is None:
-        return {}, None
+        return {}, default_enabled, None
     if not isinstance(raw_projects, dict):
-        return {}, f"主动推进控制文件 {config_path} 缺少合法 projects 映射（已回退默认开启）"
+        return {}, default_enabled, f"自主推进配置文件 {config_path} 缺少合法 projects 映射（已回退默认关闭）"
 
     normalized: dict[str, dict[str, Any]] = {}
     for raw_key, entry in raw_projects.items():
@@ -530,115 +524,7 @@ def load_proactive_controls(
             continue
         if isinstance(entry.get("proactive_enabled"), bool):
             normalized[canon] = dict(entry)
-    return normalized, None
-
-
-def set_proactive_control(
-    config: CollectorConfig,
-    project_root: str,
-    proactive_enabled: bool,
-    *,
-    updated_by: str = "goals-dashboard",
-) -> dict[str, Any]:
-    """Validate and atomically update a managed project's proactive toggle."""
-    if not isinstance(project_root, str) or not project_root.strip():
-        raise InvalidProactivePayloadError("project_root 必须为非空路径字符串")
-    if not isinstance(proactive_enabled, bool):
-        raise InvalidProactivePayloadError("proactive_enabled 必须为布尔值 true 或 false")
-    if config.proactive_config_path is None:
-        raise ProactiveConfigError("未配置主动推进控制文件路径")
-
-    try:
-        canon = canonical_root(project_root)
-    except ValueError as exc:
-        raise InvalidProactivePayloadError(f"project_root 路径非法：{exc}") from exc
-
-    discovered, _ = discover_projects(config)
-    target = discovered.get(canon)
-    if target is None:
-        raise UnmanagedProjectError(
-            f"路径未在受管项目清单中，拒绝写入：{canon}"
-        )
-
-    config_path = config.proactive_config_path
-    now_iso = now_iso_local()
-
-    with _PROACTIVE_WRITE_LOCK:
-        projects_map: dict[str, dict[str, Any]] = {}
-        if config_path.exists():
-            raw_text = config_path.read_text(encoding="utf-8")
-            if raw_text.strip():
-                try:
-                    existing = json.loads(raw_text)
-                except Exception as exc:
-                    raise ProactiveConfigError(
-                        f"现有控制文件 {config_path} JSON 损坏，已中止写入以防覆盖：{exc}"
-                    ) from exc
-                if not isinstance(existing, dict):
-                    raise ProactiveConfigError(
-                        f"现有控制文件 {config_path} 根结构非法，已中止写入"
-                    )
-                raw_projects = existing.get("projects") or {}
-                if not isinstance(raw_projects, dict):
-                    raise ProactiveConfigError(
-                        f"现有控制文件 {config_path} projects 字段非法，已中止写入"
-                    )
-                for k, v in raw_projects.items():
-                    if not isinstance(v, dict):
-                        continue
-                    try:
-                        ck = canonical_root(k)
-                    except ValueError:
-                        continue
-                    projects_map[ck] = dict(v)
-
-        entry = dict(projects_map.get(canon) or {})
-        entry["project_name"] = target.display_name
-        entry["proactive_enabled"] = proactive_enabled
-        entry["updated_at"] = now_iso
-        entry["updated_by"] = updated_by
-        projects_map[canon] = entry
-
-        payload = {
-            "version": 1,
-            "updated_at": now_iso,
-            "projects": projects_map,
-        }
-
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=str(config_path.parent),
-                prefix=".project-proactive-controls.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp_file:
-                tmp_path = tmp_file.name
-                json.dump(payload, tmp_file, ensure_ascii=False, indent=2)
-                tmp_file.write("\n")
-                tmp_file.flush()
-                os.fsync(tmp_file.fileno())
-            os.replace(tmp_path, config_path)
-            tmp_path = None
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-
-    return {
-        "project_root": canon,
-        "project_name": target.display_name,
-        "proactive_enabled": proactive_enabled,
-        "proactive_source": "explicit",
-        "updated_at": now_iso,
-        "updated_by": updated_by,
-        "config_path": str(config_path),
-    }
+    return normalized, default_enabled, None
 
 
 def _clean_md_line(text: str) -> str:
@@ -1147,10 +1033,11 @@ def evaluate_project(
     proactive_entry: dict[str, Any] | None,
     calc: ModuleType,
     *,
+    default_proactive_enabled: bool = DEFAULT_PROACTIVE_ENABLED,
     shared_deliverables: list[dict[str, Any]] | None = None,
     as_of_override: str | None = None,
 ) -> dict[str, Any]:
-    """Read-only evaluation of one project's weekly-state.json + ledger + proactive status."""
+    """Read-only evaluation of one project's weekly-state.json + truth-board + deliverables."""
     root_path = Path(item.root)
     root_exists = root_path.exists()
     state_path = root_path / "ops" / "ceo" / "weekly-state.json"
@@ -1169,7 +1056,7 @@ def evaluate_project(
         proactive_updated_at = proactive_entry.get("updated_at")
         proactive_updated_by = proactive_entry.get("updated_by")
     else:
-        proactive_enabled = True
+        proactive_enabled = default_proactive_enabled
         proactive_source = "default"
         proactive_updated_at = None
         proactive_updated_by = None
@@ -1370,11 +1257,10 @@ def evaluate_project(
 
 def _default_project_sort_key(project: dict[str, Any]) -> tuple[Any, ...]:
     goals_ready = project["goals_ready"]
-    proactive_rank = 0 if project["proactive_enabled"] else 1
     if goals_ready:
         rate = project.get("weighted_completion_rate")
         rate_val = float(rate) if isinstance(rate, (int, float)) else -1.0
-        return (0, proactive_rank, -rate_val, project["name"].lower())
+        return (0, -rate_val, project["name"].lower())
 
     status_order = {
         "invalid_json": 0,
@@ -1385,7 +1271,7 @@ def _default_project_sort_key(project: dict[str, Any]) -> tuple[Any, ...]:
         "missing_state_file": 5,
     }
     st_rank = status_order.get(project["goal_status"], 9)
-    return (1, st_rank, proactive_rank, project["name"].lower())
+    return (1, st_rank, project["name"].lower())
 
 
 def collect_dashboard_snapshot(
@@ -1405,7 +1291,7 @@ def collect_dashboard_snapshot(
     week_info = calc.current_calendar_week_info(as_of_dt)
 
     discovered, discovery_warnings = discover_projects(config)
-    proactive_map, proactive_warning = load_proactive_controls(
+    proactive_map, default_proactive_enabled, proactive_warning = load_proactive_controls(
         config.proactive_config_path
     )
     deliverables_map, deliverables_warning = load_recent_deliverables(
@@ -1417,6 +1303,7 @@ def collect_dashboard_snapshot(
             item,
             proactive_map.get(canon),
             calc,
+            default_proactive_enabled=default_proactive_enabled,
             shared_deliverables=deliverables_map.get(canon),
             as_of_override=as_of_override,
         )
@@ -1430,6 +1317,16 @@ def collect_dashboard_snapshot(
     proactive_paused_count = len(projects) - proactive_enabled_count
     active_proactive_count = sum(
         1 for p in active_projects if p["proactive_enabled"]
+    )
+    proactive_mode = (
+        "globally_disabled"
+        if (not default_proactive_enabled and proactive_enabled_count == 0)
+        else "readonly"
+    )
+    proactive_status_label = (
+        "已全局关闭"
+        if proactive_mode == "globally_disabled"
+        else f"已收敛只读（仅 {proactive_enabled_count} 个显式开启）"
     )
 
     active_rates = [
@@ -1499,6 +1396,10 @@ def collect_dashboard_snapshot(
             "proactive_enabled_count": proactive_enabled_count,
             "proactive_paused_count": proactive_paused_count,
             "active_proactive_count": active_proactive_count,
+            "default_proactive_enabled": default_proactive_enabled,
+            "proactive_mode": proactive_mode,
+            "proactive_status_label": proactive_status_label,
+            "dashboard_readonly": True,
             "average_completion_rate": avg_rate,
             "completed_projects_count": completed_count,
             "stagnation_alert_projects_count": stagnation_alert_count,
@@ -1512,6 +1413,8 @@ def collect_dashboard_snapshot(
         "projects": projects,
         "meta": {
             "collector_ms": elapsed_ms,
+            "readonly_mode": True,
+            "default_proactive_enabled": default_proactive_enabled,
             "proactive_config_path": (
                 str(config.proactive_config_path)
                 if config.proactive_config_path

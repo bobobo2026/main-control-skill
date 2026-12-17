@@ -14,7 +14,6 @@
     expandAllKRs: false,
     expandedCards: new Set(),
     expandedDeliverables: new Set(),
-    pendingRoots: new Set(),
     pollTimer: null,
     isFetching: false,
     lastError: null,
@@ -38,21 +37,17 @@
     kpiActiveFoot: document.getElementById("kpi-active-foot"),
     kpiMissingCount: document.getElementById("kpi-missing-count"),
     kpiMissingFoot: document.getElementById("kpi-missing-foot"),
-    kpiProactiveOn: document.getElementById("kpi-proactive-on"),
-    kpiProactivePaused: document.getElementById("kpi-proactive-paused"),
+    kpiProactiveStatus: document.getElementById("kpi-proactive-status"),
     kpiProactiveFoot: document.getElementById("kpi-proactive-foot"),
     cntAll: document.getElementById("cnt-all"),
     cntActive: document.getElementById("cnt-active"),
     cntMissing: document.getElementById("cnt-missing"),
-    cntProactiveOn: document.getElementById("cnt-proactive-on"),
-    cntProactivePaused: document.getElementById("cnt-proactive-paused"),
     searchInput: document.getElementById("search-input"),
     generationSelect: document.getElementById("generation-select"),
     sortSelect: document.getElementById("sort-select"),
     btnToggleAllKRs: document.getElementById("btn-toggle-all-krs"),
     contentRoot: document.getElementById("content-root"),
     footerMeta: document.getElementById("footer-meta"),
-    toastContainer: document.getElementById("toast-container"),
   };
 
   function escapeHtml(value) {
@@ -128,16 +123,6 @@
     return String(isoStr).slice(0, 16);
   }
 
-  function showToast(message, isError) {
-    const node = document.createElement("div");
-    node.className = "toast" + (isError ? " toast-error" : "");
-    node.textContent = message;
-    els.toastContainer.appendChild(node);
-    window.setTimeout(() => {
-      node.remove();
-    }, 3200);
-  }
-
   function setFilter(nextFilter) {
     state.filter = nextFilter;
     document.querySelectorAll(".filter-tabs .tab").forEach((btn) => {
@@ -186,8 +171,6 @@
     return projects.filter((p) => {
       if (state.filter === "active" && !p.goals_ready) return false;
       if (state.filter === "missing_goals" && p.goals_ready) return false;
-      if (state.filter === "proactive_on" && !p.proactive_enabled) return false;
-      if (state.filter === "proactive_paused" && p.proactive_enabled) return false;
       if (state.generation !== "all") {
         const gen = p.main_control_generation || "unknown";
         if (gen !== state.generation) return false;
@@ -216,31 +199,6 @@
       return (a.name || "").localeCompare(b.name || "", "zh-CN");
     });
     return copy;
-  }
-
-  function renderProactiveSwitch(project) {
-    const enabled = Boolean(project.proactive_enabled);
-    const pending = state.pendingRoots.has(project.root);
-    const label = enabled ? "主动推进" : "已暂停";
-    const title = enabled
-      ? "点击暂停该项目的主动推进（保留周目标展示）"
-      : "点击恢复该项目的主动推进";
-    return `
-      <button
-        type="button"
-        class="proactive-control"
-        role="switch"
-        aria-checked="${enabled ? "true" : "false"}"
-        aria-label="切换 ${escapeHtml(project.name)} 的主动推进开关"
-        data-toggle-root="${escapeHtml(project.root)}"
-        data-next-enabled="${enabled ? "false" : "true"}"
-        title="${escapeHtml(title)}"
-        ${pending ? "disabled" : ""}
-      >
-        <span class="switch-text">${pending ? "保存中…" : label}</span>
-        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-      </button>
-    `;
   }
 
   function renderObjectiveItem(obj, expanded) {
@@ -495,7 +453,6 @@
     const delta = typeof project.schedule_delta === "number" ? project.schedule_delta : null;
     const tone = toneClass(rate);
     const expanded = state.expandAllKRs || state.expandedCards.has(project.root);
-    const isPaused = !project.proactive_enabled;
 
     let deltaHtml = "";
     if (delta !== null) {
@@ -520,10 +477,6 @@
       project.week_status === "closed_one_shot"
         ? `<span class="pill pill-done">一次性结项</span>`
         : "";
-
-    const pausedBadge = isPaused
-      ? `<span class="pill pill-paused">⏸ 已暂停主动推进</span>`
-      : "";
 
     const cadenceChangeBadge =
       project.cadence_change_needed && project.recommended_cadence_tier
@@ -579,7 +532,7 @@
       : "暂无更新时间";
 
     return `
-      <article class="project-card ${isPaused ? "is-paused" : ""}" data-root="${escapeHtml(project.root)}">
+      <article class="project-card" data-root="${escapeHtml(project.root)}">
         <div class="card-head">
           <div class="card-title-wrap">
             <div class="card-title-row">
@@ -590,12 +543,10 @@
             <div class="card-badges">
               ${renderGenerationBadge(project)}
               <span class="pill ${cadenceBadgeClass(project.cadence_tier_display)}">${escapeHtml(project.cadence_tier_label)}</span>
-              ${pausedBadge}
               ${cadenceChangeBadge}
               ${sourceBadges}
             </div>
           </div>
-          ${renderProactiveSwitch(project)}
         </div>
 
         <div class="progress-hero">
@@ -635,7 +586,6 @@
   }
 
   function renderMissingCard(project) {
-    const isPaused = !project.proactive_enabled;
     const isError =
       project.goal_status === "invalid_json" || project.goal_status === "invalid_state";
     const expanded = state.expandedCards.has(project.root);
@@ -646,9 +596,6 @@
       .slice(0, 2)
       .map((lbl) => `<span class="pill pill-source">${escapeHtml(lbl)}</span>`)
       .join("");
-    const pausedBadge = isPaused
-      ? `<span class="pill pill-paused">⏸ 已暂停主动推进</span>`
-      : "";
 
     let previewHtml = "";
     if (hasObjs && expanded) {
@@ -657,7 +604,7 @@
     }
 
     return `
-      <article class="project-card is-missing ${isPaused ? "is-paused" : ""}" data-root="${escapeHtml(project.root)}">
+      <article class="project-card is-missing" data-root="${escapeHtml(project.root)}">
         <div class="card-head">
           <div class="card-title-wrap">
             <div class="card-title-row">
@@ -666,11 +613,9 @@
             <div class="card-badges">
               ${renderGenerationBadge(project)}
               <span class="pill ${missingReasonBadgeClass(project.goal_status)}">${escapeHtml(project.goal_status_short)}</span>
-              ${pausedBadge}
               ${sourceBadges}
             </div>
           </div>
-          ${renderProactiveSwitch(project)}
         </div>
 
         <div class="reason-box ${isError ? "is-error" : ""}">
@@ -762,14 +707,24 @@
     els.kpiMissingFoot.textContent =
       bdParts.length > 0 ? bdParts.join(" · ") : "所有项目本周目标均已就位";
 
-    els.kpiProactiveOn.textContent = String(ov.proactive_enabled_count ?? 0);
-    els.kpiProactivePaused.textContent = String(ov.proactive_paused_count ?? 0);
+    const proactiveLabel = ov.proactive_status_label || "已全局关闭";
+    if (els.kpiProactiveStatus) {
+      els.kpiProactiveStatus.textContent = `自主推进：${proactiveLabel}`;
+    }
+    if (els.kpiProactiveFoot) {
+      const obsNotes = ["纯净只读观测面板"];
+      if ((ov.projects_with_truth_board_count || 0) > 0) {
+        obsNotes.push(`真相板 ${ov.projects_with_truth_board_count} 个`);
+      }
+      if ((ov.deliverables_total_count || 0) > 0) {
+        obsNotes.push(`最近交付 ${ov.deliverables_total_count} 条`);
+      }
+      els.kpiProactiveFoot.textContent = obsNotes.join(" · ");
+    }
 
     els.cntAll.textContent = String(ov.total_projects ?? 0);
     els.cntActive.textContent = String(ov.active_goals_count ?? 0);
     els.cntMissing.textContent = String(ov.missing_goals_count ?? 0);
-    els.cntProactiveOn.textContent = String(ov.proactive_enabled_count ?? 0);
-    els.cntProactivePaused.textContent = String(ov.proactive_paused_count ?? 0);
 
     const banners = [];
     if (state.lastError) {
@@ -792,7 +747,7 @@
       els.bannerArea.hidden = true;
     }
 
-    els.footerMeta.textContent = `本次实时聚合耗时 ${meta.collector_ms ?? "—"} ms · 共享开关：${meta.proactive_config_path || ""}`;
+    els.footerMeta.textContent = `本次实时聚合耗时 ${meta.collector_ms ?? "—"} ms · 纯净只读观测（自主推进：${proactiveLabel}）`;
   }
 
   function renderProjects() {
@@ -814,7 +769,7 @@
         <section>
           <div class="section-header">
             <h2 class="section-title">本周目标推进中（${activeList.length}）</h2>
-            <span class="section-sub">展示每项目加权进度、各条子目标当前值/目标值、权重与主动推进控制</span>
+            <span class="section-sub">聚焦主控代际、本周目标推进度、真相板 Outcome/卡点与最近交付直达链接</span>
           </div>
           <div class="cards-grid">
             ${activeList.map(renderActiveCard).join("")}
@@ -828,7 +783,7 @@
         <section>
           <div class="section-header">
             <h2 class="section-title">本周未设目标 / 待补齐项目（${missingList.length}）</h2>
-            <span class="section-sub">标出缺失账本、滞后旧周、空目标、待确认或损坏 JSON 原因，同样可一键暂停主动推进</span>
+            <span class="section-sub">标出缺失账本、滞后旧周、空目标、待确认或损坏 JSON 原因，同步呈现主控代际、真相板与最近交付</span>
           </div>
           <div class="missing-grid">
             ${missingList.map(renderMissingCard).join("")}
@@ -861,56 +816,6 @@
       renderOverview();
     } finally {
       state.isFetching = false;
-    }
-  }
-
-  async function toggleProactive(projectRoot, nextEnabled) {
-    if (!projectRoot || state.pendingRoots.has(projectRoot)) return;
-    state.pendingRoots.add(projectRoot);
-    renderProjects();
-
-    try {
-      const resp = await fetch("/api/proactive", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          project_root: projectRoot,
-          proactive_enabled: nextEnabled,
-        }),
-      });
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok || !payload.ok) {
-        throw new Error(payload.error || `HTTP ${resp.status}`);
-      }
-
-      if (state.snapshot) {
-        if (payload.overview) {
-          state.snapshot.overview = payload.overview;
-        }
-        if (payload.project) {
-          const idx = state.snapshot.projects.findIndex(
-            (p) => p.root === payload.project.root
-          );
-          if (idx >= 0) {
-            state.snapshot.projects[idx] = payload.project;
-          }
-        }
-      }
-
-      const name = (payload.updated && payload.updated.project_name) || projectRoot;
-      showToast(
-        nextEnabled
-          ? `已开启「${name}」的主动推进`
-          : `已暂停「${name}」的主动推进（已写入共享配置）`,
-        false
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`切换失败：${msg}`, true);
-    } finally {
-      state.pendingRoots.delete(projectRoot);
-      renderOverview();
-      renderProjects();
     }
   }
 
@@ -974,14 +879,6 @@
   });
 
   els.contentRoot.addEventListener("click", (event) => {
-    const toggleBtn = event.target.closest("[data-toggle-root]");
-    if (toggleBtn) {
-      const root = toggleBtn.dataset.toggleRoot;
-      const nextEnabled = toggleBtn.dataset.nextEnabled === "true";
-      toggleProactive(root, nextEnabled);
-      return;
-    }
-
     const expandBtn = event.target.closest("[data-expand-root]");
     if (expandBtn) {
       const root = expandBtn.dataset.expandRoot;

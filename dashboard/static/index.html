@@ -21,9 +21,9 @@
       </div>
 
       <div class="topbar-actions">
-        <div class="live-status" id="live-status" title="直接读取本地磁盘 JSON，零 LLM Token 消耗">
+        <div class="live-status" id="live-status" title="纯净只读直读本地磁盘 JSON / Markdown，零 LLM Token 消耗，不改外部仓与后台定时">
           <span class="live-dot" id="live-dot"></span>
-          <span id="live-label">实时直读 · 0 Token</span>
+          <span id="live-label">只读直读 · 0 Token</span>
           <span class="sep">·</span>
           <span id="last-sync">同步中…</span>
         </div>
@@ -67,19 +67,12 @@
         <div class="kpi-foot" id="kpi-missing-foot">缺少账本 / 滞后旧周 / 目标为空 / 待确认</div>
       </button>
 
-      <div class="kpi-card kpi-card-proactive">
-        <div class="kpi-label">主动推进控制（共享配置）</div>
-        <div class="proactive-split">
-          <button type="button" class="split-pill split-on" data-filter-jump="proactive_on">
-            <span class="split-name">主动推进中</span>
-            <strong class="split-num tabular" id="kpi-proactive-on">—</strong>
-          </button>
-          <button type="button" class="split-pill split-off" data-filter-jump="proactive_paused">
-            <span class="split-name">已暂停</span>
-            <strong class="split-num tabular" id="kpi-proactive-paused">—</strong>
-          </button>
+      <div class="kpi-card kpi-card-readonly">
+        <div class="kpi-label">自主推进状态（只读）</div>
+        <div class="readonly-status-row">
+          <span class="readonly-status-badge" id="kpi-proactive-status">自主推进：已全局关闭</span>
         </div>
-        <div class="kpi-foot" id="kpi-proactive-foot">每张卡片支持一键开关，立即持久生效</div>
+        <div class="kpi-foot" id="kpi-proactive-foot">纯净只读观测面板 · 不触碰外部仓与后台定时</div>
       </div>
     </section>
 
@@ -94,13 +87,6 @@
         <button type="button" class="tab" data-filter="missing_goals" role="tab" aria-selected="false">
           本周未设目标 <span class="tab-count tabular" id="cnt-missing">0</span>
         </button>
-        <span class="tab-divider" aria-hidden="true"></span>
-        <button type="button" class="tab" data-filter="proactive_on" role="tab" aria-selected="false">
-          主动推进中 <span class="tab-count tabular" id="cnt-proactive-on">0</span>
-        </button>
-        <button type="button" class="tab" data-filter="proactive_paused" role="tab" aria-selected="false">
-          已暂停 <span class="tab-count tabular" id="cnt-proactive-paused">0</span>
-        </button>
       </div>
 
       <div class="toolbar-right">
@@ -110,7 +96,7 @@
             type="search"
             id="search-input"
             class="search-input"
-            placeholder="搜索项目名、目标或 KR…"
+            placeholder="搜索项目、目标、真相板或交付…"
             autocomplete="off"
           >
         </label>
@@ -144,8 +130,6 @@
       <span id="footer-meta" class="tabular"></span>
     </div>
   </footer>
-
-  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>

@@ -6,8 +6,6 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -380,8 +378,12 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         self.assertEqual(ov["total_projects"], 10)
         self.assertEqual(ov["active_goals_count"], 3)
         self.assertEqual(ov["missing_goals_count"], 7)
-        self.assertEqual(ov["proactive_enabled_count"], 10)
-        self.assertEqual(ov["proactive_paused_count"], 0)
+        self.assertEqual(ov["proactive_enabled_count"], 0)
+        self.assertEqual(ov["proactive_paused_count"], 10)
+        self.assertFalse(ov["default_proactive_enabled"])
+        self.assertEqual(ov["proactive_mode"], "globally_disabled")
+        self.assertEqual(ov["proactive_status_label"], "已全局关闭")
+        self.assertTrue(ov["dashboard_readonly"])
         self.assertNotIn(canonical_root(self.proj_t3_ignored), by_root)
 
         # Alpha math: O1 = 0.5*50 + 0.5*50 = 50% (weight 0.6 -> 30%), O2 = 100% (weight 0.4 -> 40%) => 70.0%
@@ -394,7 +396,7 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         self.assertEqual(alpha["stagnation_breakers_tripped"][0]["objective_id"], "O1")
         self.assertIsNotNone(alpha["ledger_summary"])
         self.assertIn(self.week_id, alpha["ledger_summary"]["heading"])
-        self.assertTrue(alpha["proactive_enabled"])
+        self.assertFalse(alpha["proactive_enabled"])
         self.assertEqual(alpha["proactive_source"], "default")
 
         # Beta dedup & naming priority (T3 registry name wins over DSH)
@@ -444,6 +446,8 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
             self.assertEqual(st_h, 200)
             health = json.loads(body_h.decode("utf-8"))
             self.assertTrue(health["ok"])
+            self.assertTrue(health["readonly"])
+            self.assertEqual(health["proactive_mode"], "globally_disabled")
 
             # Initial dashboard snapshot -> Beta is 25%
             st_d1, _, body_d1 = _http_request(f"{base_url}/api/dashboard")
@@ -466,158 +470,101 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         finally:
             self._stop_server(server, thread)
 
-    def test_proactive_toggle_atomic_persistence_reload_and_validation(self) -> None:
+    def test_proactive_readonly_lock_and_default_false_config(self) -> None:
         server, thread, base_url = self._start_server()
         try:
-            # 1. Pause Alpha via POST /api/proactive (with trailing slash to verify canonicalization)
-            payload = json.dumps(
-                {"project_root": str(self.proj_a) + "/", "proactive_enabled": False}
-            ).encode("utf-8")
-            st, _, raw = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Origin": base_url,
-                },
-            )
-            self.assertEqual(st, 200)
-            resp = json.loads(raw.decode("utf-8"))
-            self.assertTrue(resp["ok"])
-            self.assertFalse(resp["project"]["proactive_enabled"])
-            self.assertEqual(resp["project"]["proactive_source"], "explicit")
-            self.assertEqual(resp["overview"]["proactive_paused_count"], 1)
-            self.assertEqual(resp["overview"]["proactive_enabled_count"], 9)
+            # 1. UI cleanly presents globally-disabled read-only state without pseudo-toggle controls
+            st_html, _, raw_html = _http_request(f"{base_url}/")
+            self.assertEqual(st_html, 200)
+            html_src = raw_html.decode("utf-8")
+            self.assertIn("自主推进：已全局关闭", html_src)
+            self.assertNotIn("data-filter=\"proactive_on\"", html_src)
+            self.assertNotIn("data-filter=\"proactive_paused\"", html_src)
 
-            # Verify frozen schema on disk & no stray temp files
-            self.assertTrue(self.proactive_cfg.exists())
-            disk = json.loads(self.proactive_cfg.read_text(encoding="utf-8"))
-            self.assertEqual(disk["version"], 1)
-            self.assertTrue(disk["updated_at"])
+            st_js, _, raw_js = _http_request(f"{base_url}/static/app.js")
+            self.assertEqual(st_js, 200)
+            js_src = raw_js.decode("utf-8")
+            self.assertNotIn("toggleProactive", js_src)
+            self.assertNotIn("data-toggle-root", js_src)
+            self.assertNotIn("/api/proactive", js_src)
+
+            # 2. POST /api/proactive is locked read-only (HTTP 405) and never writes disk
             canon_a = canonical_root(self.proj_a)
-            self.assertIn(canon_a, disk["projects"])
-            entry_a = disk["projects"][canon_a]
-            self.assertEqual(entry_a["project_name"], "阿尔法项目")
-            self.assertIs(entry_a["proactive_enabled"], False)
-            self.assertEqual(entry_a["updated_by"], "goals-dashboard")
-            self.assertTrue(entry_a["updated_at"])
-            stray_tmps = list(self.proactive_cfg.parent.glob("*.tmp"))
-            self.assertEqual(stray_tmps, [])
-
-            # 2. Reload via GET /api/dashboard -> paused state persists & weekly goals remain visible
-            st_get, _, raw_get = _http_request(f"{base_url}/api/dashboard")
-            self.assertEqual(st_get, 200)
-            snap = json.loads(raw_get.decode("utf-8"))
-            alpha = next(p for p in snap["projects"] if p["root"] == canon_a)
-            self.assertFalse(alpha["proactive_enabled"])
-            self.assertEqual(alpha["proactive_source"], "explicit")
-            self.assertEqual(alpha["weighted_completion_rate"], 70.0)
-            self.assertEqual(len(alpha["objectives"]), 2)
-
-            # 3. Symlink path for Beta resolves via os.path.realpath and preserves Alpha's entry
-            beta_link = self.base / "beta-symlink"
-            beta_link.symlink_to(self.proj_b)
-            st_b, _, _ = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=json.dumps({"project_root": str(beta_link), "proactive_enabled": False}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-            )
-            self.assertEqual(st_b, 200)
-            disk2 = json.loads(self.proactive_cfg.read_text(encoding="utf-8"))
-            self.assertIn(canon_a, disk2["projects"])
-            self.assertIn(canonical_root(self.proj_b), disk2["projects"])
-
-            # 4. Toggle Alpha back ON
-            st_on, _, raw_on = _http_request(
+            st_post, post_headers, raw_post = _http_request(
                 f"{base_url}/api/proactive",
                 method="POST",
                 body=json.dumps({"project_root": canon_a, "proactive_enabled": True}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "Origin": base_url},
             )
-            self.assertEqual(st_on, 200)
-            resp_on = json.loads(raw_on.decode("utf-8"))
-            self.assertTrue(resp_on["project"]["proactive_enabled"])
-            self.assertEqual(resp_on["project"]["proactive_source"], "explicit")
+            self.assertEqual(st_post, 405)
+            self.assertEqual(post_headers.get("Allow"), "GET, HEAD")
+            post_resp = json.loads(raw_post.decode("utf-8"))
+            self.assertFalse(post_resp["ok"])
+            self.assertTrue(post_resp["readonly"])
+            self.assertEqual(post_resp["code"], "proactive_toggle_disabled")
+            self.assertFalse(self.proactive_cfg.exists())
 
-            # 5. Reject unmanaged path -> 403 and file untouched
-            before_text = self.proactive_cfg.read_text(encoding="utf-8")
-            st_unmanaged, _, raw_unmanaged = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=json.dumps(
-                    {"project_root": str(self.base / "unmanaged-dir"), "proactive_enabled": False}
-                ).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-            )
-            self.assertEqual(st_unmanaged, 403)
-            self.assertEqual(json.loads(raw_unmanaged.decode("utf-8"))["code"], "unmanaged_project")
-            self.assertEqual(self.proactive_cfg.read_text(encoding="utf-8"), before_text)
-
-            # 6. Reject non-boolean proactive_enabled -> 400
-            st_bad_bool, _, _ = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=json.dumps({"project_root": canon_a, "proactive_enabled": "false"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-            )
-            self.assertEqual(st_bad_bool, 400)
-
-            # 7. Reject malformed JSON -> 400
-            st_bad_json, _, _ = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=b"{not-json",
-                headers={"Content-Type": "application/json"},
-            )
-            self.assertEqual(st_bad_json, 400)
-
-            # 8. Reject cross-origin Origin -> 403
-            st_origin, _, _ = _http_request(
-                f"{base_url}/api/proactive",
-                method="POST",
-                body=json.dumps({"project_root": canon_a, "proactive_enabled": False}).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Origin": "https://evil.example",
+            # 3. Respects top-level default_proactive_enabled=false & explicit per-project overrides (symlink/slash normalized)
+            beta_link = self.base / "beta-symlink"
+            beta_link.symlink_to(self.proj_b)
+            _write_json(
+                self.proactive_cfg,
+                {
+                    "version": 1,
+                    "default_proactive_enabled": False,
+                    "updated_at": "2026-12-17T11:40:00+08:00",
+                    "projects": {
+                        str(self.proj_a) + "/": {
+                            "project_name": "阿尔法项目",
+                            "proactive_enabled": False,
+                            "updated_at": "2026-12-17T11:40:00+08:00",
+                            "updated_by": "owner",
+                        },
+                        str(beta_link): {
+                            "project_name": "贝塔",
+                            "proactive_enabled": True,
+                            "updated_at": "2026-12-17T11:40:00+08:00",
+                            "updated_by": "owner",
+                        },
+                    },
                 },
             )
-            self.assertEqual(st_origin, 403)
+
+            st_get, _, raw_get = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st_get, 200)
+            snap = json.loads(raw_get.decode("utf-8"))
+            by_root = {p["root"]: p for p in snap["projects"]}
+            self.assertFalse(snap["overview"]["default_proactive_enabled"])
+            self.assertEqual(snap["overview"]["proactive_enabled_count"], 1)
+            self.assertEqual(snap["overview"]["proactive_paused_count"], 9)
+            self.assertTrue(snap["meta"]["readonly_mode"])
+
+            self.assertFalse(by_root[canon_a]["proactive_enabled"])
+            self.assertEqual(by_root[canon_a]["proactive_source"], "explicit")
+            self.assertTrue(by_root[canonical_root(self.proj_b)]["proactive_enabled"])
+            self.assertEqual(by_root[canonical_root(self.proj_b)]["proactive_source"], "explicit")
+            self.assertFalse(by_root[canonical_root(self.proj_t3_only)]["proactive_enabled"])
+            self.assertEqual(by_root[canonical_root(self.proj_t3_only)]["proactive_source"], "default")
+
+            # 4. Also honors top-level default_proactive_enabled=true if explicitly set in config file
+            _write_json(
+                self.proactive_cfg,
+                {
+                    "version": 1,
+                    "default_proactive_enabled": True,
+                    "projects": {
+                        canon_a: {"proactive_enabled": False},
+                    },
+                },
+            )
+            st_get2, _, raw_get2 = _http_request(f"{base_url}/api/dashboard")
+            self.assertEqual(st_get2, 200)
+            snap2 = json.loads(raw_get2.decode("utf-8"))
+            self.assertTrue(snap2["overview"]["default_proactive_enabled"])
+            self.assertEqual(snap2["overview"]["proactive_enabled_count"], 9)
+            self.assertEqual(snap2["overview"]["proactive_paused_count"], 1)
         finally:
             self._stop_server(server, thread)
-
-        # 9. Verify fresh collector / restart preserves persisted state
-        snap_after = collect_dashboard_snapshot(self.config)
-        by_root = {p["root"]: p for p in snap_after["projects"]}
-        self.assertTrue(by_root[canonical_root(self.proj_a)]["proactive_enabled"])
-        self.assertEqual(by_root[canonical_root(self.proj_a)]["proactive_source"], "explicit")
-        self.assertFalse(by_root[canonical_root(self.proj_b)]["proactive_enabled"])
-        self.assertEqual(by_root[canonical_root(self.proj_b)]["proactive_source"], "explicit")
-
-        # 10. End-to-end interoperability with dsh/scripts/ceo_progress_calc.py (T-261214-06)
-        calc_script = Path(__file__).resolve().parent.parent / "dsh" / "scripts" / "ceo_progress_calc.py"
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(calc_script),
-                "--state",
-                str(self.proj_b / "ops" / "ceo" / "weekly-state.json"),
-                "--proactive-config",
-                str(self.proactive_cfg),
-                "--format",
-                "json",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        calc_summary = json.loads(proc.stdout)
-        self.assertFalse(calc_summary["proactive_enabled"])
-        self.assertEqual(calc_summary["proactive_source"], "explicit")
-        self.assertEqual(calc_summary["recommended_cadence_tier"], "paused")
-        self.assertFalse(calc_summary["should_proactively_wake"])
-        self.assertEqual(calc_summary["weighted_completion_rate"], 25.0)
 
     def test_env_override_and_corrupted_proactive_file_graceful_read(self) -> None:
         self.proactive_cfg.write_text("{corrupted", encoding="utf-8")
@@ -633,7 +580,10 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
             )
             self.assertEqual(cfg.proactive_config_path, self.proactive_cfg)
             snap = collect_dashboard_snapshot(cfg)
-            self.assertEqual(snap["overview"]["proactive_enabled_count"], 10)
+            self.assertEqual(snap["overview"]["proactive_enabled_count"], 0)
+            self.assertEqual(snap["overview"]["proactive_paused_count"], 10)
+            self.assertFalse(snap["overview"]["default_proactive_enabled"])
+            self.assertEqual(snap["overview"]["proactive_mode"], "globally_disabled")
             self.assertTrue(snap["meta"]["proactive_config_warning"])
         finally:
             if old_env is None:
