@@ -1123,6 +1123,12 @@ end
          "Runtime-local dispatch boundary: DSH stays in local session_* tools, T3 stays in t3_thread_*, no cross-harness delegation in #{rel} (missing=#{missing_terms.join(', ')})")
 end
 
+agents_txt = File.read(File.join(REPO_ROOT, "AGENTS.md"), encoding: Encoding::UTF_8)
+assert(agents_txt.include?("主控规则升级必须被动触发") &&
+       agents_txt.include?("不得为升级向各主控会话群发/主动推送通知") &&
+       agents_txt.include?("DSH 主控只能在本 harness 本地派发，严禁跨 harness"),
+       "AGENTS.md locks passive main-control upgrades & DSH-local dispatch boundary")
+
 # 22. Optional live runtime & 5-directory real-entity audit (+ non-~/.dsh realpath & no split dsh-executive-ceo-rsi)
 if CHECK_RUNTIME
   out, err, code = Open3.capture3("bash", SYNC_SCRIPT, "--check")
