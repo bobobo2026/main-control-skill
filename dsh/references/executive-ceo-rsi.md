@@ -4,6 +4,9 @@
 >
 > **最高减法硬边界（后台自主推进全面关闭）**：一切后台自主推进、自适应三档调频唤醒（Sprint/Cruise/Autopilot）、前线空闲自动续力与每周无目标自动催问均**永久默认关闭**；**严禁擅自为主控创建任何推进类或周目标催问类 `schedule_task`**。**主控只在老板发消息下达任务、或老板主动要求复盘/定目标时运作**。
 
+> **DSH 运行时口径**：文中 `t3_thread_read` / `t3_thread_send` / `t3_thread_list` 在 DSH 分别改为 `session_status` + `dsh_session_tail.py <session-id>` / `session_send` / `session_list`，派发执行容器用 `session_spawn`。DSH 主控只在本 harness 本地派发，绝不能调用 `t3` CLI 或 T3 链接。
+
+
 ---
 
 ## 零、执行 CEO 身份定位与思考原则（本体系之魂）
@@ -77,6 +80,8 @@
 | 文件 | 职责 | 写入者 |
 | --- | --- | --- |
 | `ops/ceo/truth-board.md` | **一页纸共享真相板（推荐按需启用 · 四格结构）**：严格分离 Output 与 Outcome，仅一手外部实证或 Fresh Eyes 独立验真改写 Outcome | 各业务执行容器（只改自己那一格）；主控 1 秒只读对齐 |
+| `ops/ceo/task-board.json` | **共享任务板**：任务 id / owner / 状态 / depends_on / acceptance / evidence / verification（字段契约见 `ceo-task-board.md`） | 执行容器与验真容器；主控只读 + 只读跑门禁 |
+| `ops/ceo/outcome-scorecard.json` | **Outcome 记分卡**：真实业务指标、baseline/target/current、证据与验证人 | 执行容器记录，主控只读 |
 | `ops/ceo/weekly-state.json` | （可选，按需复盘用）本周量化目标、权重、KR 基线/目标/当前值与实测证据 | 运维/汇报执行容器 |
 | `ops/ceo/weekly-ledger.md` | （可选，按需复盘用）历次复盘完成率与关键动作归档（只追加） | 运维/汇报执行容器 |
 | `ops/ceo/self-evolution-log.md` | （可选，按需复盘用）策略复盘判决（`Keep & Scale / Kill / Upgrade`） | 运维/汇报执行容器 |

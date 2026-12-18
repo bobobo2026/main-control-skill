@@ -4,6 +4,8 @@
 >
 > **硬红线（后台自主推进已关闭）**：主控默认关闭一切后台自主推进，**严禁擅自为主控创建任何推进类或周目标催问类 `schedule_task`**；以下账本与核算脚本仅在老板发消息下达任务、或老板主动要求复盘/定目标时按需启用。
 
+> 配套新增：共享任务板 `task-board.json`、Outcome 记分卡 `outcome-scorecard.json` 与收口门禁见 [`ceo-task-board.md`](./ceo-task-board.md)。
+
 ---
 
 ## 0. `ops/ceo/truth-board.md` 一页纸共享真相板模板（大衍 3.0 · 推荐按需启用）

@@ -17,6 +17,8 @@
    - **上下文卫生（热复用 `Continue` vs 清上下文 `Fresh`）**：同批文件续改热复用既有容器，探索切实现、防锚定或独立验真切清上下文；保护 `running` 容器绝不打断（跳过或 `mode: "queue"`）；
    - **跨线程共享记忆与一页纸真相板（`ops/ceo/truth-board.md` + `Memory-Before-Truncation`）**：严守 **Output（执行产出）≠ Outcome（真实业务结果），仅一手外部实证或 Fresh Eyes 独立验真改写 Outcome**，四格极简结构防压缩失忆与跨入口割裂；
    - **适度并发**：强耦合/同文件任务串行排队，仅独立只读调研或写域硬隔离切片并行；大段源码深挖、改业务代码/数据、写入 `ops/ceo/*` 账本、跑核算/构建/测试与发布全部交给执行容器。详见 [Anthropic 官方 Claude 主线程编排对标分析](docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md)。
+   - **业务收口三件套**：`ops/ceo/task-board.json` 共享任务板（owner / 状态 / 依赖 / 验收 / 证据 / 验真者）、`ops/ceo/outcome-scorecard.json` Outcome 记分卡（基线 / 目标 / 当前值 / 一手证据）与只读 `ceo_gate.py` 收口门禁；`review → done` 必须独立验真且 `GATE: PASS`。字段契约见 [`dsh/references/ceo-task-board.md`](dsh/references/ceo-task-board.md)。
+   - **DSH 只读看真数**：`session_status` 只有元数据；读执行会话文本用 `scripts/dsh_session_tail.py <session-id> --role assistant`，不用 T3 工具跨 harness。
 2. **反制 `Plan → Execute` 自执行偏移**：无论底层模型或 Harness 是否内置 Plan Mode / `exit_plan_mode` 阶段流，主控的 Plan 终点永远是「派发给执行容器」，绝不允许进入单会话自执行流。
 3. **用户明说即一步自动绑定（零二次确认 · 大衍 3.0 标识）**：只要用户明确说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」，立即一步到位自动写入当前运行时注册表、自动改名为 **`🧠 <项目名>｜大衍3`**（向下兼容历史 `⭐ <项目名>｜大衍` 与 `⭐/⭐👑 <项目名>｜主控`，与执行容器 `<项目名> ｜ <业务域>` 硬区分）、自动核查门禁，不再追问「要不要顺手绑定」，且**绝不擅自建推进类定时任务**。
 4. **T3 Code 与 DSH 双运行时注册表硬隔离**：
@@ -37,7 +39,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `dsh/` | `dsh-main-control` 唯一事实源：`SKILL.md`、`references/`（`executive-ceo-rsi.md`、`ceo-ledger-templates.md`）与 `scripts/`（`main_control_role.rb`、`register_main_control.rb`、`worktree_preflight.rb`、`ceo_progress_calc.py`） |
+| `dsh/` | `dsh-main-control` 唯一事实源：`SKILL.md`、`references/`（`executive-ceo-rsi.md`、`ceo-ledger-templates.md`、`ceo-task-board.md`）与 `scripts/`（`main_control_role.rb`、`register_main_control.rb`、`worktree_preflight.rb`、`ceo_progress_calc.py`、`ceo_gate.py`、`dsh_session_tail.py`） |
 | `dsh-anywhere/` | `dsh-main-control-anywhere` 唯一事实源（用户明说主控/大衍一步自动绑定） |
 | `claude-code/` | Claude Code 版 `SKILL.md` + `MAIN_CONTROL.template.md` |
 | `t3-code/` | T3 Code 全局规则模板（`GLOBAL_AGENTS.template.md`）、项目门禁模板（`PROJECT_AGENTS_GATE.template.md`）与主控开场模板（`OPENING_PROMPT.template.md`） |

@@ -43,10 +43,13 @@ FILES_TO_SYNC=(
   "dsh/SKILL.md::dsh-main-control/SKILL.md"
   "dsh/references/executive-ceo-rsi.md::dsh-main-control/references/executive-ceo-rsi.md"
   "dsh/references/ceo-ledger-templates.md::dsh-main-control/references/ceo-ledger-templates.md"
+  "dsh/references/ceo-task-board.md::dsh-main-control/references/ceo-task-board.md"
   "dsh/scripts/main_control_role.rb::dsh-main-control/scripts/main_control_role.rb"
   "dsh/scripts/register_main_control.rb::dsh-main-control/scripts/register_main_control.rb"
   "dsh/scripts/worktree_preflight.rb::dsh-main-control/scripts/worktree_preflight.rb"
   "dsh/scripts/ceo_progress_calc.py::dsh-main-control/scripts/ceo_progress_calc.py"
+  "dsh/scripts/ceo_gate.py::dsh-main-control/scripts/ceo_gate.py"
+  "dsh/scripts/dsh_session_tail.py::dsh-main-control/scripts/dsh_session_tail.py"
   "dsh-anywhere/SKILL.md::dsh-main-control-anywhere/SKILL.md"
 )
 

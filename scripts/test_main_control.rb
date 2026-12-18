@@ -1022,10 +1022,13 @@ CANONICAL_SYNC_PAIRS = [
   ["dsh/SKILL.md", "dsh-main-control/SKILL.md"],
   ["dsh/references/executive-ceo-rsi.md", "dsh-main-control/references/executive-ceo-rsi.md"],
   ["dsh/references/ceo-ledger-templates.md", "dsh-main-control/references/ceo-ledger-templates.md"],
+  ["dsh/references/ceo-task-board.md", "dsh-main-control/references/ceo-task-board.md"],
   ["dsh/scripts/main_control_role.rb", "dsh-main-control/scripts/main_control_role.rb"],
   ["dsh/scripts/register_main_control.rb", "dsh-main-control/scripts/register_main_control.rb"],
   ["dsh/scripts/worktree_preflight.rb", "dsh-main-control/scripts/worktree_preflight.rb"],
   ["dsh/scripts/ceo_progress_calc.py", "dsh-main-control/scripts/ceo_progress_calc.py"],
+  ["dsh/scripts/ceo_gate.py", "dsh-main-control/scripts/ceo_gate.py"],
+  ["dsh/scripts/dsh_session_tail.py", "dsh-main-control/scripts/dsh_session_tail.py"],
   ["dsh-anywhere/SKILL.md", "dsh-main-control-anywhere/SKILL.md"]
 ].freeze
 
@@ -1128,6 +1131,144 @@ assert(agents_txt.include?("主控规则升级必须被动触发") &&
        agents_txt.include?("不得为升级向各主控会话群发/主动推送通知") &&
        agents_txt.include?("DSH 主控只能在本 harness 本地派发，严禁跨 harness"),
        "AGENTS.md locks passive main-control upgrades & DSH-local dispatch boundary")
+
+# 22b. Shared task board, outcome scorecard & closure gate
+GATE_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/ceo_gate.py")
+SESSION_TAIL_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/dsh_session_tail.py")
+taskboard_ref_txt = File.read(File.join(REPO_ROOT, "dsh/references/ceo-task-board.md"), encoding: Encoding::UTF_8)
+assert(taskboard_ref_txt.include?("ops/ceo/task-board.json") &&
+       taskboard_ref_txt.include?("ops/ceo/outcome-scorecard.json") &&
+       taskboard_ref_txt.include?("depends_on") &&
+       taskboard_ref_txt.include?("verified_by") &&
+       taskboard_ref_txt.include?("GATE: PASS"),
+       "ceo-task-board reference documents task board, outcome scorecard & gate contract")
+dsh_review_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
+assert(dsh_review_txt.include?("ceo_gate.py") &&
+       dsh_review_txt.include?("dsh_session_tail.py") &&
+       !dsh_review_txt.include?("`session_status`/会话页") &&
+       !dsh_review_txt.include?("等其空闲再 `session_send`") &&
+       dsh_review_txt.include?("list_agents` 只是 subagent 树"),
+       "dsh-main-control now has executable read path + closure gate and no stale session_status/wait wording")
+Dir.mktmpdir("mcs-gate-test-") do |gate_tmp|
+  gate_board_path = File.join(gate_tmp, "task-board.json")
+  gate_score_path = File.join(gate_tmp, "outcome-scorecard.json")
+  File.write(File.join(gate_tmp, "report.md"), "evidence")
+  base_board = {
+    "schema_version" => "1.0",
+    "project" => "gate-demo",
+    "updated_at" => "2026-12-18T12:00:00+08:00",
+    "tasks" => [{
+      "id" => "T-261218-01",
+      "title" => "可验收任务",
+      "owner" => "gate-demo ｜ 交付",
+      "status" => "done",
+      "depends_on" => [],
+      "acceptance" => ["report.md 存在且有实测数据"],
+      "evidence" => [{"kind" => "artifact", "ref" => "report.md"}],
+      "verification" => {
+        "verdict" => "pass",
+        "verified_by" => "独立验真",
+        "verified_at" => "2026-12-18T12:05:00+08:00"
+      }
+    }]
+  }
+  File.write(gate_board_path, JSON.pretty_generate(base_board))
+  gate_out, gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--board", gate_board_path, "--project-root", gate_tmp
+  )
+  assert(gate_code.exitstatus == 0 && gate_out.include?("GATE: PASS"),
+         "ceo_gate passes a done task with artifact evidence + independent verification (#{gate_err.strip})")
+
+  no_evidence = JSON.parse(JSON.generate(base_board))
+  no_evidence["tasks"][0]["evidence"] = []
+  File.write(gate_board_path, JSON.pretty_generate(no_evidence))
+  gate_out, gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--board", gate_board_path, "--project-root", gate_tmp
+  )
+  assert(gate_code.exitstatus == 1 && gate_out.include?("missing_evidence"),
+         "ceo_gate blocks done task without evidence (#{gate_err.strip})")
+
+  self_verified = JSON.parse(JSON.generate(base_board))
+  self_verified["tasks"][0]["verification"]["verified_by"] = "gate-demo ｜ 交付"
+  File.write(gate_board_path, JSON.pretty_generate(self_verified))
+  gate_out, _gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--board", gate_board_path, "--project-root", gate_tmp
+  )
+  assert(gate_code.exitstatus == 1 && gate_out.include?("self_verification"),
+         "ceo_gate blocks owner self-verification")
+
+  missing_artifact = JSON.parse(JSON.generate(base_board))
+  missing_artifact["tasks"][0]["evidence"] = [{"kind" => "artifact", "ref" => "not-there.md"}]
+  File.write(gate_board_path, JSON.pretty_generate(missing_artifact))
+  gate_out, _gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--board", gate_board_path, "--project-root", gate_tmp
+  )
+  assert(gate_code.exitstatus == 1 && gate_out.include?("artifact_not_found"),
+         "ceo_gate checks that a referenced artifact path exists")
+
+  dependency_board = JSON.parse(JSON.generate(base_board))
+  dependency_board["tasks"] << {
+    "id" => "T-261218-02", "title" => "尚未完成的依赖", "owner" => "gate-demo ｜ 依赖",
+    "status" => "in_progress", "depends_on" => [], "acceptance" => ["做完了"], "evidence" => []
+  }
+  dependency_board["tasks"][0]["depends_on"] = ["T-261218-02"]
+  File.write(gate_board_path, JSON.pretty_generate(dependency_board))
+  gate_out, _gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--board", gate_board_path, "--project-root", gate_tmp
+  )
+  assert(gate_code.exitstatus == 1 && gate_out.include?("dependency_not_done"),
+         "ceo_gate blocks a task whose dependency is not done")
+
+  scorecard = {
+    "schema_version" => "1.0", "project" => "gate-demo", "as_of" => "2026-12-18",
+    "outcomes" => [{
+      "id" => "O1", "title" => "真实付费订单", "metric" => "paid_orders_30d",
+      "direction" => "increase", "baseline" => 0, "target" => 10, "current" => 3, "unit" => "单",
+      "evidence" => [{"source" => "production db", "ref" => "logs/orders.json",
+                      "sampled_at" => "2026-12-18T11:00:00+08:00"}],
+      "verified_by" => "独立验真", "verified_at" => "2026-12-18T11:05:00+08:00"
+    }]
+  }
+  File.write(gate_score_path, JSON.pretty_generate(scorecard))
+  gate_out, gate_err, gate_code = Open3.capture3(
+    "python3", GATE_SCRIPT, "--scorecard", gate_score_path, "--format", "json"
+  )
+  gate_json = JSON.parse(gate_out)
+  assert(gate_code.exitstatus == 0 && gate_json["ok"] && gate_json["scorecard"]["outcomes"][0]["measured_state"] == "not_met",
+         "ceo_gate reports outcome scorecard state from target/current (#{gate_err.strip})")
+  scorecard["outcomes"][0].delete("evidence")
+  File.write(gate_score_path, JSON.pretty_generate(scorecard))
+  _gate_out, _gate_err, gate_code = Open3.capture3("python3", GATE_SCRIPT, "--scorecard", gate_score_path)
+  assert(gate_code.exitstatus == 1, "ceo_gate rejects an outcome without first-hand evidence")
+end
+
+Dir.mktmpdir("mcs-session-tail-") do |tail_home|
+  tail_sid = "session-test-11111111-2222-3333-4444-555555555555"
+  tail_dir = File.join(tail_home, "sessions", "--tmp-gate-demo--", tail_sid)
+  FileUtils.mkdir_p(tail_dir)
+  tail_events = [
+    {"type" => "session/title", "time" => 1_765_000_000_000, "data" => {"title" => "测试会话"}},
+    {"type" => "user/message", "seq" => 1, "time" => 1_765_000_001_000,
+     "data" => {"content" => [{"type" => "text", "text" => "请开始"}]}},
+    {"type" => "assistant/message", "seq" => 2, "time" => 1_765_000_002_000,
+     "data" => {"message" => {"content" => [{"type" => "text", "text" => "旧回复"}]}}},
+    {"type" => "assistant/message", "seq" => 3, "time" => 1_765_000_003_000,
+     "data" => {"message" => {"content" => [{"type" => "text", "text" => "最新实测：完成 3 笔订单"}]}}}
+  ]
+  File.write(File.join(tail_dir, "session.v4.jsonl"), tail_events.map { |x| JSON.generate(x) }.join("\n"))
+  tail_out, tail_err, tail_code = Open3.capture3(
+    {"DSH_HOME" => tail_home}, "python3", SESSION_TAIL_SCRIPT, tail_sid, "--limit", "1", "--role", "assistant"
+  )
+  assert(tail_code.exitstatus == 0 && tail_out.include?("最新实测：完成 3 笔订单") && !tail_out.include?("旧回复"),
+         "dsh_session_tail reads the latest assistant output from a local DSH transcript (#{tail_err.strip})")
+  tail_json_out, _err, tail_code = Open3.capture3(
+    {"DSH_HOME" => tail_home}, "python3", SESSION_TAIL_SCRIPT, tail_sid, "--limit", "3", "--json"
+  )
+  tail_data = JSON.parse(tail_json_out)
+  assert(tail_code.exitstatus == 0 && tail_data["messages"].length == 3 &&
+         tail_data["messages"].any? { |m| m["role"] == "user" },
+         "dsh_session_tail --json returns filtered local transcripts")
+end
 
 # 22. Optional live runtime & 5-directory real-entity audit (+ non-~/.dsh realpath & no split dsh-executive-ceo-rsi)
 if CHECK_RUNTIME
