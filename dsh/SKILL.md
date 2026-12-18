@@ -19,6 +19,7 @@ description: "大衍3/主控(T3/DSH): 真大脑看真数+Claude四原语+真相�
   - **不要被下文例句带跑**：本文件的 `t3_thread_read`、`t3_thread_launch`、`t3_thread_send` 等只属于 **T3 Code 运行时**；在 DSH 中对应为 `session_status`/会话页、`session_spawn`、`session_send`。
 - **T3 Code 运行时**（`$T3CODE_THREAD_ID` 非空）：只走 T3 本地 `t3_thread_*` / `list_scheduled_tasks`，绝不调用 DSH `session_*` 去派发。
 - **派发前 3 秒断言**：「我当前 runtime = ？我要调的派发工具属于哪个 runtime？」不一致就立刻停手改本地工具；若已错派到别的 harness，立即停止继续错派并报告老板。
+- **DSH 主控规则升级只走被动触发（被动升级）**：不得为升级向主控会话群发/主动推送（不 `session_send` 通知、不建定时）；只更新并同步 skill 全局副本，老板实际使用某个主控会话时，由 DSH 主控角色注入提示先重载最新版 `dsh-main-control` 再执行，未使用的不打扰。
 
 ---
 

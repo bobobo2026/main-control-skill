@@ -1114,7 +1114,9 @@ end
     "DSH 本地",
     "session_spawn",
     "session_send",
-    "t3_thread_"
+    "t3_thread_",
+    "被动升级",
+    "不得为升级向主控会话群发/主动推送"
   ]
   missing_terms = required_runtime_terms.reject { |term| txt.include?(term) }
   assert(missing_terms.empty? && !txt.include?("T3 Code（默认）"),
