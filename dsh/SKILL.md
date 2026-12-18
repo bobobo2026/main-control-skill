@@ -17,6 +17,7 @@ description: "大衍3/主控(T3/DSH): 真大脑看真数+Claude四原语+真相�
   - 本地派发：**只用 `session_spawn` 新建 DSH 本地持久执行会话，或 `session_send` 投递到既有 DSH 本地执行会话**（优先复用同 workspace 的本地执行容器）；`session_spawn` 带 `cwd`、`title`（`项目名 ｜ 业务域`）和自包含 `task`。
   - **严禁**调用 `t3_thread_*`、`t3` CLI、T3 线程链接/注册表/调度，也严禁派给 Claude Code 或其他 harness。老板说「派到本 harness / 在本地执行」时同样如此。
   - **不要被下文例句带跑**：本文件的 `t3_thread_read`、`t3_thread_launch`、`t3_thread_send` 等只属于 **T3 Code 运行时**；在 DSH 中对应为 `session_status` + `dsh_session_tail.py`、`session_spawn`、`session_send`。
+  - **DSH 快捷指令**：`/main-control` = 把当前会话设为项目主控；`/main-control <session-id 或标题关键字>` = 指定另一个会话为主控。宿主命令会直接写 `~/.dsh/project-main-controls.json` 的 `main_session_id` 并改名 `🧠 <项目名>｜大衍3`（不产生模型消息；下一轮该会话收到消息时按主控角色注入并重载最新版 skill）。
 - **T3 Code 运行时**（`$T3CODE_THREAD_ID` 非空）：只走 T3 本地 `t3_thread_*` / `list_scheduled_tasks`，绝不调用 DSH `session_*` 去派发。
 - **派发前 3 秒断言**：「我当前 runtime = ？我要调的派发工具属于哪个 runtime？」不一致就立刻停手改本地工具；若已错派到别的 harness，立即停止继续错派并报告老板。
 - **DSH 主控规则升级只走被动触发（被动升级）**：不得为升级向主控会话群发/主动推送（不 `session_send` 通知、不建定时）；只更新并同步 skill 全局副本，老板实际使用某个主控会话时，由 DSH 主控角色注入提示先重载最新版 `dsh-main-control` 再执行，未使用的不打扰。

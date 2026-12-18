@@ -1132,6 +1132,12 @@ assert(agents_txt.include?("主控规则升级必须被动触发") &&
        agents_txt.include?("DSH 主控只能在本 harness 本地派发，严禁跨 harness"),
        "AGENTS.md locks passive main-control upgrades & DSH-local dispatch boundary")
 
+%w[dsh/SKILL.md dsh-anywhere/SKILL.md README.md].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  assert(txt.include?("/main-control") && txt.include?("session-id"),
+         "DSH /main-control command documentation present in #{rel}")
+end
+
 # 22b. Shared task board, outcome scorecard & closure gate
 GATE_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/ceo_gate.py")
 SESSION_TAIL_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/dsh_session_tail.py")

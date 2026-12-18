@@ -49,6 +49,8 @@
 
 ## 快速同步与验证
 
+DSH 交互绑定：在目标会话输入 `/main-control`（把当前会话设为主控）；也可用 `/main-control <session-id 或标题关键字>` 指定另一个会话。命令直接写 `~/.dsh/project-main-controls.json` 并改名 `🧠 <项目名>｜大衍3`，无需自然语言确认。
+
 ```bash
 # 检查 5 大全局 Skill 目录独立实体副本字节一致性与非 ~/.dsh 软链边界（只读）
 ./scripts/sync_skills.sh --check

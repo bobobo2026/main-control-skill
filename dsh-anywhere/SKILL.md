@@ -8,6 +8,8 @@ description: "用户明说「你是大衍/主控」即一步自动绑定+改名�
 > **运行时硬边界（先看本段）**：当前在 DSH（`$DSH_SESSION_ID` 非空）就只用 DSH 本地工具在本 harness 内派发：`session_spawn` 新建 / `session_send` 续派，绝不 `t3_thread_*`、`t3` CLI 或 T3 链接，绝不跨 harness 外派；当前在 T3 Code（`$T3CODE_THREAD_ID` 非空）就只用 `t3_thread_*`。下文 T3 工具名均为 T3 运行时示例，DSH 下按 `dsh-main-control` 的本地工具映射执行。
 >
 > **被动升级**：不得为升级向主控会话群发/主动推送（不 `session_send` 通知、不建定时）；只更新并同步 skill 全局副本，老板实际使用某个主控会话时，由 DSH 主控角色注入提示先重载最新版 `dsh-main-control` 再执行，未使用的不打扰。
+>
+> **DSH 快捷指令**：在目标会话输入 `/main-control` 即可一步绑定为项目主控（免说触发句）；要指定别的会话可用 `/main-control <session-id 或标题关键字>`。命令直接写注册表并改名为 `🧠 <项目名>｜大衍3`，下一轮生效。
 
 ## 触发条件（只认用户明说）
 
