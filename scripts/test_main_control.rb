@@ -1101,6 +1101,26 @@ path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config
          "#{sname} rendered <skills> entry is #{line_bytes}B (< 320B, no cadence/proactive wording)")
 end
 
+# 22a. Runtime-local dispatch hard boundary (never delegate from DSH to T3 or another harness)
+[
+  "dsh/SKILL.md",
+  "dsh-anywhere/SKILL.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  required_runtime_terms = [
+    "绝不跨 harness",
+    "$DSH_SESSION_ID",
+    "$T3CODE_THREAD_ID",
+    "DSH 本地",
+    "session_spawn",
+    "session_send",
+    "t3_thread_"
+  ]
+  missing_terms = required_runtime_terms.reject { |term| txt.include?(term) }
+  assert(missing_terms.empty? && !txt.include?("T3 Code（默认）"),
+         "Runtime-local dispatch boundary: DSH stays in local session_* tools, T3 stays in t3_thread_*, no cross-harness delegation in #{rel} (missing=#{missing_terms.join(', ')})")
+end
+
 # 22. Optional live runtime & 5-directory real-entity audit (+ non-~/.dsh realpath & no split dsh-executive-ceo-rsi)
 if CHECK_RUNTIME
   out, err, code = Open3.capture3("bash", SYNC_SCRIPT, "--check")
