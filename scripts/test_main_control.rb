@@ -1018,6 +1018,48 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
          "Safe non-~/.dsh read_file path guidance verified in #{rel}")
 end
 
+# 20m. Zero-callback receipt contract (T-261221-02): normal completion never flows back,
+# never auto-notifies main control, never promises auto-receipt; blocked escalation & explicit relay stay distinct.
+[
+  "dsh/SKILL.md",
+  "dsh-anywhere/SKILL.md",
+  "dsh/references/executive-ceo-rsi.md",
+  "dsh/references/ceo-ledger-templates.md",
+  "dsh/references/ceo-task-board.md",
+  "claude-code/SKILL.md",
+  "README.md",
+  "AGENTS.md"
+].each do |rel|
+  txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  required_zero_callback_terms = [
+    "主控派发后不承诺自动回执",
+    "不回流",
+    "不主动通知主控",
+    "留在执行容器",
+    "不等待",
+    "不验收",
+    "不轮询",
+    "不因完成自动介入",
+    "明确查询元数据",
+    "明确要求验收",
+    "不得在派发",
+    "回投主控"
+  ]
+  missing_terms = required_zero_callback_terms.reject { |term| txt.include?(term) }
+  assert(missing_terms.empty?,
+         "Zero-callback hard rule/FAQ (no auto-receipt promise, no completion session_send-back request) verified in #{rel} (missing=#{missing_terms.join(', ')})")
+end
+zero_callback_dsh_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
+assert(zero_callback_dsh_txt.include?("不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send`") &&
+       zero_callback_dsh_txt.include?("【阻塞上报｜需主控介入】") &&
+       zero_callback_dsh_txt.include?("不是普通完成回执") &&
+       !zero_callback_dsh_txt.include?("主控见到 `review` 就"),
+       "dsh/SKILL.md forbids completion session_send receipt requests while keeping blocked escalation distinct & on-demand gate")
+zero_callback_board_txt = File.read(File.join(REPO_ROOT, "dsh/references/ceo-task-board.md"), encoding: Encoding::UTF_8)
+assert(zero_callback_board_txt.include?("仅当老板明确要求验收时") &&
+       !zero_callback_board_txt.include?("每次执行层宣称完成（设为 `review`）都**立即**跑一次"),
+       "ceo-task-board reference only runs closure gate on explicit owner acceptance request, never auto-triggered by review/completion")
+
 CANONICAL_SYNC_PAIRS = [
   ["dsh/SKILL.md", "dsh-main-control/SKILL.md"],
   ["dsh/references/executive-ceo-rsi.md", "dsh-main-control/references/executive-ceo-rsi.md"],

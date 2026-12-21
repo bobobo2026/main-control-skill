@@ -11,7 +11,7 @@
 | `ops/ceo/task-board.json` | 谁在做什么、依赖、阻塞、待验、证据 | **任务状态唯一真值** |
 | `ops/ceo/outcome-scorecard.json` | 真实业务结果、基线/目标/当前、证据 | **Outcome 唯一真值**（Output 不算） |
 
-**状态从 `review` → `done` 的唯一条件**：存在可核验证据、独立验真通过、依赖全部 `done`，并且 `ceo_gate.py` 返回 `GATE: PASS`。执行层自己说「做完了」只能设 `review`，不能直接宣布业务完成。
+**状态从 `review` → `done` 的唯一条件**：存在可核验证据、独立验真通过、依赖全部 `done`，并且 `ceo_gate.py` 返回 `GATE: PASS`。执行层自己说「做完了」只能设 `review`，不能直接宣布业务完成。`review` 只是待验状态，不会自动通知主控；主控不因执行容器完成自动介入，仅在老板明确要求验收/查询时按需读取并跑一次门禁。
 
 ---
 
@@ -136,7 +136,7 @@ python3 "${DSH_SKILL_DIR:-$HOME/.dsh/skills/dsh-main-control}/scripts/ceo_gate.p
 ```
 
 - 退出码 `0`：`GATE: PASS`；`1`：`GATE: FAIL`（必须打回执行层补齐）；`2`：文件缺失/JSON 不合法等输入错误。
-- 每次执行层宣称完成（设为 `review`）都**立即**跑一次；看到 `FAIL` 不得对老板说「已完成」，把缺口原样发回执行容器修复；`PASS` 后才能把任务转为 `done`。
+- **仅当老板明确要求验收时**，主控才对 `review` 任务**只读运行一次**；执行层置 `review` 或容器普通完成本身不触发主控介入，主控不等待、不自动验收、不轮询；看到 `FAIL` 不得对老板说「已完成」，把缺口原样发回执行容器修复；`PASS` 后才能把任务转为 `done`。
 - 门禁不执行测试、不验证业务数字真伪，也不替代 Fresh Eyes 独立验真。**一手证据 + 独立验真 + 门禁结构检查三件都要。**
 - T3 运行时脚本路径用 `~/.gemini/config/skills/dsh-main-control/scripts/ceo_gate.py`；DSH 用 `~/.dsh/skills/dsh-main-control/scripts/ceo_gate.py`（5 大全局目录都有实体副本）。
 
@@ -145,5 +145,7 @@ python3 "${DSH_SKILL_DIR:-$HOME/.dsh/skills/dsh-main-control}/scripts/ceo_gate.p
 1. **派发前**：主控把任务登记为 `todo`（写清 `acceptance`、`depends_on`、`owner`），再派执行容器。
 2. **执行中**：执行容器把状态改为 `in_progress`，遇阻改 `blocked` 并写 `blocked_reason`。
 3. **宣称完成**：执行容器写 `review`，填 `evidence`；不能直接写 `done`。
-4. **验收**：独立验真填 `verification`；主控跑 `ceo_gate.py`。
+4. **验收（仅老板明确要求时）**：独立验真填 `verification`；主控按需跑一次 `ceo_gate.py`。
 5. **收口/回炉**：`PASS` 才能置 `done`；`FAIL` 则把错误记录发回执行容器。随后只拿一手结果更新 `outcome-scorecard.json`。
+
+> **硬规则 / FAQ｜主控派发后不承诺自动回执**：普通完成不回流、不主动通知主控、不因完成自动介入；执行结果留在执行容器，老板直接在该会话看；主控不等待、不验收、不轮询，不承诺「完成后自动回执／主控会马上知道／我会补发给你」；不得在派发 prompt 里要求执行容器完工后用 `session_send`（T3：`t3_thread_send`）回投主控。仅老板明确查询元数据或明确要求验收时，主控才按规则做一次必要查询/续派；阻塞必报与显式 relay 不是普通完成回执，`review` 也不会自动触发主控验收。

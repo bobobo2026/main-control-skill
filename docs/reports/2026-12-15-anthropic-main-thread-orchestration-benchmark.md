@@ -22,7 +22,7 @@
 - **上下文卫生：`Continue vs. Spawn Fresh`**：
   - **热复用（`Continue` / `SendMessage`）**：上下文高度重叠（紧接刚摸底的同批文件落地、针对刚报错的就地纠偏）；
   - **清上下文 / 新鲜视角（`Fresh`）**：从广度探索切入窄范围实现（清探索噪声）、旧路径走偏需打破锚定偏差、以及**独立验真（Fresh Eyes）**——绝不盲信实现者自己说「测试过了」。
-- **信号卫生（`<task-notification>`）**：执行完成回执属于内部状态信号而非聊天对象，主线程不对回执寒暄客套，只综合高信号结论面向用户。
+- **信号卫生（`<task-notification>`）**：执行完成回执属于内部状态信号而非聊天对象，主线程不对回执寒暄客套，只综合高信号结论面向用户（注：这是 Anthropic 主线程内部机制；本项目主控普通单棒完成仍为零回调、不自动通知主控）。
 
 ### 3. 新版 Claude Projects（持续主线程 + 派生子线程 + 共享项目记忆）
 *来源：Anthropic Claude Projects / Cowork 官方更新文档*
@@ -45,9 +45,9 @@
 | **主线程大脑与派发质量** | `Research → Synthesis → Implementation → Verification`；**强制综合规格化，严禁懒惰转发** | 已赋权 `t3_thread_read` 与只读看真数，但尚未明文立住「反懒惰转发 / 必须自包含规格」纪律 | **立即吸收**：将「先综合定调、写自包含派发单、严禁原样甩锅与懒惰转发」写入总纲与 RSI 手册 |
 | **结果验真与防自嗨** | 独立新鲜视角验真（`Fresh Eyes` / `Evaluator-Optimizer`），不盲信实现者自评 | 强调看一手数据，但未区分「实现者自查」与「关键交付独立验真」 | **立即吸收**：明确普通任务容器自查，高风险/关键交付启用**独立新鲜视角验真**（`Fresh` 上下文或独立审查代理） |
 | **上下文卫生（热复用 vs 清空）** | 明确 `Continue vs. Spawn Fresh` 分流决策准则 | 有「按业务域复用」与「不打断 `running`」，缺少何时 `Continue` / 何时 `Fresh` 清上下文的显式心法 | **立即吸收**：固化 `热复用 vs 清上下文` 决策标准（同文件紧接热复用；探索转实现/换路防锚定/独立验真用清上下文） |
-| **共享任务板与跨线程记忆** | `Shared Task List`（状态+`blockedBy`依赖）+ `MEMORY.md` + `Memory-Before-Truncation` | 已有 `ops/ceo/*`、`MAIN_CONTROL.md` 与 `recent-deliverables.json`，但未上升为跨线程共享真值与防压缩落盘纪律 | **立即吸收**：将 `ops/ceo/*` + `MAIN_CONTROL.md` 明确为跨线程共享真值与依赖层，强化压缩前落盘与「回传压缩摘要（Distilled Findings）」 |
+| **共享任务板与跨线程记忆** | `Shared Task List`（状态+`blockedBy`依赖）+ `MEMORY.md` + `Memory-Before-Truncation` | 已有 `ops/ceo/*`、`MAIN_CONTROL.md` 与 `recent-deliverables.json`，但未上升为跨线程共享真值与防压缩落盘纪律 | **立即吸收**：将 `ops/ceo/*` + `MAIN_CONTROL.md` 明确为跨线程共享真值与依赖层，强化压缩前落盘与「压缩高信号摘要（Distilled Findings）落盘」（普通完成不主动回投主控、不自动回执） |
 | **用户直连子线程零割裂** | Agent Teams `Shift+Up/Down` 直连任意 Teammate + Projects 主/子共享记忆 | 已建立强交互双入口（如税务甩直达链接 + `t3_thread_read` 对齐） | **深化对齐**：补充「共享落盘真值 + 回读对齐」双保障，让老板直连子会话的改动天然回流全局 |
-| **生命周期钩子与极简原语** | `TeammateIdle` / `TaskCompleted` 轻量质量门禁；极简可组合原语 + 适度并发（禁盲目并行强耦合任务） | 已有 `t3-watchdog` 事件续力（`goal_propulsion`）与精简 `<160` 行 `SKILL.md` | **立即吸收**：补齐「适度并发原则」（强耦合/同文件串行排队，仅独立调研或写域隔离切片并行）与「压缩高信号回执」 |
+| **生命周期钩子与极简原语** | `TeammateIdle` / `TaskCompleted` 轻量质量门禁；极简可组合原语 + 适度并发（禁盲目并行强耦合任务） | 已有 `t3-watchdog` 事件续力（`goal_propulsion`）与精简 `<160` 行 `SKILL.md` | **立即吸收**：补齐「适度并发原则」（强耦合/同文件串行排队，仅独立调研或写域隔离切片并行）与「压缩高信号摘要落盘」 |
 
 ---
 
