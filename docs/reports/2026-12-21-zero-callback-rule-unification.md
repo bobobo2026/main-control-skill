@@ -44,5 +44,6 @@
 - `ruby scripts/test_main_control.rb`（源仓库隔离 worktree）：`Summary: 200 passed, 0 failed`
 - `bash scripts/sync_skills.sh --apply`：同步 `dsh-main-control` 与 `dsh-main-control-anywhere` 全部文件（`SKILL.md`、3 个 references、6 个 scripts）
 - `bash scripts/sync_skills.sh --check`：`=== RESULT: ALL CLEAN ===`（5 大全局目录均无漂移、均为非 `~/.dsh` 软链实体副本）
-- `ruby scripts/test_main_control.rb --check-runtime`：`Summary: 200 passed, 0 failed`（含 5 目录逐字节一致校验）
-- `diff` / `cmp` 抽检：源仓库与 5 大全局副本中 `dsh-main-control` 与 `dsh-main-control-anywhere` 对应文件逐字节一致。
+- `ruby scripts/test_main_control.rb --check-runtime`：`Summary: 214 passed, 0 failed`（含 5 大全局目录各 11 个规范文件 100% 逐字节一致及非 `~/.dsh` 软链校验）
+- 独立逐字节核对：5 个全局目录 × 11 个规范文件 = `55/55` 与源仓库一致（Python 字节比较）。
+- 说明：`~/.dsh/skills/dsh-main-control/` 下历史 `*.bak-*` 是旧备份文件，不属于同步脚本定义的规范文件、不参与 skill 加载；本次未改动它们，仅以 11 个激活文件为副本一致性口径。
