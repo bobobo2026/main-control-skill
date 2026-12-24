@@ -89,16 +89,17 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "DSH_MAIN_CONTROLS_PATH" => dsh_reg
   })
   reg = JSON.parse(out)
-  v3_title_re = /\A(?:🧠|⭐(?:\s*👑)?)\s*.+?[｜|]\s*(?:大衍3?|主控)\z/
+  v4_title_re = /\A(?:🧭|🧠|⭐(?:\s*👑)?)\s*.+?[｜|]\s*(?:大衍[34]?|主控)\z/
   assert(code == 0 && reg["registered"] == true && reg["runtime"] == "t3" &&
-         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "🧠 演示项目｜大衍3" &&
-         reg["title"].match?(v3_title_re) &&
-         "⭐ 演示项目｜大衍".match?(v3_title_re) &&
-         "⭐ 演示项目｜主控".match?(v3_title_re) &&
-         "⭐👑 演示项目｜主控".match?(v3_title_re) &&
-         !"演示项目 ｜ 业务域".match?(v3_title_re) &&
+         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "🧭 演示项目｜大衍4" &&
+         reg["title"].match?(v4_title_re) &&
+         "🧠 演示项目｜大衍3".match?(v4_title_re) && "🧠 演示项目｜大衍4".match?(v4_title_re) &&
+         "⭐ 演示项目｜大衍".match?(v4_title_re) &&
+         "⭐ 演示项目｜主控".match?(v4_title_re) &&
+         "⭐👑 演示项目｜主控".match?(v4_title_re) &&
+         !"演示项目 ｜ 业务域".match?(v4_title_re) &&
          reg["auto_create_execution_threads"] == true && File.file?(t3_reg) && !File.exist?(dsh_reg),
-         "T3 register_main_control writes ~/.t3 registry with 🧠 <项目名>｜大衍3 title (backward-compatible regex) & auto_create=true")
+         "T3 register_main_control writes ~/.t3 registry with 🧭 <项目名>｜大衍4 title (backward-compatible regex) & auto_create=true")
 
   # 4. T3 role detection: main_control on bound thread (including subdir), execution on other thread
   out_mc, _, code_mc = run_ruby(ROLE_SCRIPT, [sub_dir], {
@@ -617,6 +618,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          "ceo_progress_calc fail-closed degrades to proactive_enabled=false (paused) with explicit warning on corrupted JSON")
 end
 
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_codex.py")), "Codex passive upgrades and shared project handoff")
 # 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
 rule_files = [
   File.join(REPO_ROOT, "dsh/SKILL.md"),
@@ -962,7 +964,7 @@ end
   assert(no_vertical_leak, "Zero business-vertical leakage (小红书/抖音/视频号/短视频) in universal doc #{rel}")
 end
 
-# 20k. Dayan 3.0 naming (🧠 <项目名>｜大衍3 + legacy compat), one-page truth-board & Output/Outcome separation (T-261215-07)
+# 20k. Dayan 4.0 naming (🧭 <项目名>｜大衍4 + legacy compat), one-page truth-board & Output/Outcome separation (T-261215-07)
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -974,8 +976,8 @@ end
   "t3-code/OPENING_PROMPT.template.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_v3_title = txt.include?("🧠") && txt.include?("｜大衍3")
-  assert(has_v3_title, "Dayan 3.0 canonical title (🧠 <项目名>｜大衍3) verified in #{rel}")
+  has_v4_title = txt.include?("🧭") && txt.include?("｜大衍4")
+  assert(has_v4_title, "Dayan 4.0 canonical title (🧭 <项目名>｜大衍4) verified in #{rel}")
 end
 
 [
@@ -1064,11 +1066,13 @@ CANONICAL_SYNC_PAIRS = [
   ["dsh/SKILL.md", "dsh-main-control/SKILL.md"],
   ["dsh/references/executive-ceo-rsi.md", "dsh-main-control/references/executive-ceo-rsi.md"],
   ["dsh/references/ceo-ledger-templates.md", "dsh-main-control/references/ceo-ledger-templates.md"],
+  ["dsh/references/project-memory.md", "dsh-main-control/references/project-memory.md"],
   ["dsh/references/ceo-task-board.md", "dsh-main-control/references/ceo-task-board.md"],
   ["dsh/scripts/main_control_role.rb", "dsh-main-control/scripts/main_control_role.rb"],
   ["dsh/scripts/register_main_control.rb", "dsh-main-control/scripts/register_main_control.rb"],
   ["dsh/scripts/worktree_preflight.rb", "dsh-main-control/scripts/worktree_preflight.rb"],
   ["dsh/scripts/ceo_progress_calc.py", "dsh-main-control/scripts/ceo_progress_calc.py"],
+  ["dsh/scripts/project_memory.py", "dsh-main-control/scripts/project_memory.py"],
   ["dsh/scripts/ceo_gate.py", "dsh-main-control/scripts/ceo_gate.py"],
   ["dsh/scripts/dsh_session_tail.py", "dsh-main-control/scripts/dsh_session_tail.py"],
   ["dsh-anywhere/SKILL.md", "dsh-main-control-anywhere/SKILL.md"]

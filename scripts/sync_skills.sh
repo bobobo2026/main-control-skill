@@ -40,6 +40,7 @@ SKILL_NAMES=(
 )
 
 FILES_TO_SYNC=(
+  "dsh/references/project-memory.md::dsh-main-control/references/project-memory.md"
   "dsh/SKILL.md::dsh-main-control/SKILL.md"
   "dsh/references/executive-ceo-rsi.md::dsh-main-control/references/executive-ceo-rsi.md"
   "dsh/references/ceo-ledger-templates.md::dsh-main-control/references/ceo-ledger-templates.md"
@@ -48,6 +49,7 @@ FILES_TO_SYNC=(
   "dsh/scripts/register_main_control.rb::dsh-main-control/scripts/register_main_control.rb"
   "dsh/scripts/worktree_preflight.rb::dsh-main-control/scripts/worktree_preflight.rb"
   "dsh/scripts/ceo_progress_calc.py::dsh-main-control/scripts/ceo_progress_calc.py"
+  "dsh/scripts/project_memory.py::dsh-main-control/scripts/project_memory.py"
   "dsh/scripts/ceo_gate.py::dsh-main-control/scripts/ceo_gate.py"
   "dsh/scripts/dsh_session_tail.py::dsh-main-control/scripts/dsh_session_tail.py"
   "dsh-anywhere/SKILL.md::dsh-main-control-anywhere/SKILL.md"
@@ -324,4 +326,5 @@ if [[ "$MODE" == "--check" && "$drift" -ne 0 ]]; then
   exit 1
 fi
 
+python3 "$REPO_ROOT/scripts/sync_codex.py" "$MODE" "$BACKUP_ROOT"
 echo "=== RESULT: ALL CLEAN ==="
