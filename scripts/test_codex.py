@@ -74,3 +74,41 @@ with tempfile.TemporaryDirectory() as tmp:
     for root in (home, other):
         path = subprocess.check_output(["python3", str(repo/"dsh/scripts/project_memory.py"), str(root)], text=True).strip()
         assert Path(path).samefile(board) and "负责人 B" in Path(path).read_text()
+
+    # Exercise the installed decision aid with synthetic receipts only.
+    import runpy
+    decide = runpy.run_path(str(folder / "delivery.py"))["decide"]
+    main, a, b = [f"00000000-0000-4000-8000-{i:012d}" for i in range(3)]
+    x = dict(threadId=a, turnId="one", accepted=True, label="前端")
+    y = dict(threadId=b, turnId="two", accepted=True, label="测试")
+    done = dict(x, status="completed", verified=True)
+    other_done = dict(y, status="completed", verified=True)
+    def check(events, action, tasks=(x, y), **flags):
+        result = decide(main, tasks, events, **flags)
+        assert result["action"] == action, result
+        return result
+    partial = check([done, done, dict(other_done, turnId="old"), dict(y, status="running"),
+                     dict(y, status="timeout")], "wait")
+    assert partial["pending"] == [b]
+    assert partial["links"] == [f"[前端](codex://threads/{a})", f"[测试](codex://threads/{b})"]
+    assert check([], "wait", [x, dict(x, label="文案")])["links"] == [f"[前端、文案](codex://threads/{a})"]
+    both = [other_done, done, done]
+    check(both, "deliver")
+    check(both, "silent", notified=True)
+    check([], "silent", dispatch_only=True)
+    check([], "fallback", supported=False)
+    check([done, dict(other_done, verified=False)], "incomplete")
+    for status in ("failed", "interrupted", "cancelled"):
+        check([done, dict(y, status=status), other_done], "incomplete")
+    blocked = [dict(y, status="blocked")]
+    assert check(blocked * 2, "attention")["blocks"] == [[b, "two"]]
+    check(blocked, "wait", reported_blocks=[[b, "two"]])
+    check(both, "wait", [x, dict(y, turnId="retry")])
+    check([done], "incomplete", [x, dict(y, turnId=None)])
+    for invalid in (dict(y, accepted=False), dict(y, threadId=main), dict(y, threadId="file:///tmp")):
+        assert len(check(both, "incomplete", [x, invalid])["links"]) == 1
+    check([done, *blocked], "silent", reported_blocks=[[b, "two"]])
+    check([done, other_done, dict(y, status="failed")], "incomplete")
+    check([done, dict(y, status="completed")], "incomplete")
+    check([done], "wait", [x, dict(x, turnId="later")])
+    check([], "fallback", [])

@@ -74,12 +74,12 @@ CEO 掌握目标，独立决策、查证和纠偏。先读共享 PROJECT 全景�
 
 ## 五、零割裂收口协议与按需工具边界
 
-1. **单棒静默零回调、阻塞必报与显式接力（统一口径唯一事实源）**：
-   - **普通顺利完结（`terminal` 零回调）**：**不回流、不主动通知主控、不因完成自动介入**；执行结果留在执行容器，老板直接在该会话看；主控**不等待、不验收、不轮询**，**不承诺**「完成后自动回执／主控会马上知道／我会补发给你」，**不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send`（T3：`t3_thread_send`）回投主控**，也不得把「会在主控里回执」当默认机制讲给老板。T3 底层仅静默记账落入 `~/.t3/recent-deliverables.json` 供看板展示，DSH 以 `ops/ceo/task-board.json` 的 `review`/`done` + 门禁为准；主控可在下次与老板正常对话末尾用 2–4 行顺带同步真数（非自动回执）。
-   - **按需单次查询/验收**：仅当老板**明确查询元数据**或**明确要求验收**时，主控才按规则做**一次**必要查询/续派；未明确要求时不验收、不置 `done`、不跑门禁，也不后台轮询或自动介入。
-   - **子 Agent 阻塞必报防沉没（唯一主动上报例外，非普通完成回执）**：执行容器一旦遇硬卡死、缺凭据/扫码/验证码或需决策阻塞，**必须立刻用当前运行时的本地消息工具上报本项目大衍（T3：`t3_thread_send`；DSH：`session_send`；首行标 `【阻塞上报｜需主控介入】` 或 `[BLOCKED_NEED_CEO]`）**；主控能自主解阻则静默续派，强交互专项甩直达链接请老板直聊并事后按当前运行时只读对齐（T3：`t3_thread_read`；DSH：`session_status` + `dsh_session_tail.py <session-id>`）。
+1. **内部静默与整项交付**
+   - 内部单棒 `terminal` 零回调，结果留在执行容器。T3 静默记录 `~/.t3/recent-deliverables.json`，不唤醒主控复读。不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send` 或 `t3_thread_send` 回投主控。
+   - 主控本轮等待已派任务的原生完成或介入事件。以真实任务、会话和运行 ID 关联，超时未定，缺证据先核实。仅移除已核实的分项，全部必要步骤结束才汇总。交付核实不自动跑验收门禁或改 `done`。
+   - 阻塞立即标明 `【阻塞上报｜需主控介入】` 或 `[BLOCKED_NEED_CEO]`，通过本宿主已授权的介入事件处理。能自行解阻则静默处理，需老板参与才说明具体操作并附直达链接。阻塞不是普通完成回执。跨会话发送须另有授权。
    - **显式接力（`relay`）**：仅当存在明确多棒串行下一棒或需主控续策时，才在派发中显式声明 `[接力回执：relay]`；普通单棒严禁写，也不得以 relay 变相自动回执。
-   - **硬规则 / FAQ｜主控派发后不承诺自动回执**：老板问「完成后会自动回执吗／主控会马上知道吗」时固定答：**不会自动回执**——执行结果留在执行容器，你直接在该会话看；只有你明确查询元数据或明确要求验收时，主控才做一次必要查询/续派；遇阻塞必报（不是普通完成回执）。
+   - **派发与交付 FAQ**　每次派发成功即按业务简报，凭真实回执列出全部承接专线的任务直达链接和编号，同线可合并。派发失败明说。内部单棒零回调，不要求完工回投主控。只用当前宿主获授权的原生事件，按委托核对专线和轮次，忽略旧轮、重复和中间态。需用户介入的阻塞及时附链接说明。并行全部交付且证据核实后，原主控对整项只提醒一次，附结果、入口或下一步和相关链接。失败、未完成不报喜。尊重只派发或不通知。无可靠事件或链接时说明限制，给可用入口，不伪造、不轮询、不承诺离线通知。
 2. **后台自主推进默认全关 & 按需核算工具**：
    - T3 的 `~/.t3/project-proactive-controls.json` 与 [`scripts/ceo_progress_calc.py`](./scripts/ceo_progress_calc.py) 默认 `proactive_enabled=false`（兼容顶层 `default_proactive_enabled`，默认 `false`，输出 `recommended_cadence: "paused"`、`should_proactively_wake: false`、`should_proactively_ask_goals: false`）；DSH 同样默认不建任何后台推进或催问定时；
    - 仅当**老板主动要求复盘或定目标**时，才派发执行容器按需运行 `python3 ~/.gemini/config/skills/dsh-main-control/scripts/ceo_progress_calc.py` 核算真实指标；若老板主动要定目标而本周尚未设定，附上可拍板量化建议草案与 1–2 个侧重方向供老板拍板（平时绝不后台自动催问）。
@@ -91,7 +91,7 @@ CEO 掌握目标，独立决策、查证和纠偏。先读共享 PROJECT 全景�
 
 - **共享任务板 `ops/ceo/task-board.json`**：任务状态的唯一真值。每次派发登记 `id`（`T-YYMMDD-NN`）、`owner`、`depends_on`、`acceptance`、`evidence`、`verification`；有依赖未 `done` 不得开工。执行层最多置 `review`（完成待验），不能自己宣布 `done`；`review` 不会自动通知主控。
 - **Outcome 记分卡 `ops/ceo/outcome-scorecard.json`**：常驻业务结果账。每条 outcome 写 `metric`、`direction`、`baseline`、`target`、`current`、`evidence`（`ref` + `sampled_at`）、`verified_by`。commit 数、派发数、页数都属于 Output，不能填作 Outcome。
-- **收口门禁（按需只读一次）**：**仅当老板明确要求验收时**，主控才对 `review` 任务**只读运行一次** `python3 <当前 skill 目录>/scripts/ceo_gate.py --board ops/ceo/task-board.json --scorecard ops/ceo/outcome-scorecard.json --project-root .`；主控不因容器完成或 `review` 自动介入、不后台轮询。`GATE: FAIL` 不得对老板报完成，把失败码和缺口发回执行容器；`GATE: PASS` 才能置 `done`。门禁只做结构和引用检查，**不替代**一手证据 / Fresh Eyes 独立验真。
+- **收口门禁（按需只读一次）**：**仅当老板明确要求验收时**，主控才对 `review` 任务**只读运行一次** `python3 <当前 skill 目录>/scripts/ceo_gate.py --board ops/ceo/task-board.json --scorecard ops/ceo/outcome-scorecard.json --project-root .`；不因完成事件自动跑门禁、不后台轮询。`GATE: FAIL` 不得对老板报完成，把失败码和缺口发回执行容器；`GATE: PASS` 才能置 `done`。门禁只做结构和引用检查，**不替代**一手证据 / Fresh Eyes 独立验真。
 - **一条完整闭环（由老板明确要求验收触发）**：派发前登记任务（`todo`）→ 派发执行 → 执行层交 `evidence` 置 `review` → 独立验真填 `verification` → 主控按需跑门禁 → `PASS` 置 `done` 并更新 `outcome-scorecard.json`。缺证据、自证自己、依赖未完成，都不算完成。
 - 以上全部按需触发，不建后台推进定时；规则升级只走被动重载。
 <!-- dayan:end -->

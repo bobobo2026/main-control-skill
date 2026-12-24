@@ -1020,37 +1020,19 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
          "Safe non-~/.dsh read_file path guidance verified in #{rel}")
 end
 
-# 20m. Zero-callback receipt contract (T-261221-02): normal completion never flows back,
-# never auto-notifies main control, never promises auto-receipt; blocked escalation & explicit relay stay distinct.
-[
-  "dsh/SKILL.md",
-  "dsh-anywhere/SKILL.md",
-  "dsh/references/executive-ceo-rsi.md",
-  "dsh/references/ceo-ledger-templates.md",
-  "dsh/references/ceo-task-board.md",
-  "claude-code/SKILL.md",
-  "README.md",
-  "AGENTS.md"
-].each do |rel|
+# 20m. Internal silence and a single verified user-facing delivery.
+%w[dsh/SKILL.md dsh-anywhere/SKILL.md dsh/references/executive-ceo-rsi.md
+   dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md
+   claude-code/SKILL.md README.md AGENTS.md codex-dayan/SKILL.md].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  required_zero_callback_terms = [
-    "主控派发后不承诺自动回执",
-    "不回流",
-    "不主动通知主控",
-    "留在执行容器",
-    "不等待",
-    "不验收",
-    "不轮询",
-    "不因完成自动介入",
-    "明确查询元数据",
-    "明确要求验收",
-    "不得在派发",
-    "回投主控"
-  ]
-  missing_terms = required_zero_callback_terms.reject { |term| txt.include?(term) }
-  assert(missing_terms.empty?,
-         "Zero-callback hard rule/FAQ (no auto-receipt promise, no completion session_send-back request) verified in #{rel} (missing=#{missing_terms.join(', ')})")
+  terms = %w[任务直达链接 内部单棒零回调 整项只提醒一次 证据 不轮询 阻塞 只派发 派发失败]
+  missing = terms.reject { |term| txt.include?(term) }
+  assert(missing.empty? && !txt.match?(/主控不等待|不会自动回执|主控派发后不承诺自动回执/),
+         "Verified whole-request delivery in #{rel} (missing=#{missing.join(', ')})")
 end
+adapter = File.read(File.join(REPO_ROOT, "codex-dayan/SKILL.md"))
+assert(%w[wait_threads threadId turnId afterCursor timeoutMs 旧轮 重复 中间态 codex://threads/].all? { |term| adapter.include?(term) },
+       "Codex uses native waits, real links and turn correlation")
 zero_callback_dsh_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
 assert(zero_callback_dsh_txt.include?("不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send`") &&
        zero_callback_dsh_txt.include?("【阻塞上报｜需主控介入】") &&
