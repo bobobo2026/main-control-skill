@@ -40,6 +40,10 @@ def load_rules(project):
     if not marker or not adapter.strip() or not rules.rstrip().endswith("<!-- dayan:end -->"):
         raise ValueError("incomplete Dayan rules")
     old = project.get("main_title") or ""
+    # Temporary migration badges are not part of the project display name.
+    badge = r"(?:【升级中】|\[升级中\]|（升级中）|\(升级中\)|升级中)"
+    old = re.sub(rf"^\s*{badge}\s*|\s*{badge}\s*$", "", old)
+    old = re.sub(rf"^([🧭🧠⭐])\s*{badge}\s*", r"\1 ", old)
     match = re.fullmatch(r"(?:🧠|🧭|⭐(?:\s*👑)?)\s*(.+?)\s*[｜|]\s*(?:大衍\d*|主控)", old)
     name = match[1] if match else project["project"]
     return dict(adapter=adapter, rules=rules,

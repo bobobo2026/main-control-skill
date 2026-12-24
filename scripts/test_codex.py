@@ -28,6 +28,16 @@ with tempfile.TemporaryDirectory() as tmp:
             env=dict(env, CODEX_THREAD_ID=tid), stdout=subprocess.PIPE)
         assert (result.returncode == 0) == ok
         return json.loads(result.stdout)
+    original = registry.read_bytes()
+    for title in ("🧭 名 A｜大衍4（升级中）", "🧠 名 A｜大衍3 升级中",
+                  "【升级中】🧠 名 A｜大衍3", "🧭 升级中 名 A｜大衍4", "⭐ 名 A｜主控"):
+        rows = json.loads(original)
+        rows[0]["main_title"] = title
+        registry.write_text(json.dumps(rows))
+        snapshot = registry.read_bytes()
+        assert run("m")["desired_title"] == "🧭 名 A｜大衍4"
+        assert registry.read_bytes() == snapshot
+    registry.write_bytes(original)
     before = registry.read_bytes()
     first = run("m")
     assert first == run("m") and first["desired_title"] == "🧭 名 A｜大衍4"
