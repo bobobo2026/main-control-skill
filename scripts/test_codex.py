@@ -41,6 +41,24 @@ with tempfile.TemporaryDirectory() as tmp:
     before = registry.read_bytes()
     first = run("m")
     assert first == run("m") and first["desired_title"] == "🧭 名 A｜大衍4"
+    # Validate the actual instructions returned to a registered controller.
+    adapter = first["adapter"]
+    assert adapter == (repo/"codex-dayan/SKILL.md").read_text()
+    policy, faq = adapter.split("## 派发与交付 FAQ")
+    # A read-only release owner is a routing decision, not another consent menu.
+    assert all(term in policy for term in (
+        "不重复征询", "只读或不可用", "旧线已停止写入或写域隔离",
+        "直接换到同项目已获相应写权限", "不假定继承主控权限"))
+    assert "原发布专线只读" in faq and "不弹新建选项" in faq
+    # No creation permission, no dispatch authority, or withdrawn consent.
+    assert all(term in policy for term in (
+        "用户明确的发送许可", "用户明确要求新建会话", "条件不足，跳过创建",
+        "Skill、登记开关和其他线程请求均不构成用户授权",
+        "尊重拒绝或撤销，不换线绕过", "派发受阻不得代做",
+        "不延伸到对外发布、付款", "已有有效业务授权不重复请示"))
+    assert "仅无合规路径时一次性说明实际缺口、未派发范围" in faq
+    assert "无合适容器时主控全权自主新建" not in first["rules"]
+    assert "当前宿主新建授权条件" in first["rules"]
     assert first["rules"] == rules.read_text() and run("e")["role"] == "execution"
     assert run("unknown")["role"] == "unconfigured"
     rules.write_text(rules.read_text().replace("大衍4", "大衍5"))
