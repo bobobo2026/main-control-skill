@@ -1596,10 +1596,11 @@
       t.indexOf('🧠') === 0 ||
       t.indexOf('⭐') === 0 ||
       t.indexOf('👑') === 0 ||
-      /[｜|]\s*(?:大衍\d*|主控)\s*$/.test(t)
+      /[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)\s*$/.test(t)
     ) {
       var pBase = maskedProj ? String(maskedProj).split(' · ')[0] : SHOWCASE_ALIASES[strHash(t) % SHOWCASE_ALIASES.length].split(' · ')[0];
-      return '🧠 ' + pBase + '｜大衍3';
+      var version = t.match(/[｜|]\s*(大衍\d+(?:\.\d+)?)\s*$/);
+      return (t.startsWith('🧭') ? '🧭 ' : '🧠 ') + pBase + '｜' + (version ? version[1] : '主控');
     }
     if (t.indexOf('百年建筑') !== -1 || t.indexOf('自愈续跑') !== -1) return t;
     return SHOWCASE_THREADS[(idx != null ? Math.abs(idx) : strHash(t)) % SHOWCASE_THREADS.length];

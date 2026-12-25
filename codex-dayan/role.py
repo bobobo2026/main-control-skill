@@ -36,7 +36,11 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    marker = re.search(r"^<!-- dayan-title: (.+<项目名>.+) -->$", rules, re.M)
+    version = hashes["version"]
+    title = f"🧭 <项目名>｜大衍{version}"
+    marker = (re.fullmatch(r"[1-9]\d*\.(?:0|[1-9]\d*)", version) and
+              [line for line in rules.splitlines() if line.startswith("<!-- dayan-title:")] ==
+              [f"<!-- dayan-title: {title} -->"])
     if not marker or not adapter.strip() or not rules.rstrip().endswith("<!-- dayan:end -->"):
         raise ValueError("incomplete Dayan rules")
     old = project.get("main_title") or ""
@@ -44,10 +48,10 @@ def load_rules(project):
     badge = r"(?:【升级中】|\[升级中\]|（升级中）|\(升级中\)|升级中)"
     old = re.sub(rf"^\s*{badge}\s*|\s*{badge}\s*$", "", old)
     old = re.sub(rf"^([🧭🧠⭐])\s*{badge}\s*", r"\1 ", old)
-    match = re.fullmatch(r"(?:🧠|🧭|⭐(?:\s*👑)?)\s*(.+?)\s*[｜|]\s*(?:大衍\d*|主控)", old)
+    match = re.fullmatch(r"(?:🧠|🧭|⭐(?:\s*👑)?)\s*(.+?)\s*[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)", old.strip())
     name = match[1] if match else project["project"]
     return dict(adapter=adapter, rules=rules,
-                desired_title=marker[1].replace("<项目名>", name))
+                release_version=version, desired_title=title.replace("<项目名>", name))
 
 
 def main():
@@ -87,6 +91,9 @@ def main():
         if args.confirm_title:
             if p["main"] != tid or args.confirm_title != info["desired_title"]:
                 sys.exit("not current main or unexpected title")
+            if p.get("main_title") == args.confirm_title and p["threads"].get(tid) == args.confirm_title:
+                print(json.dumps(dict(role="main_control", confirmed=True, changed=False)))
+                return
             p["main_title"] = args.confirm_title
             p["threads"][tid] = args.confirm_title
         else:
@@ -97,6 +104,12 @@ def main():
             json.dump(rows, f, ensure_ascii=False, indent=2)
         os.replace(f.name, REGISTRY)
     role = "main_control" if p["main"] == tid else "execution" if tid in p["threads"] else "unconfigured"
+    if role == "execution":
+        release = json.loads((HERE / "release.json").read_text())
+        for name in ("EXECUTION.md", "receipt.py"):
+            if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
+                raise ValueError("inconsistent " + name)
+        info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
     out = {k: v for k, v in p.items() if k != "threads" or args.list}
     print(json.dumps(dict(out, role=role, **info), ensure_ascii=False))
 

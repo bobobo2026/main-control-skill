@@ -28,9 +28,11 @@ else:
     if not legacy and "## Codex 大衍项目" in old:
         sys.exit("Ambiguous legacy instructions")
     new = old[:legacy.start()] + block + old[legacy.end():] if legacy else old.rstrip("\n") + "\n\n" + block + "\n"
-updates = {adapter / name: (source / name).read_bytes() for name in ("role.py", "SKILL.md", "delivery.py")}
+updates = {adapter / name: (source / name).read_bytes() for name in ("role.py", "SKILL.md", "delivery.py", "EXECUTION.md", "receipt.py")}
 updates[agents] = new.encode()
 updates[adapter / "release.json"] = json.dumps({
+    **json.loads((source.parent / "dayan-release.json").read_text()),
+    **{name: hashlib.sha256(updates[adapter / name]).hexdigest() for name in ("EXECUTION.md", "receipt.py")},
     "adapter": hashlib.sha256(updates[adapter / "SKILL.md"]).hexdigest(),
     "rules": hashlib.sha256((source.parent / "dsh/SKILL.md").read_bytes()).hexdigest()
 }).encode()

@@ -142,7 +142,7 @@ def unconfigured(cwd, runtime, current_id, config_path, reason, extra = {})
     msg = "[main-control] 本目录在当前运行时（#{runtime}）尚未绑定主控（#{reason}）。" \
           "用户未明说时按常规会话处理、不要自称主控；" \
           "若用户已明确说「你是大衍 / 你是主控 / 你来主控 / 你是执行CEO全权负责」，立即加载 dsh-main-control-anywhere " \
-          "并一步自动执行 register_main_control.rb 绑定与改名（🧭 <项目名>｜大衍4），无需向用户二次确认。"
+          "并一步自动执行 register_main_control.rb 绑定，重载成功后按当前版改名，无需向用户二次确认。"
     if extra[:namespace_pollution_detected]
       msg += " [警告] 检测到 ~/.dsh/project-main-controls.json 被写入了 T3 ID（#{extra[:polluted_dsh_main_session_id]}），请改绑至 T3 注册表并清理旧 DSH 条目。"
     end
@@ -229,7 +229,7 @@ extra_warnings.merge!(legacy_extra) if runtime == "t3" && !legacy_extra.empty?
 if BRIEF
   case role
   when "main_control"
-    puts "[main-control] 本会话是「#{project_name}」的大衍4 执行CEO（runtime=#{runtime}）。" \
+    puts "[main-control] 本会话是「#{project_name}」的大衍执行CEO（runtime=#{runtime}）。" \
          "负责睁眼看真数复盘（可主动 t3_thread_read 与只读查阅 ops/ceo/* 真相板/账本）、定策与派发，" \
          "严禁亲自改业务代码/写账本或进入 Plan → Execute 自执行流；请先加载 dsh-main-control skill。"
   when "execution"

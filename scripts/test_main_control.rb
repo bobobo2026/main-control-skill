@@ -14,6 +14,7 @@ require "open3"
 require "tmpdir"
 
 REPO_ROOT = File.expand_path("..", __dir__)
+DAYAN_VERSION = JSON.parse(File.read(File.join(REPO_ROOT, "dayan-release.json"))).fetch("version")
 ROLE_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/main_control_role.rb")
 REG_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/register_main_control.rb")
 PREFLIGHT_SCRIPT = File.join(REPO_ROOT, "dsh/scripts/worktree_preflight.rb")
@@ -89,18 +90,23 @@ Dir.mktmpdir("mcs-test-") do |tmp|
     "DSH_MAIN_CONTROLS_PATH" => dsh_reg
   })
   reg = JSON.parse(out)
-  v4_title_re = /\A(?:🧭|🧠|⭐(?:\s*👑)?)\s*.+?[｜|]\s*(?:大衍[34]?|主控)\z/
+  v4_title_re = /\A(?:🧭|🧠|⭐(?:\s*👑)?)\s*.+?[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)\z/
   assert(code == 0 && reg["registered"] == true && reg["runtime"] == "t3" &&
-         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"] == "🧭 演示项目｜大衍4" &&
-         reg["title"].match?(v4_title_re) &&
+         reg["main_thread_id"] == "mcp:launch:aaa111" && reg["title"].nil? && reg["desired_title"] == "🧭 演示项目｜大衍#{DAYAN_VERSION}" &&
+         reg["desired_title"].match?(v4_title_re) &&
          "🧠 演示项目｜大衍3".match?(v4_title_re) && "🧠 演示项目｜大衍4".match?(v4_title_re) &&
          "⭐ 演示项目｜大衍".match?(v4_title_re) &&
          "⭐ 演示项目｜主控".match?(v4_title_re) &&
          "⭐👑 演示项目｜主控".match?(v4_title_re) &&
          !"演示项目 ｜ 业务域".match?(v4_title_re) &&
          reg["auto_create_execution_threads"] == true && File.file?(t3_reg) && !File.exist?(dsh_reg),
-         "T3 register_main_control writes ~/.t3 registry with 🧭 <项目名>｜大衍4 title (backward-compatible regex) & auto_create=true")
+         "T3 registration defers title until confirmed (backward-compatible regex) & auto_create=true")
 
+  env = {"T3CODE_THREAD_ID"=>"mcp:launch:aaa111", "T3_MAIN_CONTROLS_PATH"=>t3_reg}
+  _, _, bad = run_ruby(REG_SCRIPT, [proj_dir, "--confirm-title", "wrong"], env)
+  assert(bad != 0 && !File.read(t3_reg).include?(reg["desired_title"]), "Wrong title not registered")
+  _, _, good = run_ruby(REG_SCRIPT, [proj_dir, "--confirm-title", reg["desired_title"]], env)
+  assert(good == 0 && File.read(t3_reg).include?(reg["desired_title"]), "Verified T3 title confirmed")
   # 4. T3 role detection: main_control on bound thread (including subdir), execution on other thread
   out_mc, _, code_mc = run_ruby(ROLE_SCRIPT, [sub_dir], {
     "T3CODE_THREAD_ID" => "mcp:launch:aaa111",
@@ -976,8 +982,8 @@ end
   "t3-code/OPENING_PROMPT.template.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_v4_title = txt.include?("🧭") && txt.include?("｜大衍4")
-  assert(has_v4_title, "Dayan 4.0 canonical title (🧭 <项目名>｜大衍4) verified in #{rel}")
+  has_v4_title = txt.include?("🧭") && txt.include?("｜大衍#{DAYAN_VERSION}")
+  assert(has_v4_title, "Dayan #{DAYAN_VERSION} canonical title verified in #{rel}")
 end
 
 [

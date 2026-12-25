@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
             env=dict(env, CODEX_THREAD_ID=tid), stdout=subprocess.PIPE)
         assert (result.returncode == 0) == ok
         return json.loads(result.stdout)
+    version = json.loads((repo / "dayan-release.json").read_text())["version"]
     original = registry.read_bytes()
     for title in ("🧭 名 A｜大衍4（升级中）", "🧠 名 A｜大衍3 升级中",
                   "【升级中】🧠 名 A｜大衍3", "🧭 升级中 名 A｜大衍4", "⭐ 名 A｜主控"):
@@ -35,12 +36,15 @@ with tempfile.TemporaryDirectory() as tmp:
         rows[0]["main_title"] = title
         registry.write_text(json.dumps(rows))
         snapshot = registry.read_bytes()
-        assert run("m")["desired_title"] == "🧭 名 A｜大衍4"
+        assert run("m")["desired_title"] == f"🧭 名 A｜大衍{version}"
         assert registry.read_bytes() == snapshot
+    rows[0]["main_title"] = "🧭 A | B & C / 文字 + $｜大衍4.10"
+    registry.write_text(json.dumps(rows))
+    assert run("m")["desired_title"] == f"🧭 A | B & C / 文字 + $｜大衍{version}"
     registry.write_bytes(original)
     before = registry.read_bytes()
     first = run("m")
-    assert first == run("m") and first["desired_title"] == "🧭 名 A｜大衍4"
+    assert first == run("m") and first["desired_title"] == f"🧭 名 A｜大衍{version}"
     # Validate the actual instructions returned to a registered controller.
     adapter = first["adapter"]
     assert adapter == (repo/"codex-dayan/SKILL.md").read_text()
@@ -61,20 +65,34 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "当前宿主新建授权条件" in first["rules"]
     assert first["rules"] == rules.read_text() and run("e")["role"] == "execution"
     assert run("unknown")["role"] == "unconfigured"
-    rules.write_text(rules.read_text().replace("大衍4", "大衍5"))
+    guide = run("e")
+    assert "execution_guide" in agents.read_text()
+    assert guide["execution_guide"] == (repo/"codex-dayan/EXECUTION.md").read_text()
+    assert "adapter" not in guide and "rules" not in guide
+    assert "execution_guide" not in first and "execution_guide" not in run("unknown")
+    assert "send_message_to_thread" in guide["execution_guide"]
+    assert "禁止用主动发信代替事件" not in adapter
+    future = "4.10" if version != "4.10" else "4.11"
+    rules.write_text(rules.read_text().replace("大衍"+version, "大衍"+future))
     assert "load_error" in run("m", ok=False)
     release = folder / "release.json"
     saved = release.read_bytes()
     data = json.loads(saved)
     data["rules"] = hashlib.sha256(rules.read_bytes()).hexdigest()
     release.write_text(json.dumps(data))
-    assert run("m")["desired_title"].endswith("大衍5")
+    assert "load_error" in run("m", ok=False)
+    data["version"] = future
+    release.write_text(json.dumps(data))
+    assert run("m")["desired_title"].endswith("大衍"+future)
     release.write_bytes(saved)
     rules.unlink()
     assert "load_error" in run("m", ok=False) and registry.read_bytes() == before
     rules.write_bytes((repo/"dsh/SKILL.md").read_bytes())
     assert run("new", "--bind")["role"] == "main_control"
     assert run("new", "--confirm-title", first["desired_title"])["main_title"] == first["desired_title"]
+    stamp = registry.stat().st_mtime_ns
+    assert run("new", "--confirm-title", first["desired_title"])["changed"] is False
+    assert stamp == registry.stat().st_mtime_ns
     assert run("m")["role"] == "execution"
     assert run("new", "--unbind")["role"] != "main_control"
     reference = (repo/"dsh/references/project-memory.md").read_text()
@@ -139,3 +157,75 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(check(summaries, *receipts)["candidates"]) == 1
     assert not check(summaries, *receipts, summarized=["R"])["candidates"]
     assert not check([dict(y, trigger="blocker")], dict(done, trigger="blocker"))["candidates"]
+
+    # No host tools or real threads. A reservation is only an opportunity to send.
+    from concurrent.futures import ThreadPoolExecutor
+    registry.write_text(json.dumps([dict(project_id="p", root=tmp, main=main,
+        threads={main:"controller", a:"first", b:"second"})]))
+    request = dict(projectId="p", main=main, mainTurn="d", latestMainTurn="d",
+        taskId="test", source=a, sourceTurn="e", assignedTurn="e", event="decision",
+        trigger="decision", userMessageId="u", authorizationKind="userMessage",
+        sourceKind="dispatch", mainStatus="idle", turnStatus="completed",
+        explicitPermission=True, matched=True, hostAllowed=True, soleChannel=True,
+        finalAnswer=True, revoked=False)
+
+    def attempt(change, source=a, cwd=tmp):
+        raw = subprocess.check_output(["python3", str(folder/"receipt.py")],
+            input=json.dumps(dict(request, **change)).encode(), cwd=cwd,
+            env=dict(env, CODEX_THREAD_ID=source))
+        return json.loads(raw)
+
+    for change in (dict(event="completed", trigger="completed"), dict(matched=False),
+                   dict(event="summary"), dict(projectId="wrong"), dict(main=b),
+                   dict(mainStatus="active"), dict(turnStatus="inProgress"),
+                   dict(finalAnswer=False), dict(latestMainTurn="newer"),
+                   dict(assignedTurn="old"), dict(sourceKind="receipt"),
+                   dict(authorizationKind="delegation"), dict(userMessageId=""),
+                   dict(revoked=True), dict(explicitPermission=False),
+                   dict(hostAllowed=False), dict(soleChannel=False), dict(source=b)):
+        assert not attempt(change)["reserved"], change
+    assert not attempt({}, cwd=repo)["reserved"]
+    assert not (codex/"dayan-receipts").exists()
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        attempts = list(executor.map(lambda i: attempt({}, a) if i % 2 else
+            attempt(dict(source=b, taskId="sibling"), b), range(6)))
+    winners = [result for result in attempts if result["reserved"]]
+    assert len(winners) == 1 and winners[0]["main"] == main
+    assert not attempt({})["reserved"]
+    for trigger in ("blocker", "dependency", "summary"):
+        change = dict(mainTurn=trigger, latestMainTurn=trigger, trigger=trigger, event=trigger)
+        assert attempt(change)["reserved"] and not attempt(change)["reserved"]
+    (folder/"receipt.py").write_text("invalid")
+    assert "load_error" in run(a, ok=False)
+
+    # Release checks and version increments operate only on an isolated source copy.
+    import shutil
+    fixture = home / "release-source"
+    for name in ("dsh", "dsh-anywhere", "codex-dayan", "claude-code", "t3-code"):
+        shutil.copytree(repo / name, fixture / name)
+    (fixture / "scripts").mkdir()
+    for name in ("README.md", "AGENTS.md", "dayan-release.json", "scripts/dayan_release.py",
+                 "scripts/sync_codex.py", "scripts/sync_skills.sh"):
+        shutil.copy2(repo / name, fixture / name)
+    lock = fixture / "dayan-release.json"
+
+    def version_check(*args, ok=True):
+        result = subprocess.run(["python3", str(fixture / "scripts/dayan_release.py"), *args],
+                                env=env, capture_output=True)
+        assert (result.returncode == 0) == ok, result.stderr
+        return json.loads(lock.read_text())["version"]
+
+    assert version_check("--bump", "minor") == version
+    with (fixture / "codex-dayan/EXECUTION.md").open("a") as f:
+        f.write("fixture change")
+    version_check(ok=False)
+    major, minor = map(int, version.split("."))
+    following = f"{major}.{minor+1}"
+    assert version_check("--bump", "minor") == following
+    assert version_check("--bump", "minor") == version_check() == following
+    for name in ("dsh/SKILL.md", "dsh-anywhere/SKILL.md", "claude-code/SKILL.md",
+                 "t3-code/GLOBAL_AGENTS.template.md", "AGENTS.md"):
+        assert "🧭 <项目名>｜大衍"+following in (fixture / name).read_text()
+    with (fixture / "dsh/SKILL.md").open("a") as f:
+        f.write("\n")
+    assert version_check("--bump", "major") == f"{major+1}.0"

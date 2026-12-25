@@ -42,9 +42,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 CEO_TITLE_RE = re.compile(
-    r"^(?:(?:🧠|⭐(?:\s*👑)?|👑)\s*)?[^\s🧠⭐👑｜|][^｜|\r\n]*?[｜|]\s*(?:大衍\d*|主控)\s*$"
+    r"^(?:🧭\s*[^\s｜|][^\r\n]*?|(?:(?:🧠|⭐(?:\s*👑)?|👑)\s*)?[^\s🧭🧠⭐👑｜|][^｜|\r\n]*?)[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)\s*$"
 )
-CEO_DAYAN_VER_RE = re.compile(r"[｜|]\s*大衍(\d*)\s*$")
+CEO_DAYAN_VER_RE = re.compile(r"[｜|]\s*大衍(\d*)(?:\.\d+)?\s*$")
 TASK_ID_RE = re.compile(r"\b(T-\d{6}-\d{2}[A-Za-z0-9_-]*)\b")
 TICKET_ID_RE = re.compile(r"外部工单号[：:]\s*(D-[A-Za-z0-9_-]+)")
 WEEK_ID_RE = re.compile(r"^(?:(\d{4})-)?W(\d{1,2})$", re.IGNORECASE)
@@ -725,6 +725,8 @@ def ceo_title_rank(title: Optional[str]) -> int:
     if not is_ceo_title(title):
         return 0
     s = str(title).strip()
+    if s.startswith("🧭"):
+        return 6
     has_brain = s.startswith("🧠")
     m = CEO_DAYAN_VER_RE.search(s)
     if m:

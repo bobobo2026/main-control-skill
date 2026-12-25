@@ -15,7 +15,7 @@
 #       downstream dual-backend routers (e.g. sync_registry.py) are never polluted.
 #
 # Usage:
-#   ruby register_main_control.rb [project_root] [--name "项目名"] [--title "🧭 项目名｜大衍4"]
+#   ruby register_main_control.rb [project_root] [--name "项目名"] [--confirm-title "读回的真实标题"]
 #                                 [--runtime t3|dsh] [--thread-id ID | --session-id ID]
 #                                 [--auto-create|--no-auto-create] [--allow-missing-root]
 #   ruby register_main_control.rb --unbind [project_root] [--runtime t3|dsh]
@@ -96,7 +96,7 @@ explicit_runtime = extract_flag_value(argv, "--runtime")
 explicit_thread_id = extract_flag_value(argv, "--thread-id")
 explicit_session_id = extract_flag_value(argv, "--session-id")
 name = extract_flag_value(argv, "--name")
-title = extract_flag_value(argv, "--title")
+title = extract_flag_value(argv, "--confirm-title") || extract_flag_value(argv, "--title")
 root_argument = argv.reject { |value| value.start_with?("--") }.first
 
 t3_id = explicit_thread_id || force_utf8(ENV.fetch("T3CODE_THREAD_ID", ""))
@@ -228,7 +228,22 @@ if unbind
 end
 
 project_name = force_utf8(name && !name.empty? ? name : (exact ? exact["project"] : File.basename(root)))
-canonical_title = force_utf8(title && !title.empty? ? title : "🧭 #{project_name}｜大衍4")
+rules = File.read(File.expand_path("../SKILL.md", __dir__), encoding: "UTF-8")
+markers = rules.scan(/^<!-- dayan-title: (🧭 <项目名>｜大衍[0-9]+\.[0-9]+) -->$/).flatten
+abort "incomplete rules" unless markers.size == 1 && rules.rstrip.end_with?("<!-- dayan:end -->")
+canonical_title = markers.first.sub("<项目名>") { project_name }
+if title
+  id = runtime == "t3" ? "main_thread_id" : "main_session_id"
+  env_id = ENV[runtime == "t3" ? "T3CODE_THREAD_ID" : "DSH_SESSION_ID"]
+  abort "not bound or unexpected title" unless exact && exact[id] == current && current == env_id &&
+    project_name == exact["project"] && title == canonical_title
+  unless exact["title"] == title
+    exact["title"] = title
+    save_registry(registry_path, registry)
+  end
+  puts JSON.generate(confirmed: true, title: title)
+  exit 0
+end
 
 entry =
   if exact
@@ -244,7 +259,6 @@ entry =
     if runtime == "t3"
       created["runtime"] = "t3"
       created["main_thread_id"] = ""
-      created["title"] = canonical_title
     else
       created["main_session_id"] = ""
     end
@@ -259,12 +273,12 @@ if runtime == "t3"
   entry.delete("main_session_id")
   entry["runtime"] = "t3"
   entry["main_thread_id"] = current
-  entry["title"] = canonical_title
 else
   previous = force_utf8(entry["main_session_id"] || entry["main_thread_id"] || "")
   entry.delete("main_thread_id")
   entry["main_session_id"] = current
 end
+entry.delete("title") if previous != current
 entry["enabled"] = entry.fetch("enabled", true)
 if !auto_create.nil?
   entry["auto_create_execution_threads"] = auto_create
@@ -277,6 +291,7 @@ save_registry(registry_path, registry)
 
 result = {
   registered: true,
+  desired_title: canonical_title,
   runtime: runtime,
   project: entry["project"],
   root: root,

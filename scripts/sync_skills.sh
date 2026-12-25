@@ -291,6 +291,8 @@ case "$MODE" in
     ;;
 esac
 
+python3 "$REPO_ROOT/scripts/dayan_release.py"
+
 echo "=== Main-Control Skill Entity Sync ($MODE) ==="
 echo "Source repo: $REPO_ROOT"
 

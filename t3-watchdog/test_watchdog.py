@@ -553,6 +553,8 @@ class TestT3Watchdog(unittest.TestCase):
 
 
     def test_is_ceo_title_supports_dayan_and_legacy_titles(self) -> None:
+        self.assertTrue(is_ceo_title("🧭 名 A | 海外｜大衍4.10"))
+        self.assertFalse(is_ceo_title("🧭 ｜大衍4.1"))
         # 新版 v3.0 契约：🧠 <项目名>｜大衍3（及大衍\d*）
         self.assertTrue(is_ceo_title("🧠 main-control-skill｜大衍3"))
         self.assertTrue(is_ceo_title("🧠 Spacebit｜大衍3"))
