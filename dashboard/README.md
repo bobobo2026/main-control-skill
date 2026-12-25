@@ -1,11 +1,11 @@
 # 跨项目周目标与推进度实时看板（`dashboard/`）
 
-零重依赖、零 LLM Token 消耗的本机**纯净只读观测看板**，聚焦展示所有受管项目的主控代际（`🧠 大衍3` / `⭐ 旧版`）、本周目标与推进度、真相板（`ops/ceo/truth-board.md` Outcome / 卡点）及最近交付摘要与安全链接。
+零重依赖、零 LLM Token 消耗的本机**纯净只读观测看板**，聚焦展示所有受管项目的主控代际（`🧭 大衍4+` / `🧠 大衍3` / `⭐ 旧版`）、本周目标与推进度、真相板（`ops/ceo/truth-board.md` Outcome / 卡点）及最近交付摘要与安全链接。
 
 ## 核心能力
 
 1. **自动发现并合并去重项目（严格只读）**：
-   - 自动读取 `~/.t3/project-main-controls.json`、`~/.dsh/project-main-controls.json`、`~/.t3/userdata/statev2.sqlite`（只读 `mode=ro`，纳入含 `ops/ceo/weekly-state.json`、`ops/ceo/truth-board.md` 或 `🧠 <项目名>｜大衍3` 的 T3 项目）以及 `~/Projects/*`；
+   - 自动读取 `~/.t3/project-main-controls.json`、`~/.dsh/project-main-controls.json`、`~/.t3/userdata/statev2.sqlite`（只读 `mode=ro`，纳入含 `ops/ceo/weekly-state.json`、`ops/ceo/truth-board.md`、`🧭 <项目名>｜大衍4+` 或 `🧠 <项目名>｜大衍3` 的 T3 项目）以及 `~/Projects/*`；
    - 按 `os.path.realpath(root)` 规范化去重，看板进程严格只读，绝不修改任何外部业务仓或后台定时任务。
 2. **口径单一真值源**：
    - 直接只读导入本仓 [`dsh/scripts/ceo_progress_calc.py`](../dsh/scripts/ceo_progress_calc.py) 计算：当前自然周 `week_id`、各目标与 KR 完成率 `%`、周加权总完成率 `%`、时间进度偏差、停滞熔断状态、调频档位（`sprint` / `cruise` / `autopilot`）及「本周未设目标」状态（缺失账本 / 滞后旧周 / 目标为空 / 未确认 / 损坏 JSON）。
@@ -16,8 +16,8 @@
 4. **最近交付摘要与产物直达链接（零 Token 直读）**：
    - 按 `os.path.realpath(project_root)` 只读聚合 `~/.t3/recent-deliverables.json`（支持 `MAIN_CONTROL_DELIVERABLES_PATH` 覆盖）与项目 `ops/ceo/weekly-state.json` 内可选的 `recent_deliverables`，合并去重后在项目卡片底部紧凑展示最新 3 条（无记录时自动隐藏）；
    - 所有外部链接均经后端与前端双重校验，严格仅放行 `http://` 与 `https://`（拦截 `javascript:` / `data:` 等危险协议），并在新标签页安全打开。
-5. **大衍 3.0 主控代际识别与一页纸真相板只读展示**：
-   - 自动识别 `~/.t3/project-main-controls.json` 及只读 T3 SQLite 线程标题中的主控代际（`🧠 <项目名>｜大衍3` 高亮展示为 `🧠 大衍3`，旧版 `⭐ <项目名>｜大衍` / `⭐ <项目名>｜主控` 展示为 `⭐ 旧版`，未标注时优雅降级），支持按代际筛选与总览计数；
+5. **大衍主控代际识别（`🧭 大衍4+` / `🧠 大衍3` / `⭐ 旧版`）与一页纸真相板只读展示**：
+   - 自动识别 `~/.t3/project-main-controls.json` 及只读 T3 SQLite 线程标题中的主控代际（`🧭 <项目名>｜大衍4+` 高亮展示精确版本号如 `🧭 大衍4.2`，`🧠 <项目名>｜大衍3` 展示为 `🧠 大衍3`，旧版 `⭐ <项目名>｜大衍` / `⭐ <项目名>｜主控` 展示为 `⭐ 旧版`，未标注时优雅降级），支持按代际筛选与总览计数；
    - 只读解析各项目可选的 `ops/ceo/truth-board.md`，提取「真实结果 Outcome」「卡点 / 已否决雷区」紧凑纯文本摘要并严格防 XSS 转义展示；文件缺失或为空时安静隐藏零报错。
 
 ## 快速启停

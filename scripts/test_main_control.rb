@@ -103,10 +103,16 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          "T3 registration defers title until confirmed (backward-compatible regex) & auto_create=true")
 
   env = {"T3CODE_THREAD_ID"=>"mcp:launch:aaa111", "T3_MAIN_CONTROLS_PATH"=>t3_reg}
+  reg_before_confirm = JSON.parse(File.read(t3_reg))
+  reg_before_confirm["projects"].first["updated_at"] = "2026-12-16"
+  File.write(t3_reg, JSON.pretty_generate(reg_before_confirm) + "\n")
   _, _, bad = run_ruby(REG_SCRIPT, [proj_dir, "--confirm-title", "wrong"], env)
   assert(bad != 0 && !File.read(t3_reg).include?(reg["desired_title"]), "Wrong title not registered")
   _, _, good = run_ruby(REG_SCRIPT, [proj_dir, "--confirm-title", reg["desired_title"]], env)
-  assert(good == 0 && File.read(t3_reg).include?(reg["desired_title"]), "Verified T3 title confirmed")
+  reg_after_confirm = JSON.parse(File.read(t3_reg))
+  assert(good == 0 && reg_after_confirm["projects"].first["title"] == reg["desired_title"] &&
+         reg_after_confirm["projects"].first["updated_at"] == Time.now.strftime("%Y-%m-%d"),
+         "Verified T3 title confirmed and updated_at refreshed")
   # 4. T3 role detection: main_control on bound thread (including subdir), execution on other thread
   out_mc, _, code_mc = run_ruby(ROLE_SCRIPT, [sub_dir], {
     "T3CODE_THREAD_ID" => "mcp:launch:aaa111",
@@ -1111,7 +1117,7 @@ Dir.mktmpdir("mcs-sync-sandbox-") do |fake_home|
   assert(all_sandbox_ok,
          "Sandbox 4 non-DSH skill roots are real non-symlink directories outside ~/.dsh & 100% byte-identical")
 
-  # Drift detection & backup preservation under ~/.dsh/backups/
+  # Drift detection & backup preservation under ~/.dsh/backups/ (skills + ~/.gemini/AGENTS.md)
   gemini_skill = File.join(fake_home, ".gemini/config/skills/dsh-main-control/SKILL.md")
   File.write(gemini_skill, "tampered-drift")
   _od, _ed, code_drift = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
@@ -1120,6 +1126,26 @@ Dir.mktmpdir("mcs-sync-sandbox-") do |fake_home|
   assert(code_drift != 0 && code_resync == 0 && !bak_files.empty? &&
          File.binread(gemini_skill) == File.binread(File.join(REPO_ROOT, "dsh/SKILL.md")),
          "sync_skills.sh detects byte drift, archives backup under ~/.dsh/backups/ & restores 100% parity")
+
+  gemini_agents = File.join(fake_home, ".gemini/AGENTS.md")
+  expected_global = File.read(File.join(REPO_ROOT, "t3-code/GLOBAL_AGENTS.template.md"), encoding: Encoding::UTF_8).strip
+  gemini_txt = File.file?(gemini_agents) ? File.read(gemini_agents, encoding: Encoding::UTF_8) : ""
+  assert(File.file?(gemini_agents) && !File.symlink?(gemini_agents) &&
+         gemini_txt.include?("<!-- t3-dayan:start -->") && gemini_txt.include?("<!-- t3-dayan:end -->") &&
+         gemini_txt.include?(expected_global),
+         "sync_skills.sh --apply installs bounded real-file ~/.gemini/AGENTS.md block")
+
+  # Preserve custom user content outside managed markers while restoring block drift & archiving backup
+  File.write(gemini_agents, "# User custom rule\n\n<!-- t3-dayan:start -->\nstale\n<!-- t3-dayan:end -->\n\n# Tail note\n")
+  _ogd, _egd, code_gd = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
+  _oga, _ega, code_ga = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--apply")
+  _ogc, _egc, code_gc = Open3.capture3({ "HOME" => fake_home }, "bash", SYNC_SCRIPT, "--check")
+  restored_gemini = File.read(gemini_agents, encoding: Encoding::UTF_8)
+  gemini_baks = Dir.glob(File.join(fake_dsh, "backups/skills-sync-*/gemini-entry/AGENTS.md"))
+  assert(code_gd != 0 && code_ga == 0 && code_gc == 0 && !gemini_baks.empty? &&
+         restored_gemini.include?("# User custom rule") && restored_gemini.include?("# Tail note") &&
+         restored_gemini.include?(expected_global),
+         "sync_skills.sh detects ~/.gemini/AGENTS.md drift, backs up, restores managed block & preserves user notes")
 end
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions, no cadence/proactive wording)
@@ -1346,6 +1372,15 @@ if CHECK_RUNTIME
     assert(all_identical,
            "Live #{root_dir} has 100% byte-identical real copies of all #{CANONICAL_SYNC_PAIRS.length} canonical skill files")
   end
+
+  live_gemini_agents = File.expand_path("~/.gemini/AGENTS.md")
+  expected_live_global = File.read(File.join(REPO_ROOT, "t3-code/GLOBAL_AGENTS.template.md"), encoding: Encoding::UTF_8).strip
+  live_gemini_txt = File.file?(live_gemini_agents) ? File.read(live_gemini_agents, encoding: Encoding::UTF_8) : ""
+  assert(File.file?(live_gemini_agents) && !File.symlink?(live_gemini_agents) &&
+         live_gemini_txt.include?("<!-- t3-dayan:start -->") &&
+         live_gemini_txt.include?("<!-- t3-dayan:end -->") &&
+         live_gemini_txt.include?(expected_live_global),
+         "Live ~/.gemini/AGENTS.md is a real file synced with the bounded T3 global rule block")
 end
 
 puts "\nSummary: #{$passed} passed, #{$failed} failed"

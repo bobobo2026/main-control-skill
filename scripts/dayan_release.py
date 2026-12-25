@@ -19,6 +19,7 @@ def sources():
                 yield p
     yield ROOT / "AGENTS.md"
     yield ROOT / "scripts/sync_codex.py"
+    yield ROOT / "scripts/sync_gemini.py"
     yield ROOT / "scripts/sync_skills.sh"
 
 

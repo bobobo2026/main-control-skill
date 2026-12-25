@@ -865,9 +865,101 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         self.assertEqual(by_root[canonical_root(proj_v3_only)]["main_control_generation"], "v3")
         self.assertNotIn(canonical_root(self.proj_t3_ignored), by_root)
 
+        self.assertEqual(gc["v4"], 0)
         self.assertEqual(gc["v3"], 2)
         self.assertEqual(gc["legacy"], 2)
         self.assertEqual(gc["unknown"], 7)
+
+    def test_main_control_generation_detection_v4_and_version_precedence(self) -> None:
+        # 1. Pure classifier checks for Dayan 4+ (4, 4.1, 4.2, 4.10, internal pipe) & strict rejection
+        self.assertEqual(classify_main_control_title("🧭 main-control-skill｜大衍4.1"), "v4")
+        self.assertEqual(classify_main_control_title("🧭 main-control-skill｜大衍4.2"), "v4")
+        self.assertEqual(classify_main_control_title("🧭 Spacebit官网｜大衍4"), "v4")
+        self.assertEqual(classify_main_control_title("🧭 名 A | 海外｜大衍4.10"), "v4")
+        self.assertEqual(classify_main_control_title("🧠 药膳｜大衍4"), "v4")
+        self.assertEqual(classify_main_control_title("🧭 ｜大衍4.1"), "unknown")
+        self.assertEqual(classify_main_control_title("🧭 main-control-skill｜大衍4.1 ,帮我看看"), "unknown")
+
+        proj_v4_only = self.base / "projects" / "v4-only-project"
+        proj_v4_only.mkdir(parents=True)
+
+        t3_data = json.loads(self.t3_reg.read_text(encoding="utf-8"))
+        # Registry still shows older v3 / v4.1 titles
+        t3_data["projects"][0]["title"] = "🧠 阿尔法项目｜大衍3"
+        t3_data["projects"][1]["title"] = "🧭 贝塔（T3名）｜大衍4.1"
+        _write_json(self.t3_reg, t3_data)
+
+        conn = sqlite3.connect(str(self.t3_db))
+        conn.execute(
+            "INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)",
+            ("proj-alpha", "阿尔法项目", str(self.proj_a), None, None),
+        )
+        conn.execute(
+            "INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)",
+            ("proj-beta", "贝塔（T3名）", str(self.proj_b), None, None),
+        )
+        conn.execute(
+            "INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?)",
+            ("proj-v4only", "大衍四号项目", str(proj_v4_only), None, None),
+        )
+        conn.execute(
+            """
+            CREATE TABLE orchestration_v2_projection_threads (
+                thread_id TEXT PRIMARY KEY,
+                project_id TEXT,
+                title TEXT,
+                updated_at TEXT,
+                deleted_at TEXT,
+                archived_at TEXT
+            )
+            """
+        )
+        # Live SQLite upgraded Alpha from v3 -> v4 (🧭 大衍4), Beta from 4.1 -> 4.2, and v4-only project exists
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-alpha-v4", "proj-alpha", "🧭 阿尔法项目｜大衍4", "2026-12-25T08:40:00Z", None, None),
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-beta-v42", "proj-beta", "🧭 贝塔（T3名）｜大衍4.2", "2026-12-25T15:35:00Z", None, None),
+        )
+        conn.execute(
+            "INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?)",
+            ("th-v4-only", "proj-v4only", "🧭 大衍四号项目｜大衍4.1", "2026-12-25T15:26:00Z", None, None),
+        )
+        conn.commit()
+        conn.close()
+
+        snap = collect_dashboard_snapshot(self.config)
+        by_root = {p["root"]: p for p in snap["projects"]}
+        gc = snap["overview"]["generation_counts"]
+
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_generation"], "v4")
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_generation_label"], "🧭 大衍4")
+        self.assertEqual(by_root[canonical_root(self.proj_a)]["main_control_title"], "🧭 阿尔法项目｜大衍4")
+
+        self.assertEqual(by_root[canonical_root(self.proj_b)]["main_control_generation"], "v4")
+        self.assertEqual(by_root[canonical_root(self.proj_b)]["main_control_generation_label"], "🧭 大衍4.2")
+        self.assertEqual(by_root[canonical_root(self.proj_b)]["main_control_title"], "🧭 贝塔（T3名）｜大衍4.2")
+
+        self.assertIn(canonical_root(proj_v4_only), by_root)
+        self.assertEqual(by_root[canonical_root(proj_v4_only)]["main_control_generation"], "v4")
+        self.assertEqual(by_root[canonical_root(proj_v4_only)]["main_control_generation_label"], "🧭 大衍4.1")
+        self.assertEqual(gc["v4"], 3)
+
+        # Verify static frontend includes v4 filter & badge handling
+        server, thread, base_url = self._start_server()
+        try:
+            st_html, _, raw_html = _http_request(f"{base_url}/")
+            st_js, _, raw_js = _http_request(f"{base_url}/static/app.js")
+            self.assertEqual(st_html, 200)
+            self.assertEqual(st_js, 200)
+            self.assertIn('value="v4"', raw_html.decode("utf-8"))
+            self.assertIn("pill-gen-v4", raw_js.decode("utf-8"))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_truth_board_parsing_missing_empty_hot_reload_and_xss_escaping(self) -> None:
         # 1. Missing & empty truth-board.md return None cleanly

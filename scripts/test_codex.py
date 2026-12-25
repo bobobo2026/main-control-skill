@@ -205,7 +205,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(repo / name, fixture / name)
     (fixture / "scripts").mkdir()
     for name in ("README.md", "AGENTS.md", "dayan-release.json", "scripts/dayan_release.py",
-                 "scripts/sync_codex.py", "scripts/sync_skills.sh"):
+                 "scripts/sync_codex.py", "scripts/sync_gemini.py", "scripts/sync_skills.sh"):
         shutil.copy2(repo / name, fixture / name)
     lock = fixture / "dayan-release.json"
 

@@ -239,6 +239,7 @@ if title
     project_name == exact["project"] && title == canonical_title
   unless exact["title"] == title
     exact["title"] = title
+    exact["updated_at"] = today
     save_registry(registry_path, registry)
   end
   puts JSON.generate(confirmed: true, title: title)

@@ -63,6 +63,7 @@ SOURCE_LABELS: dict[str, str] = {
 }
 
 MAIN_CONTROL_GENERATION_LABELS: dict[str, str] = {
+    "v4": "🧭 大衍4+",
     "v3": "🧠 大衍3",
     "legacy": "⭐ 旧版",
     "unknown": "未标注",
@@ -72,8 +73,13 @@ _GENERATION_PRIORITY: dict[str, int] = {
     "unknown": 0,
     "legacy": 1,
     "v3": 2,
+    "v4": 3,
 }
 
+_V4_MAIN_CONTROL_RE = re.compile(
+    r"^\s*(?:🧭\s*[^\s｜|][^\r\n]*?[｜|]\s*大衍\s*(?P<ver>(?:[4-9]|[1-9]\d+)(?:\.\d+)?)"
+    r"|🧠\s*[^\s｜|][^｜|\r\n]*?[｜|]\s*大衍\s*(?P<ver_brain>(?:[4-9]|[1-9]\d+)(?:\.\d+)?))\s*$"
+)
 _V3_MAIN_CONTROL_RE = re.compile(r"^\s*🧠\s+.+?[｜|]\s*大衍\s*3(?:\.0)?\s*$")
 _LEGACY_MAIN_CONTROL_RE = re.compile(r"^\s*⭐\s+.+?[｜|]\s*(?:大衍|主控)\s*$")
 _TRUTH_OUTCOME_HEADING_RE = re.compile(
@@ -197,11 +203,47 @@ class DiscoveredProject:
     _name_priority: int = 99
 
 
+def _extract_v4_version_str(title: str | None) -> str | None:
+    text = str(title or "").strip()
+    if not text:
+        return None
+    m = _V4_MAIN_CONTROL_RE.match(text)
+    if not m:
+        return None
+    return m.group("ver") or m.group("ver_brain")
+
+
+def _main_control_version_key(gen: str, title: str | None) -> tuple[int, int, int]:
+    rank = _GENERATION_PRIORITY.get(gen, 0)
+    if gen == "v4":
+        ver = _extract_v4_version_str(title)
+        if ver:
+            parts = ver.split(".", 1)
+            major = int(parts[0])
+            minor = int(parts[1]) if len(parts) > 1 else 0
+            return (rank, major, minor)
+        return (rank, 4, 0)
+    if gen == "v3":
+        return (rank, 3, 0)
+    return (rank, 0, 0)
+
+
+def format_main_control_generation_label(
+    gen: str, title: str | None = None
+) -> str:
+    if gen == "v4":
+        ver = _extract_v4_version_str(title)
+        return f"🧭 大衍{ver}" if ver else MAIN_CONTROL_GENERATION_LABELS["v4"]
+    return MAIN_CONTROL_GENERATION_LABELS.get(gen, "未标注")
+
+
 def classify_main_control_title(title: str | None) -> str:
-    """Classify a main-control title into 'v3' (🧠 <proj>｜大衍3), 'legacy' (⭐ <proj>｜大衍/主控), or 'unknown'."""
+    """Classify a main-control title into 'v4' (🧭/🧠 <proj>｜大衍4+), 'v3' (🧠 <proj>｜大衍3), 'legacy', or 'unknown'."""
     text = str(title or "").strip()
     if not text:
         return "unknown"
+    if _V4_MAIN_CONTROL_RE.match(text):
+        return "v4"
     if _V3_MAIN_CONTROL_RE.match(text):
         return "v3"
     if _LEGACY_MAIN_CONTROL_RE.match(text):
@@ -216,12 +258,16 @@ def _merge_main_control_meta(
     if not clean_title:
         return
     new_gen = classify_main_control_title(clean_title)
-    new_rank = _GENERATION_PRIORITY.get(new_gen, 0)
-    cur_rank = _GENERATION_PRIORITY.get(target.main_control_generation, 0)
-    if new_rank > cur_rank or (new_rank == cur_rank and new_rank > 0 and not target.main_control_title):
+    new_key = _main_control_version_key(new_gen, clean_title)
+    cur_key = _main_control_version_key(
+        target.main_control_generation, target.main_control_title
+    )
+    if new_key > cur_key or (
+        new_key == cur_key and new_key[0] > 0 and not target.main_control_title
+    ):
         target.main_control_generation = new_gen
         target.main_control_title = clean_title
-    elif not target.main_control_title and cur_rank == 0:
+    elif not target.main_control_title and cur_key[0] == 0:
         target.main_control_title = clean_title
 
 
@@ -394,7 +440,7 @@ def _read_t3_sqlite_projects(
                 if gen == "unknown":
                     continue
                 cur = thread_meta_by_project.get(pid)
-                if cur is None or _GENERATION_PRIORITY[gen] > _GENERATION_PRIORITY[cur[0]]:
+                if cur is None or _main_control_version_key(gen, t_title) > _main_control_version_key(cur[0], cur[1]):
                     thread_meta_by_project[pid] = (gen, t_title, str(thread_id or "").strip())
     except Exception as exc:
         warnings.append(f"只读查询 T3 项目库 {db_path} 失败：{exc}")
@@ -426,7 +472,7 @@ def _read_t3_sqlite_projects(
             canon in registry
             or state_file.exists()
             or truth_board_file.exists()
-            or mc_gen == "v3"
+            or mc_gen in ("v4", "v3")
         ):
             _register_candidate(
                 registry,
@@ -1045,8 +1091,8 @@ def evaluate_project(
     truth_board_path = root_path / "ops" / "ceo" / "truth-board.md"
     truth_board = extract_truth_board(truth_board_path) if root_exists else None
     mc_gen = item.main_control_generation or "unknown"
-    mc_gen_label = MAIN_CONTROL_GENERATION_LABELS.get(mc_gen, "未标注")
     mc_title = item.main_control_title or ""
+    mc_gen_label = format_main_control_generation_label(mc_gen, mc_title)
 
     if proactive_entry is not None and isinstance(
         proactive_entry.get("proactive_enabled"), bool
@@ -1372,7 +1418,7 @@ def collect_dashboard_snapshot(
     projects_with_deliverables_count = sum(
         1 for p in projects if len(p.get("recent_deliverables") or []) > 0
     )
-    generation_counts: dict[str, int] = {"v3": 0, "legacy": 0, "unknown": 0}
+    generation_counts: dict[str, int] = {"v4": 0, "v3": 0, "legacy": 0, "unknown": 0}
     for p in projects:
         g = p.get("main_control_generation") or "unknown"
         generation_counts[g] = generation_counts.get(g, 0) + 1

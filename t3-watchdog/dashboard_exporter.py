@@ -198,7 +198,7 @@ def build_live_snapshot(
                             proj["last_active_ts"] = uts
                             proj["latest_thread_title"] = ttitle
                         if is_ceo:
-                            # 优先级：注册表显式绑定 > 新版 🧠 <项目名>｜大衍3 (rank 5) > 历史 ⭐ 大衍 (rank 3) > 旧版主控 (rank 1-2)
+                            # 优先级：注册表显式绑定 > 新版 🧭 <项目名>｜大衍4.x (rank 6) > 🧠 <项目名>｜大衍3 (rank 5) > 历史 ⭐ 大衍 (rank 3) > 旧版主控 (rank 1-2)
                             cand_rank = 100 if (bound_tid is not None and tid == bound_tid) else max(1, title_rank)
                             cur_rank = int(proj.get("_ceo_rank") or 0)
                             if proj["ceo_thread_id"] is None or cand_rank > cur_rank:
@@ -494,7 +494,7 @@ def build_live_snapshot(
             {
                 "project_id": pid,
                 "project_title": b.get("project_title") or pid,
-                "ceo_title": b.get("ceo_title") or "大衍3",
+                "ceo_title": b.get("ceo_title") or "大衍",
                 "ceo_url": make_url(b["ceo_thread_id"]) if b.get("ceo_thread_id") else None,
                 "urgent": bool(b.get("urgent")),
                 "completed_count": len(b.get("items") or []),

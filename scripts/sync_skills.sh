@@ -8,6 +8,8 @@
 #   3. ~/.claude/skills/
 #   4. ~/.agents/skills/
 #   5. ~/.codex/skills/
+# Plus bounded global AGENTS.md blocks for Codex (~/.codex/AGENTS.md) and
+# T3 Code / Antigravity (~/.gemini/AGENTS.md).
 #
 # Usage:
 #   ./scripts/sync_skills.sh --check   # Read-only byte-parity & real-dir audit
@@ -329,4 +331,5 @@ if [[ "$MODE" == "--check" && "$drift" -ne 0 ]]; then
 fi
 
 python3 "$REPO_ROOT/scripts/sync_codex.py" "$MODE" "$BACKUP_ROOT"
+python3 "$REPO_ROOT/scripts/sync_gemini.py" "$MODE" "$BACKUP_ROOT"
 echo "=== RESULT: ALL CLEAN ==="

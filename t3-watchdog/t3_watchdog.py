@@ -1337,14 +1337,15 @@ class T3WatchdogEngine:
                 self.logger.debug("解析注册表失败: %s", exc)
 
         # 2. 回退查 statev2.sqlite 同项目下的主控线程：
-        #    同时支持新版 `🧠 <项目名>｜大衍3`、旧版 `⭐ <项目名>｜大衍` / `⭐/⭐👑 <项目名>｜主控` 及通用 `｜大衍\d*` / `｜主控`
+        #    同时支持新版 `🧭 <项目名>｜大衍4.x`、`🧠 <项目名>｜大衍3`、旧版 `⭐ <项目名>｜大衍` / `⭐/⭐👑 <项目名>｜主控` 及通用 `｜大衍\d*` / `｜主控`
         rows = conn.execute(
             """
             SELECT thread_id, title, updated_at
             FROM orchestration_v2_projection_threads
             WHERE project_id = ? AND deleted_at IS NULL AND archived_at IS NULL
               AND (
-                  title LIKE '🧠%'
+                  title LIKE '🧭%'
+                  OR title LIKE '🧠%'
                   OR title LIKE '⭐%'
                   OR title LIKE '👑%'
                   OR title LIKE '%｜大衍%'

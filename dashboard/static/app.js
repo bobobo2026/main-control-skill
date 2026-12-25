@@ -369,13 +369,23 @@
 
   function renderGenerationBadge(project) {
     const gen = project.main_control_generation || "unknown";
-    const label = project.main_control_generation_label || (gen === "v3" ? "🧠 大衍3" : gen === "legacy" ? "⭐ 旧版" : "未标注");
+    const label =
+      project.main_control_generation_label ||
+      (gen === "v4"
+        ? "🧭 大衍4+"
+        : gen === "v3"
+          ? "🧠 大衍3"
+          : gen === "legacy"
+            ? "⭐ 旧版"
+            : "未标注");
     const cls =
-      gen === "v3"
-        ? "pill-gen-v3"
-        : gen === "legacy"
-          ? "pill-gen-legacy"
-          : "pill-gen-unknown";
+      gen === "v4"
+        ? "pill-gen-v4"
+        : gen === "v3"
+          ? "pill-gen-v3"
+          : gen === "legacy"
+            ? "pill-gen-legacy"
+            : "pill-gen-unknown";
     const tip = project.main_control_title
       ? `主控标题：${project.main_control_title}`
       : gen === "unknown"
@@ -655,6 +665,7 @@
     els.kpiTotal.textContent = String(ov.total_projects ?? 0);
     const gc = ov.generation_counts || {};
     const totalNotes = [
+      `🧭 大衍4+ ${gc.v4 ?? 0}`,
       `🧠 大衍3 ${gc.v3 ?? 0}`,
       `⭐ 旧版 ${gc.legacy ?? 0}`,
       `未标注 ${gc.unknown ?? 0}`,

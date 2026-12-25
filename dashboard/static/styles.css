@@ -269,6 +269,13 @@ body {
 }
 
 /* Main-control generation badges */
+.pill-gen-v4 {
+  background: linear-gradient(135deg, #d1fae5, #cffafe);
+  color: #0f766e;
+  border: 1px solid #5eead4;
+  font-weight: 700;
+}
+
 .pill-gen-v3 {
   background: linear-gradient(135deg, #ede9fe, #dbeafe);
   color: #4338ca;
