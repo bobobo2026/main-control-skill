@@ -1,17 +1,21 @@
-"""Pure per-request decision aid. No tools, persistence or notifications."""
+"""Render dispatch links and classify already received events. No I/O beyond CLI JSON."""
 import json
 import re
 import sys
 from uuid import UUID
 
 
-def decide(main, tasks, events, notified=False, dispatch_only=False, supported=True,
-           reported_blocks=()):
-    """Receive trusted, normalized receipts and ordered observations for ONE request."""
-    links, pending, states, issues = {}, {}, {}, []
+def identity(row):
+    key = tuple(row.get(k) for k in ("requestId", "threadId", "turnId"))
+    return key if all(isinstance(v, str) and v.strip() for v in key) else None
+
+
+def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summarized=(), dispatch_only=False):
+    """One snapshot of current assignments. The host owns authorization and deduplication."""
     main = str(UUID(main))
+    links, issues, routes, candidates, record_only = [], [], {}, [], []
     for task in tasks:
-        tid, turn = task.get("threadId"), task.get("turnId")
+        tid = task.get("threadId")
         label = re.sub(r"[\\\[\]\r\n]", " ", task["label"]).strip()
         try:
             valid = tid == str(UUID(str(tid))) and tid != main
@@ -20,47 +24,44 @@ def decide(main, tasks, events, notified=False, dispatch_only=False, supported=T
         if not valid or task.get("accepted") is not True or not label:
             issues.append(task["label"])
             continue
-        labels = links.setdefault(tid, [])
-        if label not in labels:
-            labels.append(label)
-        if not isinstance(turn, str) or not turn.strip():
-            issues.append(label)
+        link = f"[{label}](codex://threads/{tid})"
+        links.append(link)
+        trigger = task.get("trigger")
+        if not trigger or dispatch_only:
             continue
-        states[(tid, turn)] = "pending"
+        key = identity(task)
+        if (authorized_channel is not True or not key or
+                trigger not in ("decision", "dependency", "blocker", "summary")):
+            record_only.append(link)
+            continue
+        routes[key] = (trigger, link)
+
+    consumed = {tuple(key) for key in seen}
+    summaries = set(summarized)
     for event in events:
-        key = event.get("threadId"), event.get("turnId")
-        if states.get(key) not in ("pending", "blocked", "unverified", "verified"):
+        key = identity(event)
+        if key not in routes or key in consumed:
+            continue
+        trigger, link = routes[key]
+        if (event.get("source") != "execution" or event.get("matched") is not True
+                or event.get("trigger") != trigger):
+            continue
+        if trigger == "summary" and key[0] in summaries:
             continue
         status = event.get("status")
-        if status in ("failed", "interrupted", "cancelled", "blocked"):
-            states[key] = status
-        elif status == "completed" and states[key] != "verified":
-            states[key] = "verified" if event.get("verified") is True else "unverified"
-    blocks = []
-    for (tid, turn), status in states.items():
-        if status == "pending":
-            pending[tid] = True
-        elif status == "blocked":
-            if [tid, turn] not in reported_blocks:
-                blocks.append([tid, turn])
-        elif status != "verified":
-            issues.append([tid, turn, status])
-    if notified or dispatch_only:
-        action = "silent"
-    elif blocks:
-        action = "attention"
-    elif not supported or not states:
-        action = "fallback"
-    elif pending:
-        action = "wait"
-    elif "blocked" in states.values():
-        action = "silent"
-    elif issues:
-        action = "incomplete"
-    else:
-        action = "deliver"
-    return dict(action=action, issues=issues, blocks=blocks, pending=list(pending),
-                links=[f"[{'、'.join(names)}](codex://threads/{tid})" for tid, names in links.items()])
+        if status == "completed":
+            if trigger == "blocker":
+                continue
+            status = "verified" if event.get("verified") is True and event.get("evidence") else "unverified"
+        elif status not in ("failed", "interrupted", "cancelled", "blocked"):
+            continue
+        consumed.add(key)
+        if trigger == "summary":
+            summaries.add(key[0])
+        candidates.append(dict(key=list(key), trigger=trigger, link=link, status=status,
+                               question=event.get("question"), evidence=event.get("evidence")))
+    return dict(action="release", links=links, issues=issues, record_only=record_only,
+                candidates=candidates)
 
 
 if __name__ == "__main__":

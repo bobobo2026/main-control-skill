@@ -1020,19 +1020,19 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
          "Safe non-~/.dsh read_file path guidance verified in #{rel}")
 end
 
-# 20m. Internal silence and a single verified user-facing delivery.
+# 20m. Release immediately, including for conditional handoffs.
 %w[dsh/SKILL.md dsh-anywhere/SKILL.md dsh/references/executive-ceo-rsi.md
    dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md
    claude-code/SKILL.md README.md AGENTS.md codex-dayan/SKILL.md].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  terms = %w[任务直达链接 内部单棒零回调 整项只提醒一次 证据 不轮询 阻塞 只派发 派发失败]
+  terms = %w[任务直达链接 任务号 立即结束主控轮次 不等待 执行会话直聊 普通完成静默 共享文档 触发条件 重大阻塞 获授权的异步事件 去重防循环 不能保证离线通知 派发失败]
   missing = terms.reject { |term| txt.include?(term) }
-  assert(missing.empty? && !txt.match?(/主控不等待|不会自动回执|主控派发后不承诺自动回执/),
-         "Verified whole-request delivery in #{rel} (missing=#{missing.join(', ')})")
+  assert(missing.empty? && !txt.match?(/整项只提醒一次|本轮等待|全部必要步骤结束才汇总|续等原生事件/),
+         "Immediate release and conditional handoff in #{rel} (missing=#{missing.join(', ')})")
 end
 adapter = File.read(File.join(REPO_ROOT, "codex-dayan/SKILL.md"))
-assert(%w[wait_threads threadId turnId afterCursor timeoutMs 旧轮 重复 中间态 codex://threads/].all? { |term| adapter.include?(term) },
-       "Codex uses native waits, real links and turn correlation")
+assert(%w[`wait_threads` threadId turnId 旧轮 重复 中间态 codex://threads/ 代理代等].all? { |term| adapter.include?(term) } && adapter.include?("禁止 `wait_threads`"),
+       "Codex prohibits waiting and retains real links and turn correlation")
 zero_callback_dsh_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
 assert(zero_callback_dsh_txt.include?("不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send`") &&
        zero_callback_dsh_txt.include?("【阻塞上报｜需主控介入】") &&

@@ -97,36 +97,45 @@ with tempfile.TemporaryDirectory() as tmp:
     import runpy
     decide = runpy.run_path(str(folder / "delivery.py"))["decide"]
     main, a, b = [f"00000000-0000-4000-8000-{i:012d}" for i in range(3)]
-    x = dict(threadId=a, turnId="one", accepted=True, label="前端")
-    y = dict(threadId=b, turnId="two", accepted=True, label="测试")
-    done = dict(x, status="completed", verified=True)
-    other_done = dict(y, status="completed", verified=True)
-    def check(events, action, tasks=(x, y), **flags):
-        result = decide(main, tasks, events, **flags)
-        assert result["action"] == action, result
+    x = dict(threadId=a, turnId="one", accepted=True, label="T1 前端", requestId="R")
+    y = dict(threadId=b, turnId="two", accepted=True, label="T2 测试", requestId="R")
+    relay = dict(y, trigger="dependency")
+    done = dict(relay, status="completed", source="execution", matched=True,
+                evidence="build", verified=True, question="下一棒？")
+
+    def check(tasks, *events, authorized_channel=True, **flags):
+        result = decide(main, tasks, events, authorized_channel=authorized_channel, **flags)
+        assert result["action"] == "release" and "pending" not in result
         return result
-    partial = check([done, done, dict(other_done, turnId="old"), dict(y, status="running"),
-                     dict(y, status="timeout")], "wait")
-    assert partial["pending"] == [b]
-    assert partial["links"] == [f"[前端](codex://threads/{a})", f"[测试](codex://threads/{b})"]
-    assert check([], "wait", [x, dict(x, label="文案")])["links"] == [f"[前端、文案](codex://threads/{a})"]
-    both = [other_done, done, done]
-    check(both, "deliver")
-    check(both, "silent", notified=True)
-    check([], "silent", dispatch_only=True)
-    check([], "fallback", supported=False)
-    check([done, dict(other_done, verified=False)], "incomplete")
-    for status in ("failed", "interrupted", "cancelled"):
-        check([done, dict(y, status=status), other_done], "incomplete")
-    blocked = [dict(y, status="blocked")]
-    assert check(blocked * 2, "attention")["blocks"] == [[b, "two"]]
-    check(blocked, "wait", reported_blocks=[[b, "two"]])
-    check(both, "wait", [x, dict(y, turnId="retry")])
-    check([done], "incomplete", [x, dict(y, turnId=None)])
+
+    direct = check([x, y], done)
+    assert not direct["candidates"] and not direct["record_only"]
+    assert direct["links"] == [f"[T1 前端](codex://threads/{a})", f"[T2 测试](codex://threads/{b})"]
+    assert not check([x, relay])["candidates"]
+    assert not check([relay], done, dispatch_only=True)["candidates"]
+    offline = check([relay], done, authorized_channel=False)
+    assert offline["record_only"] == direct["links"][1:] and not offline["candidates"]
+    assert decide(main, [relay], [done]) == offline
+    for change in (dict(turnId="old"), dict(threadId=a), dict(requestId="old"),
+                   dict(source="receipt"), dict(matched=False), dict(trigger="summary"),
+                   dict(status="running"), dict(status="timeout")):
+        assert not check([relay], dict(done, **change))["candidates"]
+    once = check([x, relay], done, done)["candidates"]
+    assert len(once) == 1 and once[0]["status"] == "verified"
+    assert once[0]["link"] == direct["links"][1] and once[0]["question"] == done["question"]
+    assert not check([relay], done, seen=[once[0]["key"]])["candidates"]
+    for trigger in ("summary", "decision", "dependency", "blocker"):
+        task = dict(relay, trigger=trigger)
+        failed = dict(done, trigger=trigger, status="failed")
+        assert check([task], failed, done)["candidates"][0]["status"] == "failed"
+        assert check([task], dict(failed, status="blocked"))["candidates"][0]["status"] == "blocked"
+    assert check([relay], dict(done, evidence=None))["candidates"][0]["status"] == "unverified"
+    assert check([dict(relay, turnId=None)], done)["record_only"]
     for invalid in (dict(y, accepted=False), dict(y, threadId=main), dict(y, threadId="file:///tmp")):
-        assert len(check(both, "incomplete", [x, invalid])["links"]) == 1
-    check([done, *blocked], "silent", reported_blocks=[[b, "two"]])
-    check([done, other_done, dict(y, status="failed")], "incomplete")
-    check([done, dict(y, status="completed")], "incomplete")
-    check([done], "wait", [x, dict(x, turnId="later")])
-    check([], "fallback", [])
+        result = check([x, invalid], done)
+        assert result["issues"] and result["links"] == direct["links"][:1]
+    summaries = [dict(t, trigger="summary") for t in (x, y)]
+    receipts = [dict(done, **t) for t in summaries]
+    assert len(check(summaries, *receipts)["candidates"]) == 1
+    assert not check(summaries, *receipts, summarized=["R"])["candidates"]
+    assert not check([dict(y, trigger="blocker")], dict(done, trigger="blocker"))["candidates"]
