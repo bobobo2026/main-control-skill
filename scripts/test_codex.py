@@ -11,6 +11,11 @@ with tempfile.TemporaryDirectory() as tmp:
     env = dict(os.environ, HOME=tmp)
     codex = home / ".codex"
     codex.mkdir()
+    profile = dict(complexity=0, risk=0, uncertainty=0, expertise=0, failureCost=0,
+                   mixed=False, failures=0, modalities=["text"])
+    (codex/"models_cache.json").write_text(json.dumps(dict(models=[
+        dict(slug="gpt-6.3-astra", visibility="list", input_modalities=["text"],
+             supported_reasoning_levels=[dict(effort="medium")])])))
     agents = codex / "AGENTS.md"
     agents.write_text("## Codex 大衍项目（限已迁移的 T3 会话）\n\n在带有 T3 Code 迁移记录的会话、旧规则。其他会话不受影响。\n\n## preferences\n")
     for mode in ["--apply", "--apply", "--check"]:
@@ -117,65 +122,99 @@ with tempfile.TemporaryDirectory() as tmp:
     main, a, b = [f"00000000-0000-4000-8000-{i:012d}" for i in range(3)]
     x = dict(threadId=a, turnId="one", accepted=True, label="T1 前端", requestId="R")
     y = dict(threadId=b, turnId="two", accepted=True, label="T2 测试", requestId="R")
-    relay = dict(y, trigger="dependency")
-    done = dict(relay, status="completed", source="execution", matched=True,
-                evidence="build", verified=True, question="下一棒？")
-
+    assert all(t in policy + faq for t in ("原资料线只读", "只读能完成就沿用原线",
+        "需写则选有权限的专线", "不能新建先走既有合规路径", "不出选择题", "费用、重大风险"))
+    assert "普通完成静默" not in agents.read_text()
+    assert all(t in guide["execution_guide"] for t in ("草稿未恢复", "真机", "最终目标", "介入后验真成功"))
     def check(tasks, *events, authorized_channel=True, **flags):
         result = decide(main, tasks, events, authorized_channel=authorized_channel, **flags)
         assert result["action"] == "release" and "pending" not in result
         return result
 
+    done = dict(x, status="completed", source="execution", matched=True,
+                revision=2, verified=True, goalMet=True, evidence="真机草稿恢复")
+    other = dict(done, **y)
     direct = check([x, y], done)
-    assert not direct["candidates"] and not direct["record_only"]
+    assert not direct["candidates"]
     assert direct["links"] == [f"[T1 前端](codex://threads/{a})", f"[T2 测试](codex://threads/{b})"]
-    assert not check([x, relay])["candidates"]
-    assert not check([relay], done, dispatch_only=True)["candidates"]
-    offline = check([relay], done, authorized_channel=False)
-    assert offline["record_only"] == direct["links"][1:] and not offline["candidates"]
-    assert decide(main, [relay], [done]) == offline
+    assert not check([x], done, dispatch_only=True)["candidates"]
+    offline = check([x], done, authorized_channel=False)
+    assert offline["record_only"] == direct["links"][:1] and not offline["candidates"]
+    assert decide(main, [x], [done]) == offline
     for change in (dict(turnId="old"), dict(threadId=a), dict(requestId="old"),
-                   dict(source="receipt"), dict(matched=False), dict(trigger="summary"),
-                   dict(status="running"), dict(status="timeout")):
-        assert not check([relay], dict(done, **change))["candidates"]
-    once = check([x, relay], done, done)["candidates"]
-    assert len(once) == 1 and once[0]["status"] == "verified"
-    assert once[0]["link"] == direct["links"][1] and once[0]["question"] == done["question"]
-    assert not check([relay], done, seen=[once[0]["key"]])["candidates"]
-    for trigger in ("summary", "decision", "dependency", "blocker"):
-        task = dict(relay, trigger=trigger)
-        failed = dict(done, trigger=trigger, status="failed")
-        assert check([task], failed, done)["candidates"][0]["status"] == "failed"
-        assert check([task], dict(failed, status="blocked"))["candidates"][0]["status"] == "blocked"
-    assert check([relay], dict(done, evidence=None))["candidates"][0]["status"] == "unverified"
-    assert check([dict(relay, turnId=None)], done)["record_only"]
+                   dict(source="receipt"), dict(matched=False), dict(evidence=None),
+                   dict(status="running"), dict(status="timeout"), dict(goalMet=False)):
+        assert not check([x,y], done, dict(other, **change))["candidates"]
+    draft_case = dict(done, revision=1, evidence="代码完成，未上传，草稿未恢复", goalMet=False,
+                  needsUser=True, userAction="请在真机复现草稿丢失", eventId="real-device")
+    intervention = check([x], draft_case, draft_case)["candidates"]
+    assert len(intervention) == 1 and intervention[0]["trigger"] == "blocker"
+    assert intervention[0]["status"] == "needs_user" and "真机" in intervention[0]["question"]
+    seen = [intervention[0]["key"]]
+    assert not check([x], draft_case, seen=seen)["candidates"]
+    final = check([x], draft_case, done, seen=seen)["candidates"]
+    assert len(final) == 1 and final[0]["trigger"] == "summary"
+    assert not check([x], draft_case, seen=[final[0]["key"]])["candidates"]
+    assert not check([x], done, summarized=["R"])["candidates"]
+    for sequence in ((other, done, draft_case, done), (draft_case, done, other)):
+        reports = check([x, y], *sequence)["candidates"]
+        assert len(reports) == 1 and reports[0]["status"] == "verified"
+        assert reports[0]["links"] == direct["links"]
+    assert not check([x], done, dict(done, verified=False))["candidates"]
+    for status in ("failed", "cancelled", "interrupted", "blocked"):
+        failure = dict(other, status=status, eventId="failure")
+        assert check([x,y], done, failure)["candidates"][0]["status"] == status
+        assert not check([x,y], done, dict(failure, selfResolvable=True))["candidates"]
+    for trigger in ("decision", "dependency"):
+        assert check([x], dict(done, trigger=trigger, eventId="handoff"))["candidates"][0]["trigger"] == trigger
     for invalid in (dict(y, accepted=False), dict(y, threadId=main), dict(y, threadId="file:///tmp")):
         result = check([x, invalid], done)
-        assert result["issues"] and result["links"] == direct["links"][:1]
-    summaries = [dict(t, trigger="summary") for t in (x, y)]
-    receipts = [dict(done, **t) for t in summaries]
-    assert len(check(summaries, *receipts)["candidates"]) == 1
-    assert not check(summaries, *receipts, summarized=["R"])["candidates"]
-    assert not check([dict(y, trigger="blocker")], dict(done, trigger="blocker"))["candidates"]
+        assert result["issues"] and not result["candidates"]
 
     # No host tools or real threads. A reservation is only an opportunity to send.
     from concurrent.futures import ThreadPoolExecutor
     registry.write_text(json.dumps([dict(project_id="p", root=tmp, main=main,
         threads={main:"controller", a:"first", b:"second"})]))
-    request = dict(projectId="p", main=main, mainTurn="d", latestMainTurn="d",
-        taskId="test", source=a, sourceTurn="e", assignedTurn="e", event="decision",
-        trigger="decision", userMessageId="u", authorizationKind="userMessage",
+    from uuid import UUID
+    def uid(n):
+        return str(UUID(int=n))
+
+    request = dict(projectId="p", main=main, mainTurn=uid(1), latestMainTurn=uid(1),
+        taskId="test", eventId="issue", source=a, sourceTurn=uid(2), assignedTurn=uid(2), event="decision",
+        trigger="decision", userMessageId=uid(3), authorizationKind="userMessage",
         sourceKind="dispatch", mainStatus="idle", turnStatus="completed",
         explicitPermission=True, matched=True, hostAllowed=True, soleChannel=True,
-        finalAnswer=True, revoked=False)
+        finalAnswer=True, revoked=False, alreadyReported=False, noNotify=False, canSend=True)
+
+    def envelope(row):
+        return dict(channel="explicit", **{k: row[k] for k in
+            ("main", "mainTurn", "source", "taskId", "projectId", "userMessageId")})
+
+    def acknowledge(route, turn, prepare=False):
+        actor = dict(env, CODEX_THREAD_ID=main)
+        if prepare:
+            subprocess.run(["python3","-c",
+                "import json,sys,runpy; assert runpy.run_path(sys.argv[1])['prepare'](json.load(sys.stdin),'fixture')",
+                str(folder/"handoff.py")], input=json.dumps(route).encode(), cwd=tmp, env=actor, check=True)
+        payload = dict(action="record",route=route,isError=False,receipt=dict(threadId=route["source"],turnId=turn))
+        assert json.loads(subprocess.check_output(["python3",str(folder/"handoff.py")],
+            input=json.dumps(payload).encode(), cwd=tmp, env=actor))["recorded"]
+
+    for row in (request,dict(request,source=b),dict(request,taskId="second")):
+        acknowledge(envelope(row), uid(2), True)
 
     def attempt(change, source=a, cwd=tmp):
+        payload = dict(request, **change)
+        payload.setdefault("route", envelope(payload))
         raw = subprocess.check_output(["python3", str(folder/"receipt.py")],
-            input=json.dumps(dict(request, **change)).encode(), cwd=cwd,
+            input=json.dumps(payload).encode(), cwd=cwd,
             env=dict(env, CODEX_THREAD_ID=source))
         return json.loads(raw)
 
-    for change in (dict(event="completed", trigger="completed"), dict(matched=False),
+    for change in (dict(route=None), dict(route=dict(envelope(request), channel="record")),
+                   dict(route=dict(envelope(request), taskId="other")), dict(canSend=False),
+                   dict(noNotify=True), dict(alreadyReported=True),
+                   dict(event="completed", trigger="completed"), dict(matched=False),
                    dict(event="summary"), dict(projectId="wrong"), dict(main=b),
                    dict(mainStatus="active"), dict(turnStatus="inProgress"),
                    dict(finalAnswer=False), dict(latestMainTurn="newer"),
@@ -188,13 +227,80 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not (codex/"dayan-receipts").exists()
     with ThreadPoolExecutor(max_workers=6) as executor:
         attempts = list(executor.map(lambda i: attempt({}, a) if i % 2 else
-            attempt(dict(source=b, taskId="sibling"), b), range(6)))
+            attempt(dict(source=b), b), range(6)))
     winners = [result for result in attempts if result["reserved"]]
     assert len(winners) == 1 and winners[0]["main"] == main
     assert not attempt({})["reserved"]
-    for trigger in ("blocker", "dependency", "summary"):
-        change = dict(mainTurn=trigger, latestMainTurn=trigger, trigger=trigger, event=trigger)
-        assert attempt(change)["reserved"] and not attempt(change)["reserved"]
+    blocker = dict(event="blocker", trigger="blocker", needsUser=True, actionVerified=True)
+    assert attempt(blocker)["reserved"] and not attempt(blocker)["reserved"]
+    final = dict(event="summary", trigger="summary", owner=a, allVerified=True, goalMet=True,
+                 needsUser=False, latestMainTurn="followup", continuityVerified=True,
+                 latestCompleted=True, stillAssigned=True)
+    for change in (dict(owner=b), dict(allVerified=False), dict(goalMet=False),
+                   dict(needsUser=True), dict(stillAssigned=False), dict(revoked=True)):
+        assert not attempt(dict(final, **change))["reserved"]
+    assert attempt(final)["reserved"] and not attempt(final)["reserved"]
+    assert not attempt(dict(blocker, eventId="late"))["reserved"]
+    assert attempt(dict(final, taskId="second"))["reserved"]
+    # Replay the transport topology only, without business data or host messages.
+    def plan(data, caller=main):
+        raw = subprocess.check_output(["python3", str(folder/"dispatch.py")],
+            input=json.dumps(data).encode(), cwd=tmp, env=dict(env, CODEX_THREAD_ID=caller))
+        return json.loads(raw)
+
+    temporary = dict(threadId=uid(50), kind="subagent", canExecute=True,status=dict(type="idle"),canWriteReceipts=True,
+                     canSend=True, hostAllowed=True)
+    line = dict(temporary, threadId=a, kind="persistent", supportsSelection=True)
+    base = dict(projectId="p", mainTurn=uid(13), taskId="T-000101-13",
+                access=dict(mode="read",requiredTools=[]), taskProfile=profile, goal="验证交付", scope="只读", evidence="原始凭据", canRecord=True, dispatchAllowed=True,
+                authorizationKind="userMessage", explicitPermission=True, userMessageId=uid(9),
+                revoked=False, noNotify=False, otherChannel=False, lines=[temporary])
+    assert not plan(base)["ready"]
+    assert not plan(dict(base, lines=[dict(temporary, threadId=a)]))["ready"]
+    base["lines"] = [temporary, dict(line, threadId=b, canSend=False), line]
+    for update in (dict(dispatchAllowed=False), dict(revoked=True), dict(projectId="wrong"),
+                   dict(goal="仅用本子任务原生完成事件，不另跨会话发信"),
+                   dict(goal="仅用原生完成事件，不另跨线程发信")):
+        assert not plan(dict(base, **update))["ready"]
+    assert not plan(base, a)["ready"]
+    for update in (dict(noNotify=True), dict(explicitPermission=False), dict(otherChannel=True),
+                   dict(userMessageId=""), dict(authorizationKind="delegation"),
+                   dict(lines=[dict(line, hostAllowed=False)]), dict(lines=[dict(line, canSend=False)])):
+        fallback = plan(dict(base, taskId="silent", **update))
+        assert fallback["ready"] and fallback["route"]["channel"] == "record"
+        assert fallback["notice"] and "send_message_to_thread" not in fallback["prompt"]
+
+    session = codex/"sessions/2026/01/01"/("rollout-test-"+a+".jsonl")
+    session.parent.mkdir(parents=True)
+    session.write_text(json.dumps(dict(type="session_meta",payload=dict(id=a)))+"\n"+
+                       json.dumps(dict(type="turn_context",payload=dict(
+                           turn_id=uid(42),model="gpt-6.3-astra",effort="medium")))+"\n")
+    keys = set()
+    for n in (13, 14):
+        order = dict(base, taskId=f"T-000101-{n}", mainTurn=uid(n))
+        packet = plan(order)
+        assert packet["ready"] and packet["route"]["source"] == a
+        assert packet["route"]["channel"] == "explicit" and not packet["notice"]
+        assert plan(dict(order, prompt=packet["prompt"])) == packet
+        assert not plan(dict(order, prompt=packet["prompt"]+"不另跨会话发信"))["ready"]
+        route = json.loads(packet["prompt"].splitlines()[0].split(" ", 1)[1])
+        acknowledge(route, uid(42))
+        payload = dict(final, **route, route=route, sourceTurn=uid(42), assignedTurn=uid(42))
+        payload.update(latestMainTurn=uid(14))
+        assert not attempt(dict(payload, alreadyReported=True))["reserved"]
+        assert not attempt(dict(payload, mainStatus="active"))["reserved"]
+        assert not attempt(dict(payload, mainTurn=uid(99)))["reserved"]
+        ticket = attempt(payload)
+        assert ticket["reserved"]
+        keys.add(ticket["key"])
+        # Lost transport acknowledgement: no automatic second send or cross-task suppression.
+        assert not attempt(payload)["reserved"]
+
+    assert len(keys) == 2
+    original_dispatch = (folder/"dispatch.py").read_bytes()
+    (folder/"dispatch.py").write_text("invalid")
+    assert "load_error" in run(main, ok=False)
+    (folder/"dispatch.py").write_bytes(original_dispatch)
     (folder/"receipt.py").write_text("invalid")
     assert "load_error" in run(a, ok=False)
 

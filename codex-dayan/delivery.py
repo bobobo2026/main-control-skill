@@ -1,4 +1,4 @@
-"""Render dispatch links and classify already received events. No I/O beyond CLI JSON."""
+"""Classify a complete snapshot of current assignments. No waiting, I/O or sending."""
 import json
 import re
 import sys
@@ -11,55 +11,98 @@ def identity(row):
 
 
 def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summarized=(), dispatch_only=False):
-    """One snapshot of current assignments. The host owns authorization and deduplication."""
     main = str(UUID(main))
-    links, issues, routes, candidates, record_only = [], [], {}, [], []
+    links, issues, record_only, candidates = [], [], [], []
+    groups, routes, latest, invalid = {}, {}, {}, set()
     for task in tasks:
-        tid = task.get("threadId")
+        req, tid = task.get("requestId"), task.get("threadId")
         label = re.sub(r"[\\\[\]\r\n]", " ", task["label"]).strip()
         try:
             valid = tid == str(UUID(str(tid))) and tid != main
         except ValueError:
             valid = False
         if not valid or task.get("accepted") is not True or not label:
+            invalid.add(req)
             issues.append(task["label"])
             continue
         link = f"[{label}](codex://threads/{tid})"
         links.append(link)
-        trigger = task.get("trigger")
-        if not trigger or dispatch_only:
-            continue
         key = identity(task)
-        if (authorized_channel is not True or not key or
-                trigger not in ("decision", "dependency", "blocker", "summary")):
+        if not key or key in routes:
+            invalid.add(req)
             record_only.append(link)
             continue
-        routes[key] = (trigger, link)
+        groups.setdefault(req, []).append(key)
+        routes[key] = link
 
-    consumed = {tuple(key) for key in seen}
-    summaries = set(summarized)
+    # revision is a monotonic observation sequence within one assigned turn.
     for event in events:
         key = identity(event)
-        if key not in routes or key in consumed:
+        seq = event.get("revision")
+        if (key not in routes or event.get("source") != "execution"
+                or event.get("matched") is not True or type(seq) is not int or seq < 0):
             continue
-        trigger, link = routes[key]
-        if (event.get("source") != "execution" or event.get("matched") is not True
-                or event.get("trigger") != trigger):
+        prior = latest.get(key)
+        if not prior or seq > prior["revision"]:
+            latest[key] = event
+        elif seq == prior["revision"] and event != prior:
+            latest[key] = dict(revision=seq, status="conflict")
+
+    consumed = {tuple(key) for key in seen}
+    for req, keys in groups.items():
+        if dispatch_only:
             continue
-        if trigger == "summary" and key[0] in summaries:
-            continue
-        status = event.get("status")
-        if status == "completed":
-            if trigger == "blocker":
+        closed = req in summarized or (req, "summary") in consumed
+        complete = not closed and req not in invalid and None not in invalid
+        proof = []
+        for key in keys:
+            event = latest.get(key, {})
+            status = event.get("status")
+            trigger = event.get("trigger")
+            action = event.get("userAction")
+            correction = event.get("correctionVerified") is True and bool(event.get("evidence"))
+            if closed and not correction:
                 continue
-            status = "verified" if event.get("verified") is True and event.get("evidence") else "unverified"
-        elif status not in ("failed", "interrupted", "cancelled", "blocked"):
-            continue
-        consumed.add(key)
-        if trigger == "summary":
-            summaries.add(key[0])
-        candidates.append(dict(key=list(key), trigger=trigger, link=link, status=status,
-                               question=event.get("question"), evidence=event.get("evidence")))
+            if event.get("needsUser") is True or correction:
+                trigger = "blocker"
+            elif event.get("selfResolvable") is True:
+                complete = False
+                continue
+            elif status in ("unverifiable", "failed", "cancelled", "interrupted", "blocked"):
+                trigger = "blocker"
+            elif trigger not in ("dependency", "decision", "blocker"):
+                if (status == "completed" and event.get("verified") is True
+                        and event.get("goalMet") is True and event.get("evidence")):
+                    proof.append(event["evidence"])
+                else:
+                    complete = False
+                    if status in ("completed", "conflict"):
+                        issues.append([routes[key], "unverified"])
+                continue
+            complete = False
+            if status in ("running", "queued", "timeout") and not event.get("needsUser") and not correction:
+                continue
+            event_id = event.get("eventId")
+            if not event_id or (event.get("needsUser") and not action):
+                record_only.append(routes[key])
+                continue
+            token = (req, trigger, event_id)
+            if token in consumed:
+                continue
+            consumed.add(token)
+            if authorized_channel is not True:
+                record_only.append(routes[key])
+                continue
+            candidates.append(dict(key=list(token), trigger=trigger, link=routes[key],
+                                   status="needs_user" if event.get("needsUser") else status,
+                                   question=action or event.get("question"), evidence=event.get("evidence")))
+        if complete:
+            targets = [routes[key] for key in keys]
+            if authorized_channel is True:
+                candidates.append(dict(key=[req, "summary"], trigger="summary", status="verified",
+                                       links=targets, evidence=proof))
+            else:
+                record_only.extend(targets)
     return dict(action="release", links=links, issues=issues, record_only=record_only,
                 candidates=candidates)
 

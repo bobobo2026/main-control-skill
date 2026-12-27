@@ -1,0 +1,234 @@
+"""Exercise the installed CLI and PreToolUse protocol with synthetic data only."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from uuid import UUID
+
+REPO = Path(__file__).resolve().parents[1]
+MAIN, LINE, OTHER, TURN, MSG, NEW = [str(UUID(int=i)) for i in range(1,7)]
+APP = "mcp__codex_app__"
+LEVELS = ["low","medium","high","xhigh","max","ultra","persistent"]
+ASTRA = "gpt-6.3-astra"
+LOWER = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6-astra"]
+
+
+def run(name, *args, data=None, actor=MAIN):
+    path = REPO/"scripts"/name if name in ("dayan_hook.py","sync_codex.py") else folder/name
+    raw = subprocess.check_output(["python3","-I",str(path),*args], cwd=tmp,
+            input=json.dumps(data).encode(), env=dict(env,CODEX_THREAD_ID=actor))
+    return json.loads(raw) if data is not None else raw
+
+
+def blocked(tool, args, actor=MAIN, **extra):
+    event = dict(session_id=actor, hook_event_name="PreToolUse", turn_id=extra.pop("turn_id",TURN),
+                 tool_name=tool, tool_input=args, **extra)
+    answer = run("guard.py", data=event, actor=actor)
+    if answer:
+        assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    return bool(answer)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    env = dict(os.environ, HOME=tmp)
+    home = Path(tmp)/".codex"
+    folder = home/"skills/codex-dayan"
+    run("sync_codex.py", "--apply", tmp)
+    rules = folder.parent/"dsh-main-control/SKILL.md"
+    rules.parent.mkdir()
+    rules.write_bytes((REPO/"dsh/SKILL.md").read_bytes())
+    (folder/"projects.json").write_text(json.dumps([
+        dict(main=MAIN, project_id="p", project="fixture", root=tmp, threads={MAIN:"main",LINE:"line"})]))
+    hooks = home/"hooks.json"
+    existing = {"hooks":{"PreToolUse":[{"matcher":"other","hooks":[]}]}}
+    hooks.write_text(json.dumps(existing))
+    for mode in ("install","install","check","remove"):
+        run("dayan_hook.py",mode)
+    assert json.loads(hooks.read_text()) == existing
+
+    controls = "python3 ~/.codex/skills/codex-dayan/"
+    assert not blocked("Bash",dict(command=controls+"role.py"))
+    assert not blocked("Bash",dict(command=controls+"role.py --close "+TURN))
+    assert blocked("Bash",dict(command=controls+"role.py --close "+TURN+"; echo unsafe"))
+    assert not blocked(APP+"read_thread",dict(threadId=LINE))
+    assert blocked(APP+"set_thread_title",dict(threadId=LINE,title="wrong"))
+    assert blocked(APP+"read_thread",dict(threadId=OTHER))
+    for op, args in [
+            ("Bash",dict(command="ls fictional-recordings")),
+            ("Bash",dict(command="sqlite3 fictional.db")),
+            ("Bash",dict(command="python3 ceo_gate.py")),
+            ("Bash",dict(command=controls+"role.py; cat business")),
+            ("Bash",dict(command=controls+"dispatch.py <<'JSON'\n{}\nJSON\nls")),
+            ("apply_patch",{}),("mcp__browser__open",{}),("web_search",{}),
+            ("view_image",{}),("mcp__filesystem__read_file",{}),("spawn_agent",{})]:
+        assert blocked(op,args), op
+        assert not blocked(op,args,LINE) and not blocked(op,args,OTHER)
+    assert not blocked("Bash",dict(command="ls"),agent_id=OTHER)
+    # Follow-up / compaction must never unlock a controller.
+    for action in ("record", "lookup", "reported", "proof", "arbitrary"):
+        cmd = controls+"handoff.py <<'JSON'\n"+json.dumps(dict(action=action))+"\nJSON"
+        assert blocked("Bash",dict(command=cmd)) == (action in ("proof", "arbitrary"))
+        assert blocked("Bash",dict(command=cmd+"\ncat fake.wav"))
+    for context in ("followup","compaction","failed","noLine"):
+        assert blocked("Bash",dict(command="cat fake.wav"),context=context)
+
+    catalog = [dict(slug=s, visibility="list", supported_reasoning_levels=[dict(effort=l) for l in LEVELS],
+                    input_modalities=["text","audio","image"]) for s in LOWER+[ASTRA]]
+    (home/"models_cache.json").write_text(json.dumps(dict(models=catalog)))
+    line = dict(threadId=LINE, kind="persistent", supportsSelection=True,
+                canExecute=True,status=dict(type="idle"),canWriteReceipts=True, canSend=True, hostAllowed=True)
+    simple = dict(mixed=False, complexity=0, risk=0, uncertainty=0, expertise=0,
+                  failureCost=0, failures=0, modalities=["text"])
+    base = dict(projectId="p", mainTurn=TURN, goal="虚构录音盘点", scope="只读", evidence="专线交付凭据",
+                taskId="fixture", userMessageId=MSG, canRecord=True, dispatchAllowed=True, revoked=False, noNotify=False,
+                otherChannel=False, explicitPermission=True, authorizationKind="userMessage",
+                access=dict(mode="read",requiredTools=[]), taskProfile=simple, lines=[line])
+    def plan(**kw):
+        return run("dispatch.py",data=dict(base,**kw))
+
+    for label, profile, effort in [
+        ("轻量验收", simple, "medium"),
+        ("虚构录音盘点", simple, "medium"),
+        ("多段中文转写和交叉校对", dict(simple,modalities=["audio"],expertise=1), "high"),
+        ("看图", dict(simple,modalities=["image"]), "high"),
+        ("口播策划与分镜协作", dict(simple,complexity=1), "high"),
+        ("疑难口音与敏感法律内容复核",dict(simple,risk=2), "xhigh"),
+        ("能力不足升级",dict(simple,failures=1), "high"),
+        ("跨模块失败",dict(simple,complexity=1,failures=1), "xhigh"),
+        ("高风险失败",dict(simple,risk=2,failures=1), "max"),
+        ("升级封顶",dict(simple,risk=2,failures=10), "ultra")]:
+        data = dict(base,taskId="job-"+label,goal=label,taskProfile=profile)
+        cmd = controls+"dispatch.py <<'JSON'\n"+json.dumps(data)+"\nJSON"
+        assert not blocked("Bash",dict(command=cmd))
+        result = run("dispatch.py",data=data)
+        assert result["ready"] and result["selection"]["status"]=="requested", result
+        call = result["call"]
+        args = call["arguments"]
+        assert call["tool"]=="send_message_to_thread" and args["threadId"]==LINE
+        assert args["model"] == ASTRA and args["thinking"] == effort
+        assert not blocked(APP+call["tool"],args)
+        assert blocked(APP+call["tool"],dict(args,prompt=result["prompt"]+"改写"))
+        if effort != "medium":
+            assert blocked(APP+call["tool"],dict(args,thinking="medium"))
+    for override in (dict(model=LOWER[0]),dict(thinking="low"),dict(reasoningEffort="low"),
+                     dict(call={"tool":"create_thread","arguments":{}})):
+        assert "call" not in plan(**override)
+    assert not plan(lines=[])["ready"]
+    assert not plan(taskProfile=dict(simple,mixed=True))["ready"]
+    assert not run("dispatch.py",data=base,actor=LINE)["ready"]
+    for limits in (dict(supportsSelection=False),dict(supportsThinking=False),
+                   dict(availableModels=LOWER),dict(availableModels="fake-"+ASTRA),
+                   dict(availableModels=[]),dict(availableThinking=["low","persistent"])):
+        assert "call" not in plan(lines=[dict(line,**limits)])
+    low = dict(line, currentModel=LOWER[0], currentThinking="low")
+    reuse = plan(taskId="reuse",lines=[low])["call"]["arguments"]
+    assert (reuse["model"],reuse["thinking"]) == (ASTRA,"medium")
+    new = dict(hostAllowed=True,creationConditionsMet=True,createAllowed=True,supportsSelection=True)
+    init = plan(lines=[],create=new)
+    assert not init["ready"] and init["initializationOnly"]
+    assert not blocked(APP+"create_thread",init["call"]["arguments"])
+    for limits in (dict(creationConditionsMet=False),dict(availableModels=LOWER),
+                   dict(availableThinking=["low"]),dict(supportsThinking=False)):
+        assert "call" not in plan(lines=[],create=dict(new,**limits))
+    assert plan(lines=[dict(low,supportsSelection=False)],create=new)["initializationOnly"]
+    # A restricted line can raise the floor. Preserve that floor after switching lines.
+    high = plan(taskId="retry",lines=[dict(line,availableThinking=["high","xhigh"])])
+    assert high["selection"]["thinking"] == "high"
+    retry = plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
+    assert retry["selection"]["thinking"] == "xhigh"
+    assert blocked(APP+"send_message_to_thread", high["call"]["arguments"])
+    assert "call" not in plan(taskId="retry",mainTurn=NEW,lines=[dict(line,availableThinking=["high"])])
+    assert plan(taskId="resume",taskProfile=dict(simple,failures=1,previousThinking="xhigh"))["selection"]["thinking"]=="max"
+    opt_out = plan(taskId="record",noNotify=True,taskProfile=dict(simple,risk=2))
+    assert opt_out["route"]["channel"]=="record"
+    elevated = plan(taskId="new",lines=[],create=new,taskProfile=dict(simple,risk=2))
+    assert elevated["selection"]["thinking"]=="xhigh"
+    def observation_file(tid, model, effort):
+        path = home/"sessions/2026/01/01"/("rollout-test-"+tid+".jsonl")
+        path.parent.mkdir(parents=True,exist_ok=True)
+        rows = [dict(type="session_meta",payload=dict(id=tid,cwd=tmp)),
+                dict(type="turn_context",payload=dict(turn_id=TURN,model=model,effort=effort))]
+        path.write_text("".join(json.dumps(row)+"\n" for row in rows))
+
+    for packet,tid in ((init,NEW),(plan(),LINE),(opt_out,LINE),(elevated,NEW)):
+        call = packet["call"]
+        args = call["arguments"]
+        tool = APP+call["tool"]
+        assert not blocked(tool,args)
+        assert blocked(tool,args,turn_id=MSG)
+        receipt = dict(threadId=tid,turnId=TURN)
+        seen = dict(receipt,source="turn",projectId="p",model=ASTRA,reasoningEffort=args["thinking"])
+        correct = dict(call=call,receipt=receipt,observation=seen)
+        observation_file(tid,LOWER[0],"low")
+        assert run("dispatch.py","--verify",data=correct)["status"] == "mismatch"
+        observation_file(tid,ASTRA,args["thinking"])
+        for delta, expected in (({},"matched"),(dict(model=LOWER[1]),"mismatch"),
+                                (dict(reasoningEffort="low"),"mismatch"),(dict(projectId="other"),"unverified"),
+                                (dict(turnId=MSG),"unverified"),(dict(source="thread"),"unverified")):
+            data = dict(call=call,receipt=receipt,observation=dict(seen,**delta))
+            assert run("dispatch.py","--verify",data=data)["status"] == expected
+        tampered = [dict(model=m) for m in LOWER+["invented",None]]
+        tampered += [dict(thinking=t) for t in ("none","minimal","low","persistent",None)]
+        tampered += [dict(thinking="medium" if args["thinking"]=="xhigh" else "high"),
+                     dict(prompt=args["prompt"]+"extra"),dict(reasoningEffort="low")]
+        for change in tampered:
+            fake = dict(args,**change)
+            assert blocked(tool,fake), fake
+            # Even matching falsified request and observation fields must not pass.
+            observation = dict(seen,model=fake.get("model"),reasoningEffort=fake.get("thinking"))
+            data = dict(call=dict(call,arguments=fake),receipt=receipt,observation=observation)
+            assert run("dispatch.py","--verify",data=data)["status"] != "matched"
+    original = catalog[-1]
+    for available in (catalog[:-1], [dict(original,visibility="hide")],
+                      [dict(original,supported_reasoning_levels=[dict(effort="low")])],
+                      [dict(original,input_modalities=["image"])], []):
+        (home/"models_cache.json").write_text(json.dumps(dict(models=available)))
+        denied = plan(taskId="unsupported",create=new)
+        assert "call" not in denied and "Astra" in denied["reason"]
+        assert blocked(APP+"create_thread",init["call"]["arguments"])
+    (home/"models_cache.json").write_text(json.dumps(dict(models=catalog)))
+    creation = dict(call=init["call"], receipt=dict(threadId=NEW,turnId=TURN),
+                    observation=dict(source="turn",projectId="p",threadId=NEW,turnId=TURN,
+                                     model=ASTRA,reasoningEffort="medium"))
+    observation_file(NEW,ASTRA,"medium")
+    enroll = dict(initialization=creation,projectId="p", threadId=NEW, turnId=TURN, title="fixture ｜ 转写",
+                  kind="persistent", userMessageId=MSG, authorizationKind="userMessage",
+                  hostVerified=True, creationAllowed=True, sourceVerified=True)
+    downgraded = dict(creation,observation=dict(creation["observation"],reasoningEffort="low"))
+    for bad, actor in ((dict(enroll, initialization={}), MAIN),
+                       (dict(enroll, initialization=downgraded), MAIN),
+                       (dict(enroll, kind="subagent"), MAIN), (dict(enroll, projectId="wrong"), MAIN),
+                       (enroll, LINE), (dict(enroll, threadId=MAIN), MAIN)):
+        try:
+            run("role.py", "--enroll", data=bad, actor=actor)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("invalid registration")
+    run("role.py","--enroll",data=enroll)
+    alternate = plan(lines=[dict(low,availableModels=LOWER),dict(line,threadId=NEW)])
+    assert alternate["call"]["arguments"]["threadId"] == NEW
+    assert alternate["call"]["arguments"]["model"] == ASTRA
+    # A previous session's capability is a snapshot. A restriction appearing after
+    # preflight must still block delivery, including read tasks requiring receipt writes.
+    ready = plan(taskId="permissions",access=dict(mode="read",requiredTools=[],requireReturn=True))
+    assert ready["ready"] and not blocked(APP+"send_message_to_thread",ready["call"]["arguments"])
+    logfile = home/"sessions/2026/01/01"/("rollout-test-"+LINE+".jsonl")
+    with logfile.open("a") as stream:
+        stream.write(json.dumps(dict(type="turn_context",payload=dict(
+            turn_id=TURN,model=ASTRA,effort="medium",approval_policy="on-request",
+            sandbox_policy=dict(type="read-only"))))+"\n")
+    assert blocked(APP+"send_message_to_thread",ready["call"]["arguments"])
+    assert not plan(taskId="limited",access=dict(mode="workspace",requiredTools=[]),
+                    lines=[dict(line,writeVerified=True)])["ready"]
+    assert not blocked("Bash",dict(command="fixture"),LINE)
+    assert json.loads(run("role.py",actor=NEW))["role"] == "execution"
+    assert run("role.py","--section","rules").decode().strip() == rules.read_text().strip()
+shared = [REPO/"AGENTS.md",REPO/"README.md",REPO/"codex-dayan/SKILL.md",
+          REPO/"dsh/SKILL.md",REPO/"dsh-anywhere/SKILL.md",REPO/"claude-code/SKILL.md",
+          *list((REPO/"t3-code").glob("*template.md"))]
+for doc in shared:
+    text = doc.read_text()
+    assert "GPT-6.3 Astra medium" in text and "初级和低推理" not in text, doc
+print("PASS: controller scope, Astra floor, retry escalation, guard and local turn verification")

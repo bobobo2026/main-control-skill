@@ -630,6 +630,11 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          "ceo_progress_calc fail-closed degrades to proactive_enabled=false (paused) with explicit warning on corrupted JSON")
 end
 
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_reporting.py")), "Evidence and decision examples")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_controller.py")), "Controller tool scope and model routing")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_routing.py")), "Receipt channels, pending results and native recovery")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_handoff.py")), "Dispatch proof, fast follow-up and correction")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_grant.py")), "Standing consent isolation and revocation")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_codex.py")), "Codex passive upgrades and shared project handoff")
 # 19. Rule consistency, anti-Plan->Execute, one-step auto-bind & RSI module checks
 rule_files = [
@@ -699,7 +704,7 @@ end
   assert(has_core_doctrine, "Core Executive CEO doctrine verified in #{rel}")
 end
 
-# 20d. Background proactive propulsion permanently disabled & ban on propulsion cron creation (T-261217-02)
+# 20d. Background proactive propulsion permanently disabled & ban on propulsion cron creation
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -715,7 +720,7 @@ end
   has_proactive_disabled = txt.include?("后台自主推进") &&
                            (txt.include?("严禁擅自") || txt.include?("严禁")) &&
                            txt.include?("定时任务") &&
-                           (txt.include?("只在老板发消息下达任务") || txt.include?("仅在老板发消息下达任务"))
+                           txt.include?("主控响应用户请求或已授权的委托回执")
   no_active_propulsion = !txt.include?("双轮持续自推进") &&
                          !txt.include?("双轮静默自推进") &&
                          !txt.include?("真·持续静默自推进") &&
@@ -729,7 +734,7 @@ end
 global_tpl_pre = File.read(File.join(REPO_ROOT, "t3-code/GLOBAL_AGENTS.template.md"), encoding: Encoding::UTF_8)
 assert(global_tpl_pre.include?("Background Proactive Propulsion Permanently Disabled") &&
        global_tpl_pre.include?("NEVER auto-create propulsion") &&
-       global_tpl_pre.include?("Operate ONLY when the owner sends a task message") &&
+       global_tpl_pre.include?("Operate only on user requests or authorized task receipts") &&
        !global_tpl_pre.include?("schedule_task cadence management"),
        "Background proactive propulsion disabled & propulsion-cron ban aligned in t3-code/GLOBAL_AGENTS.template.md")
 
@@ -778,8 +783,8 @@ assert(dsh_lines < 120 && !has_micromanage,
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_relay_contract = txt.include?("单棒") && txt.include?("零回调") && txt.include?("[接力回执：relay]")
-  assert(has_relay_contract, "Single-hop zero-callback (terminal) vs explicit [接力回执：relay] contract verified in #{rel}")
+  has_relay_contract = txt.include?("仅内部步骤静默") && txt.include?("验真后主动通知一次") && txt.include?("[接力回执：relay]")
+  assert(has_relay_contract, "Internal silence vs final notification and explicit [接力回执：relay] contract verified in #{rel}")
 end
 [
   "dsh/SKILL.md",
@@ -792,7 +797,7 @@ end
          "Cross-module recent-deliverables.json contract referenced in #{rel}")
 end
 
-# 20f. Act-first autonomous decision rule & strict escalation gate (T-261215-01)
+# 20f. Act-first autonomous decision rule & strict escalation gate
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -825,7 +830,7 @@ end
   assert(has_blocked_handoff, "Blocked escalation & dual-entry direct link verified (zero goal_propulsion) in #{rel}")
 end
 
-# 20h. Default full autonomy (incl. web/browser ops), danger-only escalation & CEO shield (T-261215-04)
+# 20h. Default full autonomy (incl. web/browser ops), danger-only escalation & CEO shield
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -869,7 +874,7 @@ end
   assert(no_blanket_gate, "No residual blanket conservative gate ('不发布、不推送、不碰生产') in #{rel}")
 end
 
-# 20i. CEO Brain (open-eyed real data review, goal/result-oriented) & seamless dual-entry (T-261215-05)
+# 20i. CEO Brain (open-eyed real data review, goal/result-oriented) & seamless dual-entry
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -886,7 +891,7 @@ end
                   txt.include?("以目标为导向") &&
                   txt.include?("以结果为导向") &&
                   txt.include?("t3_thread_read") &&
-                  (txt.include?("只读查阅") || txt.include?("只读审阅") || txt.include?("只读查账本"))
+                  %w[主控只派活 业务首步 验收执行 不递归派单].all? { |term| txt.include?(term) }
   has_dual_entry = (txt.include?("强交互") || txt.include?("强人机交互")) &&
                    txt.include?("税务") &&
                    txt.include?("不当笨拙传话筒") &&
@@ -926,7 +931,7 @@ assert(global_tpl_txt.include?("own brain") &&
   assert(no_blind_router_dogma, "No residual blind-router or rigid no-subthread-read dogma in #{rel}")
 end
 
-# 20j. Anthropic official main-thread orchestration benchmark & universal pattern absorption (T-261215-06)
+# 20j. Anthropic official main-thread orchestration benchmark & universal pattern absorption
 bench_path = File.join(REPO_ROOT, "docs/reports/2026-12-15-anthropic-main-thread-orchestration-benchmark.md")
 assert(File.exist?(bench_path), "Anthropic main-thread orchestration benchmark report exists")
 if File.exist?(bench_path)
@@ -976,7 +981,7 @@ end
   assert(no_vertical_leak, "Zero business-vertical leakage (小红书/抖音/视频号/短视频) in universal doc #{rel}")
 end
 
-# 20k. Dayan 4.0 naming (🧭 <项目名>｜大衍4 + legacy compat), one-page truth-board & Output/Outcome separation (T-261215-07)
+# 20k. Dayan 4.0 naming (🧭 <项目名>｜大衍4 + legacy compat), one-page truth-board & Output/Outcome separation
 [
   "dsh/SKILL.md",
   "dsh/references/executive-ceo-rsi.md",
@@ -1016,7 +1021,7 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
        tpl_ref_txt.include?("已否决雷区与教训"),
        "ceo-ledger-templates.md provides complete 4-box one-page truth-board template")
 
-# 20l. Antigravity read-boundary fix: explicit non-~/.dsh read paths & sandboxed 5-root entity sync verification (T-261216-02)
+# 20l. Antigravity read-boundary fix: explicit non-~/.dsh read paths & sandboxed 5-root entity sync verification
 [
   "dsh/SKILL.md",
   "dsh-anywhere/SKILL.md",
@@ -1025,9 +1030,9 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
   "t3-code/OPENING_PROMPT.template.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_safe_path = txt.include?("/Users/yibo/.gemini/config/skills/dsh-main-control/SKILL.md") &&
-                  txt.include?("/Users/yibo/Projects/main-control-skill/dsh/SKILL.md")
-  no_stale_dsh_read = !txt.include?("/Users/yibo/.dsh/skills/dsh-main-control/SKILL.md")
+  has_safe_path = txt.include?("~/.gemini/config/skills/dsh-main-control/SKILL.md") &&
+                  txt.include?("~/Projects/main-control-skill/dsh/SKILL.md")
+  no_stale_dsh_read = !txt.include?("~/.dsh/skills/dsh-main-control/SKILL.md")
   assert(has_safe_path && no_stale_dsh_read,
          "Safe non-~/.dsh read_file path guidance verified in #{rel}")
 end
@@ -1037,20 +1042,20 @@ end
    dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md
    claude-code/SKILL.md README.md AGENTS.md codex-dayan/SKILL.md].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  terms = %w[任务直达链接 任务号 立即结束主控轮次 不等待 执行会话直聊 普通完成静默 共享文档 触发条件 重大阻塞 获授权的异步事件 去重防循环 不能保证离线通知 派发失败]
+  terms = %w[当轮实际派发 仅征求意见不派 只凭对应投递回执 只凭业务实证 任务直达链接 任务号 立即结束主控轮次 不等待 执行会话直聊 仅内部步骤静默 用户最终目标 责任线 验真后主动通知一次 最小动作 介入后仍通知最终成功 触发条件 重大阻塞 获授权的异步事件 去重防循环 不能保证离线通知 派发失败]
   missing = terms.reject { |term| txt.include?(term) }
-  assert(missing.empty? && !txt.match?(/整项只提醒一次|本轮等待|全部必要步骤结束才汇总|续等原生事件/),
+  assert(missing.empty? && !txt.match?(/普通完成静默|用户明确要汇总时|本轮等待|全部必要步骤结束才汇总|续等原生事件/),
          "Immediate release and conditional handoff in #{rel} (missing=#{missing.join(', ')})")
 end
 adapter = File.read(File.join(REPO_ROOT, "codex-dayan/SKILL.md"))
 assert(%w[`wait_threads` threadId turnId 旧轮 重复 中间态 codex://threads/ 代理代等].all? { |term| adapter.include?(term) } && adapter.include?("禁止 `wait_threads`"),
        "Codex prohibits waiting and retains real links and turn correlation")
 zero_callback_dsh_txt = File.read(File.join(REPO_ROOT, "dsh/SKILL.md"), encoding: Encoding::UTF_8)
-assert(zero_callback_dsh_txt.include?("不得在派发 prompt 里要求或暗示执行容器完工时用 `session_send`") &&
+assert(zero_callback_dsh_txt.include?("不得要求内部步骤完成时用 `session_send`") &&
        zero_callback_dsh_txt.include?("【阻塞上报｜需主控介入】") &&
        zero_callback_dsh_txt.include?("不是普通完成回执") &&
        !zero_callback_dsh_txt.include?("主控见到 `review` 就"),
-       "dsh/SKILL.md forbids completion session_send receipt requests while keeping blocked escalation distinct & on-demand gate")
+       "dsh/SKILL.md forbids internal progress receipts while keeping blocked escalation distinct & on-demand gate")
 zero_callback_board_txt = File.read(File.join(REPO_ROOT, "dsh/references/ceo-task-board.md"), encoding: Encoding::UTF_8)
 assert(zero_callback_board_txt.include?("仅当老板明确要求验收时") &&
        !zero_callback_board_txt.include?("每次执行层宣称完成（设为 `review`）都**立即**跑一次"),
@@ -1149,7 +1154,7 @@ Dir.mktmpdir("mcs-sync-sandbox-") do |fake_home|
 end
 
 # 21. Antigravity <skills> byte-budget ranking check (strictly compact frontmatter descriptions, no cadence/proactive wording)
-path_prefix = "/Users/yibo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
+path_prefix = "/Users/demo/.t3/userdata/providers/antigravity/#{'0' * 64}/config/skills"
 [
   ["dsh-main-control", File.join(REPO_ROOT, "dsh/SKILL.md")],
   ["dsh-main-control-anywhere", File.join(REPO_ROOT, "dsh-anywhere/SKILL.md")]

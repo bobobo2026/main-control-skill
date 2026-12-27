@@ -1,0 +1,493 @@
+"""Run both installed endpoints against an isolated registry, ledger and host transcript."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from uuid import UUID
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def uid(n):
+    return str(UUID(int=n))
+
+
+main, worker, parent, turn, user, consent, next_turn = map(uid, range(1,8))
+model = "gpt-6.3-astra"
+with tempfile.TemporaryDirectory() as tmp:
+    env = dict(os.environ,HOME=tmp)
+    base = Path(tmp)/".codex"
+    folder = base/"skills/codex-dayan"
+    subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",tmp],
+                   cwd=tmp,env=env,check=True,stdout=subprocess.DEVNULL)
+    rules = folder.parent/"dsh-main-control/SKILL.md"
+    rules.parent.mkdir()
+    rules.write_bytes((ROOT/"dsh/SKILL.md").read_bytes())
+    registry = folder/"projects.json"
+    registry.write_text(json.dumps([dict(project="fixture",project_id="p",root=tmp,
+        main=main,threads={worker:"worker"})]))
+    config = base/"dayan-grant.json"
+    grant = dict(version=1,uid=os.getuid(),scope="registered-project-local",
+                 operations=["dispatch","return"],revocations=[],
+                 source=dict(type="userMessage",threadId=main,turnId=consent,userMessageId=user,text="fixture grant"))
+    config.write_text(json.dumps(grant))
+    config.chmod(0o600)
+    (base/"models_cache.json").write_text(json.dumps(dict(models=[dict(slug=model,visibility="list",
+        input_modalities=["text"],supported_reasoning_levels=[dict(effort="medium")])])))
+    line = dict(threadId=worker,kind="persistent",supportsSelection=True,canExecute=True,status=dict(type="idle"),canWriteReceipts=True)
+    profile = dict(complexity=0,risk=0,uncertainty=0,expertise=0,failureCost=0,failures=0,
+                   mixed=False,modalities=["text"])
+    order = dict(projectId="p",mainTurn=parent,userMessageId=user,authorizationKind="standing",
+                 access=dict(mode="read",requiredTools=[]), taskProfile=profile,goal="fixture",scope="local",evidence="proof",lines=[line],
+                 dispatchAllowed=True,dispatchHostAllowed=True,sourceVerified=True,canRecord=True,
+                 revoked=False,explicitPermission=True,noNotify=False,otherChannel=False)
+
+    def call(name,data=None,actor=main,*flags):
+        return json.loads(subprocess.check_output(["python3",str(folder/(name+".py")),*flags],
+            input=json.dumps(data).encode(),cwd=tmp,env=dict(env,CODEX_THREAD_ID=actor)))
+
+    def plan(task, **kw):
+        return call("dispatch",dict(order,taskId=task,**kw))
+
+    def record(route,actual=turn,**kw):
+        data = dict(action="record",route=route,receipt=dict(threadId=worker,turnId=actual),isError=False)
+        return call("handoff",dict(data,**kw))
+
+    def proof(route,actual=turn):
+        return call("handoff",dict(action="proof",route=route,sourceTurn=actual),worker)
+
+    def lookup(task,**kw):
+        return call("handoff",dict(action="lookup",projectId="p",taskId=task,**kw))
+
+    def notify(route,actual=turn,**kw):
+        payload = dict(route,route=route,sourceTurn=actual,event="summary",trigger="summary",owner=worker,
+            latestMainTurn=route["mainTurn"],sourceKind="dispatch",sourceVerified=True,
+            mainStatus="idle",turnStatus="completed",explicitPermission=True,matched=True,
+            canSend=True,hostAllowed=True,soleChannel=True,goalMet=True,allVerified=True,
+            needsUser=False,finalAnswer=True,revoked=False,alreadyReported=False,noNotify=False,
+            brief="fixture verified")
+        return call("receipt",dict(payload,**kw),worker)
+
+    def pending():
+        return call("role",None,main,"--pending")["pendingReceipts"]
+
+    def reported(row):
+        return call("handoff",dict(row,action="reported",confirmed=True))["reported"]
+
+    def append(thread,kind,**data):
+        directory = base/"sessions/2026/01/01"
+        directory.mkdir(parents=True,exist_ok=True)
+        path = directory/("rollout-test-"+thread+".jsonl")
+        if not path.exists():
+            path.write_text(json.dumps(dict(type="session_meta",payload=dict(id=thread)))+"\n")
+        with path.open("a") as file:
+            file.write(json.dumps(dict(type=kind,payload=data))+"\n")
+
+    def item(thread,actual,**fields):
+        append(thread,"event_msg",type="item_completed",thread_id=thread,turn_id=actual,item=fields)
+
+    def start(actual,origin):
+        append(worker,"event_msg",type="task_started",turn_id=actual,turn_attribution=dict(
+            turn_id=actual,parent_turn_id=origin,turn_trigger="app_tool_send_message"))
+        append(worker,"turn_context",turn_id=actual,model=model,effort="medium")
+
+    def delegate(packet,actual,source=main):
+        prompt = packet["prompt"]
+        xml = f"<codex_delegation>\n  <source_thread_id>{source}</source_thread_id>\n  <input>{prompt}</input>\n</codex_delegation>"
+        item(worker,actual,type="FunctionCallOutput",kind="delegation",namespace="codex_app",
+             name="send_message_to_thread",output=xml)
+
+    def host_sent(packet,actual):
+        receipt = dict(threadId=worker,turnId=actual)
+        item(main,packet["route"]["mainTurn"],type="McpToolCall",server="codex_app",tool="send_message_to_thread",
+             arguments=packet["call"]["arguments"],status="completed",
+             result=dict(isError=False,content=[dict(type="text",text=json.dumps(receipt))]))
+
+    # Explicitly unavailable stays record. It still needs an immutable, queryable assignment.
+    silent = plan("silent",lines=[dict(line,canSend=False,hostAllowed=False)])
+    r = silent["route"]
+    assert r["channel"]=="record" and r["userMessageId"]==""
+    assert not lookup("silent")["found"]
+    assert record(r,receipt={})["reason"]=="missing_receipt"
+    assert record(r)["recorded"] and lookup("silent")["sourceTurn"]==turn
+    assert not record(dict(r,userMessageId=user))["recorded"]
+    assert not notify(dict(r,userMessageId=user))["reserved"]
+    assert not notify(dict(r,userMessageId=user,channel="conditional"))["reserved"]
+    assert not plan("silent",mainTurn=next_turn,continueFrom=r)["ready"]
+    for n,option in enumerate([dict(canSend=False),dict(hostAllowed=False),dict(returnDenied=True)]):
+        assert plan("deny"+str(n),lines=[dict(line,**option)])["route"]["channel"]=="record"
+    for n,option in enumerate([dict(noNotify=True),dict(explicitPermission=False),dict(otherChannel=True)]):
+        assert plan("none"+str(n),**option)["route"]["channel"]=="record"
+    assert not plan("unverified",sourceVerified=False)["ready"]
+
+    # Never sent before. The worker must prove the typed native delegation AND the user's standing grant.
+    fresh = plan("first",lines=[dict(line,canSend="unknown",hostAllowed=None)])
+    route = fresh["route"]
+    assert route["channel"]=="conditional" and route["userMessageId"]==user
+    start(turn,parent)
+    assert record(route)["recorded"] and not proof(route)["verified"]
+    delegate(fresh,turn,uid(99))
+    assert not proof(route)["verified"]
+    delegate(fresh,turn)
+    assert proof(route)["verified"] and not notify(route)["reserved"]
+    item(main,consent,type="UserMessage",id=user,content=[dict(type="text",text="fixture grant")])
+    for bad in (dict(canSend=False),dict(hostAllowed=False),dict(revoked=True),
+                dict(noNotify=True),dict(sourceVerified=False),dict(denied=True),dict(projectId="q")):
+        assert not notify(route,**bad)["reserved"]
+    first = notify(route)
+    assert first["reserved"] and not notify(route)["reserved"]
+    ack = dict(action="submitted",route=route,key=first["key"],sourceTurn=turn,isError=False,
+               receipt=dict(threadId=main,turnId=uid(90)))
+    assert call("receipt",ack,worker)["submitted"]
+    sent, = pending()
+    assert sent["state"]=="submitted" and sent["targetTurn"]==uid(90)
+    assert reported(sent) and not pending()
+
+    # Shared execution turn: an unlabelled final answer cannot be attributed to either job.
+    append(worker,"event_msg",type="task_complete",turn_id=turn,last_agent_message="combined result")
+    assert "finalExcerpt" not in lookup("silent",gap=True)
+    assert "finalExcerpt" not in lookup("first",gap=True)
+
+    # Busy before main release. A new commission can reuse the same human-facing task ID.
+    again = plan("first",mainTurn=next_turn)
+    route2 = again["route"]
+    assert route2["requestId"] != route["requestId"]
+    start(next_turn,next_turn)
+    delegate(again,next_turn)
+    assert proof(route2,next_turn)["evidence"]=="native"
+    assert lookup("first",mainTurn=parent)["sourceTurn"]==turn
+    assert not record(route2,turn)["recorded"] and record(route2,next_turn)["recorded"]
+    busy = dict(mainStatus="active",turnStatus="inProgress",finalAnswer=False)
+    problem = dict(event="blocker",trigger="blocker",eventId="gate",brief="fixture blocked")
+    assert notify(route2,next_turn,**busy,**problem)["pending"]
+    assert not notify(route2,next_turn,**problem)["reserved"]
+    blocked, = pending()
+    assert blocked["event"]=="blocker" and reported(blocked)
+    assert notify(route2,next_turn,**busy)["pending"]
+    append(worker,"event_msg",type="task_complete",turn_id=next_turn,last_agent_message="fixture verified")
+    for n in range(30,35):
+        start(uid(n),uid(n))
+    assert lookup("first",mainTurn=next_turn,gap=True)["finalExcerpt"]=="fixture verified"
+    waiting, = call("role")["pendingReceipts"]
+    assert waiting["state"]=="pending" and waiting["sourceTurn"]==next_turn
+    assert waiting["brief"]=="fixture verified" and not waiting["targetTurn"]
+    assert reported(waiting) and not pending()
+    assert lookup("first",mainTurn=next_turn)["found"]
+
+    # 09:00 two unsuccessful attempts, controller busy 09:01:00–09:02:00,
+    # worker delivers 09:03:30. Synthetic busy-to-idle sequence.
+    def active_controller(n, at):
+        append(main,"event_msg",type="task_started",turn_id=uid(n),started_at=at)
+    def finish_controller(n, at):
+        append(main,"event_msg",type="task_complete",turn_id=uid(n),completed_at=at,
+               last_agent_message="fixture controller result")
+    def deposit(n, **event):
+        active_controller(n, "09:01:00")
+        order = plan("busy-"+str(n),mainTurn=uid(n))
+        start(uid(n+1),uid(n))
+        delegate(order,uid(n+1))
+        current = order["route"]
+        assert record(current,uid(n+1))["recorded"]
+        result = notify(current,uid(n+1),**busy,**event)
+        assert result["pending"] and not result["reserved"]
+        return current,dict(event,key=result["key"],action="deliver",deliveryReady=True)
+    outage = dict(problem,eventId="connect",brief="09:00 simulated timeout twice")
+    outage_route, promoted = deposit(101,**outage)
+    # Stale idle assertion, lost key, mismatching latest turn or permission cannot send.
+    assert not notify(outage_route,uid(102),**promoted)["reserved"]
+    assert not notify(outage_route,uid(102),**busy,**promoted)["reserved"]
+    finish_controller(101, "09:02:00")
+    for bad in (dict(key="wrong"),dict(brief="unrelated"),dict(noNotify=True),dict(revoked=True),
+                dict(continuityVerified=True,latestCompleted=True,stillAssigned=True,latestMainTurn=uid(99)),
+                dict(hostAllowed=False),dict(deliveryReady=False),dict(alreadyReported=True)):
+        assert not notify(outage_route,uid(102),**dict(promoted,**bad))["reserved"]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        deliveries = list(pool.map(lambda _: notify(outage_route,uid(102),**promoted), range(2)))
+    assert sum(d["reserved"] for d in deliveries)==1
+    entry, = pending()
+    assert entry["state"]=="reserved" and entry["brief"]==outage["brief"]
+    assert reported(entry) and not notify(outage_route,uid(102),**promoted)["reserved"]
+    append(worker,"event_msg",type="task_complete",turn_id=uid(102),completed_at="09:03:30",
+           last_agent_message="fixture only")
+    # Completed while busy: only the current controller can collect. Reading isn't acknowledgement.
+    closing, deposited = deposit(103)
+    assert "pendingReceiptsError" in call("role",None,main,"--close",uid(101))
+    collected, = call("role",None,main,"--close",uid(103))["pendingReceipts"]
+    assert collected["state"]=="presenting" and collected["targetTurn"]==uid(103)
+    finish_controller(103,"09:02:00")
+    assert not notify(closing,uid(104),**deposited)["reserved"]
+    assert pending()==[collected] and reported(collected) and not pending()
+    # No delivery event: stay passive after the worker ends. Later real controller
+    # usage can recover the result; a fabricated delivery or stale closure cannot.
+    abandoned, deferred = deposit(105)
+    append(worker,"event_msg",type="task_complete",turn_id=uid(106),last_agent_message="fixture")
+    finish_controller(105,"09:02:00")
+    assert not notify(abandoned,uid(106),**deferred)["reserved"]
+    active_controller(107,"09:05:00")
+    assert "pendingReceiptsError" in call("role",None,main,"--close",uid(105))
+    old_entry, = call("role",None,main,"--close",uid(107))["pendingReceipts"]
+    assert old_entry["sourceTurn"]==uid(106) and reported(old_entry)
+    finish_controller(107,"09:05:10")
+    # A busy follow-up after the original dispatch is covered only with continuity evidence.
+    later, follow = deposit(109)
+    finish_controller(109,"09:02:00")
+    active_controller(111,"09:03:10")
+    assert not notify(later,uid(110),**follow)["reserved"]
+    finish_controller(111,"09:03:20")
+    assert not notify(later,uid(110),**follow,latestMainTurn=uid(111))["reserved"]
+    assert notify(later,uid(110),**follow,latestMainTurn=uid(111),stillAssigned=True,
+                  continuityVerified=True,latestCompleted=True)["reserved"]
+    assert reported(pending()[0])
+
+    # Legacy record has no preflight. Do not grant it a new return path.
+    old = dict(projectId="p",main=main,mainTurn=uid(40),source=worker,taskId="old",
+               authorizationKind="standing",channel="record",userMessageId="")
+    old_prompt = "大衍路由 "+json.dumps(old)+"\n目标 fixture\n仅留可接续记录，不跨会话发信。"
+    args = dict(model=model,thinking="medium",threadId=worker,prompt=old_prompt)
+    packet = dict(route=old,prompt=old_prompt,call=dict(tool="send_message_to_thread",arguments=args))
+    host_sent(packet,uid(41))
+    assert not lookup("old")["found"]
+    start(uid(41),uid(40))
+    delegate(packet,uid(41))
+    append(worker,"event_msg",type="task_complete",turn_id=uid(41),last_agent_message="legacy result")
+    found = lookup("old",gap=True)
+    assert found["locateOnly"] and not found["recorded"] and found["finalExcerpt"]=="legacy result"
+    assert not record(old,uid(41))["recorded"] and not notify(old,uid(41))["reserved"]
+    check = dict(call=packet["call"],receipt=dict(threadId=worker,turnId=uid(41)),
+                 observation=dict(source="turn",projectId="p",threadId=worker,turnId=uid(41),
+                                  model=model,reasoningEffort="medium"))
+    assert call("dispatch",check,main,"--verify")["status"]=="matched"
+    changed = dict(check,call=dict(packet["call"],arguments=dict(args,thinking="high")))
+    assert call("dispatch",changed,main,"--verify")["status"]=="unverified"
+    assert call("dispatch",dict(check,observation={}),main,"--verify")["status"]=="unverified"
+
+    # A continuation and a different assignment with the same number must not collide.
+    continuation = plan("first",mainTurn=uid(20),continueFrom=route)
+    assert continuation["route"]["requestId"] == route["requestId"]
+    forged = dict(route,requestId=route2["requestId"])
+    assert not plan("first",mainTurn=uid(22),continueFrom=forged)["ready"]
+    start(uid(21),uid(20))
+    delegate(continuation,uid(21))
+    assert record(continuation["route"],uid(21))["recorded"]
+    assert not notify(continuation["route"],uid(21))["reserved"]
+
+    # Lost response after transport: never send twice, retain enough evidence for the next controller turn.
+    known = dict(line,canSend=True,hostAllowed=True)
+    lost = plan("lost",mainTurn=uid(65),lines=[known])
+    start(uid(66),uid(65))
+    delegate(lost,uid(66))
+    current = lost["route"]
+    assert record(current,uid(66))["recorded"]
+    reservation = notify(current,uid(66))
+    assert reservation["reserved"]
+    missing = dict(action="submitted",route=current,key=reservation["key"],
+                   sourceTurn=uid(66),isError=True,receipt={})
+    assert call("receipt",missing,worker)["state"] == "uncertain"
+    assert not notify(current,uid(66))["reserved"]
+    unresolved, = pending()
+    assert unresolved["state"]=="uncertain" and not unresolved["targetTurn"]
+    assert reported(unresolved) and not pending()
+
+    # Legacy explicit order without route model. Both typed endpoints AND actual turn metadata required.
+    legacy = dict(old,channel="explicit",taskId="legacy",mainTurn=uid(71),userMessageId=user,handoff="a"*64)
+    ending = "依 execution_guide 核实许可并去重，整项验真 summary，需本人介入、实质无法核实或须纠错立即 blocker，仅用 send_message_to_thread 单次回原主控。"
+    prompt = "大衍路由 "+json.dumps(legacy)+"\n目标 fixture\n"+ending
+    outbound = dict(route=legacy,prompt=prompt,call=dict(tool="send_message_to_thread",
+                    arguments=dict(args,prompt=prompt)))
+    host_sent(outbound,uid(72))
+    start(uid(72),uid(71))
+    delegate(outbound,uid(72))
+    sample = dict(check,call=outbound["call"],receipt=dict(check["receipt"],turnId=uid(72)),
+                  observation=dict(check["observation"],turnId=uid(72)))
+    assert call("dispatch",sample,main,"--verify")["evidence"]=="legacy_native"
+    append(worker,"turn_context",turn_id=uid(72),model=model,effort="high")
+    assert call("dispatch",sample,main,"--verify")["status"]=="unverified"
+
+    # An unfinished preflight cannot fall back to an older, unrelated legacy order with the same ID.
+    recent = plan("old",mainTurn=uid(80))
+    assert recent["ready"] and not lookup("old")["found"]
+    assert lookup("old",mainTurn=uid(40))["locateOnly"]
+
+    # A signed assignment is not a write grant. Replay the 09 race with the original
+    # conditional envelope, then a restricted execution turn and a non-writable directory.
+    constrained = plan("approval",mainTurn=uid(81))
+    cr = constrained["route"]
+    assert cr["channel"] == "conditional"
+    start(uid(82),uid(81))
+    append(worker,"turn_context",turn_id=uid(82),model=model,effort="medium",
+           approval_policy="on-request",sandbox_policy={"type":"read-only"})
+    delegate(constrained,uid(82))
+    ledger = base/"dayan-handoffs"
+    def check_without_write(expected):
+        before = {p:p.read_bytes() for p in ledger.iterdir()}
+        ledger.chmod(0o500)
+        try:
+            for file in before:
+                file.chmod(0o400)
+            check = proof(cr,uid(82))
+            assert check["verified"] and check["evidence"] == expected
+            verification = call("handoff",dict(action="verifyTurn",route=cr,sourceTurn=uid(82)),worker)
+            assert verification["status"] == "matched" and not verification["accessMatched"]
+            gate = notify(cr,uid(82))
+            assert not gate["reserved"] and gate["reason"]=="receipt_read_only"
+            assert {p:p.read_bytes() for p in ledger.iterdir()} == before and not pending()
+        finally:
+            ledger.chmod(0o700)
+            for file in before:
+                file.chmod(0o600)
+    check_without_write("native")
+    result = record(cr,uid(82))
+    assert result["recorded"] and result["notice"] and result["permissions"]["sandbox"]=="read-only"
+    check_without_write("receipt")
+
+    # Do not reinterpret unknown return capability, or use the controller's global defaults.
+    read = plan("noreturn",lines=[dict(line,canSend=True,hostAllowed=True,canWriteReceipts=True)])
+    assert read["route"]["channel"]=="record" and read["notice"]
+    assert read["observed"]["approval"]=="on-request"
+    assert not plan("required",access=dict(order["access"],requireReturn=True))["ready"]
+    assert not plan("write",access=dict(mode="workspace",requiredTools=[]),
+                    lines=[dict(line,writeVerified=True)])["ready"]
+    assert not plan("unverified",access=None)["ready"]
+    busy_status = dict(type="active",activeFlags=["waitingOnApproval"])
+    suspended = dict(line,status=busy_status,activeTaskId="approval")
+    refused = plan("approval",lines=[suspended],mainTurn=uid(89))
+    assert not refused["ready"] and refused["activeThread"]==worker and "call" not in refused
+    assert not plan("unknown-state",lines=[dict(line,status=None)])["ready"]
+    for tool in ("iab.createBrowserTab","iab.listTabs"):
+        spec = dict(mode="read",requiredTools=[tool])
+        for state in ("unknown","denied","requiresApproval"):
+            blocked = plan("browser",access=spec,lines=[dict(line,tools={tool:state})])
+            assert not blocked["ready"] and "call" not in blocked
+    search = plan("public",access=dict(mode="read",requiredTools=["search"]),
+                  lines=[dict(line,tools={"search":"allowed","iab.listTabs":"denied"})])
+    assert search["ready"] and search["route"]["access"]["requiredTools"]==["search"]
+    assert "iab.listTabs" not in search["prompt"] and "非必需" in search["prompt"]
+
+    # Fallback is an already authorized line, never a way to resume a live suspended request.
+    alternate = uid(83)
+    projects = json.loads(registry.read_text())
+    projects[0]["threads"][alternate]="alternate"
+    registry.write_text(json.dumps(projects))
+    append(alternate,"turn_context",turn_id=uid(84),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
+    good = dict(line,threadId=alternate,writeVerified=True,canSend=True,hostAllowed=True)
+    preferred = plan("switch",access=dict(mode="external",requiredTools=[],requireReturn=True),
+                     lines=[dict(line,writeVerified=True),good])
+    assert preferred["route"]["source"]==alternate and preferred["route"]["channel"]=="explicit"
+    assert preferred["excluded"][0]["threadId"]==worker
+    assert not plan("approval",lines=[good,suspended])["ready"]
+    assert not plan("approval",lines=[good,dict(suspended,canExecute=False)])["ready"]
+    # The user's multi-project session hit notLoaded for *all* imported lines.
+    # Keep diagnostics distinct from authorization, including with no capable lines.
+    migrated = dict(hostAllowed=True,creationConditionsMet=True,createAllowed=True,
+                    supportsSelection=True,localProjectIds=[])
+    cold = dict(line,canExecute=False,status=dict(type="notLoaded"))
+    cold2 = dict(cold,threadId=alternate)
+    for candidates in ([cold,cold2], [cold2,cold]):
+        frozen = plan("cold",lines=candidates,create=migrated)
+        assert not frozen["ready"] and not any(k in frozen for k in ("call","prompt","route"))
+        assert frozen["recovery"] == dict(action="check_existing_session",counts={"not_loaded":2},
+            projectMissing=True,grantsPermission=False,continueIndependent=True,uncheckedCount=0)
+        assert "未加载" in frozen["reason"] and "Astra" not in frozen["reason"]
+    assert plan("only_one",lines=[cold])["recovery"]["uncheckedCount"] == 1
+    assert plan("empty",lines=[])["recovery"]["action"] == "check_registered_candidates"
+    assert plan("empty",lines=[])["recovery"]["uncheckedCount"] == 2
+    assert plan("duplicate",lines=[good,dict(good,status=busy_status)])["ready"] is False
+    assert plan("wrong-kind",lines=[dict(cold,kind="temporary")])["recovery"]["counts"] == {}
+    assert plan("bad-id",lines=[dict(cold,threadId=uid(214))])["recovery"]["counts"] == {}
+    for st, code in [(dict(type="active"),"in_use"),(busy_status,"waiting_approval"),
+                     (None,"unknown_status"), (dict(type="idle"),"execution_unverified")]:
+        finding = plan("status",lines=[dict(cold,status=st)])
+        assert finding["recovery"]["counts"] == {code:1} and "call" not in finding
+    assert plan("declined",lines=[dict(cold,denied=True)])["recovery"]["counts"] == {"denied":1}
+    assert plan("model",lines=[dict(good,supportsSelection=False)])["recovery"]["counts"] == {"model_unavailable":1}
+    assert plan("limited",lines=[line],access=dict(mode="workspace",requiredTools=[]))["recovery"]["counts"] == {"write_unverified":1}
+    assert plan("limited",lines=[line],access=dict(mode="read",requiredTools=[],requireReturn=True))["recovery"]["counts"] == {"return_unverified":1}
+    assert plan("missing-tool",lines=[good],access=dict(mode="read",requiredTools=["absent"]))["recovery"]["counts"] == {"tool_unavailable":1}
+    for catalog in ["p",{},None,[{}],[""]]:
+        assert "call" not in plan("malformed",lines=[],create=dict(migrated,localProjectIds=catalog))
+    # The standing fixture above permits dispatch/return only. A matching
+    # catalog cannot supply the separate right to create a thread.
+    assert "call" not in plan("no-create",lines=[cold],create=dict(migrated,localProjectIds=["p"]))
+    one_off = dict(authorizationKind="userMessage",userMessageId=uid(207))
+    init = plan("can-init",lines=[cold],create=dict(migrated,localProjectIds=["p"]),**one_off)
+    assert init.get("initializationOnly") and init["call"]["tool"]=="create_thread", init
+    assert "call" not in plan("cannot-init",lines=[cold],create=dict(migrated,localProjectIds=["q"]),**one_off)
+    assert "call" not in plan("empty-catalog",lines=[cold],create=migrated,**one_off)
+    for candidates in ([good,suspended],[suspended,good]):
+        untouched = plan("approval",lines=candidates,create=migrated)
+        assert "call" not in untouched and untouched["recovery"]["action"]=="keep_owner"
+        assert untouched["recovery"]["grantsPermission"] is False
+        independent = plan("other-work",lines=candidates,create=migrated)
+        assert independent["ready"] and independent["route"]["source"]==alternate
+    chosen = plan("warm",lines=[cold,good],create=migrated)
+    assert chosen["ready"] and chosen["route"]["source"]==alternate
+    assert chosen["excluded"][0]["code"]=="not_loaded"
+    assert "call" not in plan("no-grant",lines=[good],dispatchAllowed=False)
+    assert "call" not in plan("revoked",lines=[good],revoked=True)
+    assert not plan("required-tool",access=dict(mode="read",requiredTools=["iab.listTabs"]),
+                    lines=[good])["ready"]
+    append(alternate,"turn_context",turn_id=uid(85),model=model,effort="medium",
+           approval_policy="on-request",sandbox_policy={"type":"workspace-write"})
+    limited = dict(good,canWriteReceipts=False)
+    assert not plan("outside",access=dict(mode="external",requiredTools=[]),lines=[limited])["ready"]
+    assert plan("in-project",access=dict(mode="workspace",requiredTools=[]),
+                lines=[limited])["route"]["channel"]=="record"
+    assert not plan("needs-receipt",access=dict(order["access"],requireReturn=True),
+                    lines=[limited])["ready"]
+    append(worker,"turn_context",turn_id=uid(86),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
+
+    # Local-browser permission belongs to the specific user commission, not the tool
+    # or the coordinator's dispatch grant. Only fixture user events; no browser.
+    browser_access = dict(mode="read",requiredTools=["local_browser"],requireReturn=True)
+    web_line = dict(line,tools={"local_browser":"allowed"})
+    source = dict(threadId=main,turnId=uid(120),userMessageId=uid(121))
+    permission = dict(access=browser_access,lines=[web_line],mainTurn=uid(120),
+                      browserSource=source,browserDenied=False,browserScopeVerified=True)
+    item(main,uid(120),type="UserMessage",id=uid(121),content=[dict(type="text",text="全部授权，自主调度")])
+    assert not plan("browser-access",**permission)["ready"]
+    source = dict(threadId=main,turnId=uid(122),userMessageId=uid(123))
+    permission.update(browserSource=source,mainTurn=uid(122))
+    item(main,uid(122),type="UserMessage",id=uid(123),content=[dict(type="text",
+         text="我允许本次任务使用本机已登录浏览器核查。")])
+    for bad in (dict(browserSource=dict(source,threadId=worker)),dict(browserDenied=True),
+                dict(browserScopeVerified=False),dict(mainTurn=uid(129)),dict(lines=[line])):
+        assert not plan("browser-access",**dict(permission,**bad))["ready"]
+    authorized = plan("browser-access",**permission)
+    assert authorized["ready"] and authorized["route"]["access"]["browserSource"] == source
+    assert "AI 专窗" in authorized["prompt"] and record(authorized["route"],uid(124))["recorded"]
+    retry = dict(permission,mainTurn=uid(125),continueFrom=authorized["route"])
+    del retry["browserSource"]
+    second = plan("browser-access",**retry)
+    assert second["route"]["access"]["browserSource"] == source
+    assert second["route"]["requestId"]==authorized["route"]["requestId"]
+    assert not plan("unrelated-task",**retry)["ready"]
+    item(main,uid(126),type="UserMessage",id=uid(127),content=[dict(type="text",
+         text="现在不要使用本地浏览器。")])
+    assert not plan("browser-access",**dict(retry,mainTurn=uid(128)))["ready"]
+    assert "本单不使用本机浏览器" in plan("ordinary")["prompt"]
+
+    # A later task attached to an existing worker turn needs sender evidence for that specific parent.
+    start(uid(51),uid(50))
+    extra = plan("extra",mainTurn=uid(52))
+    delegate(extra,uid(51))
+    assert record(extra["route"],uid(51))["recorded"]
+    assert not proof(extra["route"],uid(51))["verified"]
+    host_sent(extra,uid(51))
+    assert proof(extra["route"],uid(51))["verified"]
+    result = notify(extra["route"],uid(51),mainStatus="unavailable")
+    assert result["pending"] and not result["reserved"]
+    grant["revocations"].append(dict(projectId="p",operations=["return"]))
+    config.write_text(json.dumps(grant))
+    assert not pending() and not notify(extra["route"],uid(51))["reserved"]
+    assert plan("revoked")["route"]["channel"]=="record"
+
+    # Real filesystem failure in an isolated HOME. Never confuse it with missing authorization.
+    ledger = base/"dayan-handoffs"
+    ledger.rename(base/"saved-ledger")
+    ledger.write_text("not a directory")
+    assert record(r)["reason"]=="storage_error"
+print("PASS: record indexing, conditional native proof, old lookup, scoped outbox and passive delivery")

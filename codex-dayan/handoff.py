@@ -1,0 +1,611 @@
+"""Local dispatch evidence. No transport, business payloads, or grants."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import sqlite3
+import sys
+from uuid import UUID
+
+HOME = Path.home() / ".codex"
+ACCESS = runpy.run_path(str(Path(__file__).with_name("access.py")))
+POLICY = runpy.run_path(str(Path(__file__).with_name("model_policy.py")))
+ROLE = runpy.run_path(str(Path(__file__).with_name("role.py")))
+NOTICE = "签收尚未核实，请按原单查证，勿重复投递。"
+RECORD = "仅留可接续记录，不跨会话发信。"
+CONDITIONAL = ("反向能力待执行端核实。仅本项目本轮原生派单、用户原始许可、当前授权及宿主工具均核实通过，"
+               "才按 execution_guide 单次 send_message_to_thread 回原主控。否则不发。")
+LEGACY_RETURN = ("依 execution_guide 核实许可并去重，整项验真 summary、需本人立即 blocker，"
+          "仅用 send_message_to_thread 单次回原主控。")
+RETURN = ("依 execution_guide 核实许可并去重，整项验真 summary，需本人介入、实质无法核实或须纠错立即 blocker，"
+          "仅用 send_message_to_thread 单次回原主控。")
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def canonical(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+def request_id(route):
+    return route.get("requestId") or sha(canonical(
+        [route[k] for k in ("projectId", "main", "mainTurn", "taskId")]))
+
+
+def instruction(route):
+    if route["channel"] == "record":
+        return RECORD
+    if route["channel"] == "conditional":
+        return CONDITIONAL
+    return RETURN if "handoff" in route else LEGACY_RETURN
+
+
+def parse_prompt(prompt):
+    first = prompt.partition("\n")[0]
+    if not first.startswith("大衍路由 ") or prompt.count("大衍路由 ") != 1:
+        raise ValueError("invalid routing header")
+    return json.loads(first.removeprefix("大衍路由 "))
+
+
+def uuid(value):
+    return isinstance(value, str) and str(UUID(value)) == value
+
+
+def project_for(pid, worker=False):
+    actor = os.environ["CODEX_THREAD_ID"]
+    rows = json.loads(ROLE["REGISTRY"].read_text())
+    project, = [p for p in rows if p["main"] == actor or actor in p["threads"]]
+    if (not uuid(actor) or (actor == project["main"]) == worker
+            or pid != project["project_id"]
+            or Path(project["root"]).resolve() != ROLE["project_root"](Path.cwd())):
+        raise ValueError("role or project mismatch")
+    return project
+
+
+def validate(route, worker=False):
+    project = project_for(route["projectId"], worker)
+    main, source = route["main"], route["source"]
+    rows = json.loads(ROLE["REGISTRY"].read_text())
+    if (main != project["main"] or source == main or source not in project["threads"]
+            or (worker and source != os.environ["CODEX_THREAD_ID"])
+            or any(sum(t == p["main"] or t in p["threads"] for p in rows) != 1 for t in (main, source))
+            or not all(uuid(route[k]) for k in ("main", "source", "mainTurn"))
+            or not re.fullmatch(r"[\w.-]+", route["taskId"])
+            or route["channel"] not in ("explicit", "conditional", "record")
+            or not re.fullmatch("[a-f0-9]{64}", request_id(route))
+            or (route["channel"] == "conditional" and (route.get("authorizationKind") != "standing"
+                                                        or not route.get("handoff") or not route.get("requestId")))
+            or not (route["channel"] == "record" and route["userMessageId"] == ""
+                    or uuid(route["userMessageId"]))):
+        raise ValueError("invalid assignment")
+    return project
+
+
+def ledger_path(project, create=False):
+    base = HOME / "dayan-handoffs"
+    if create:
+        base.mkdir(mode=0o700, exist_ok=True)
+    elif not base.exists():
+        return None
+    if base.is_symlink() or base.stat().st_uid != os.getuid() or base.stat().st_mode & 0o077:
+        raise ValueError("unsafe ledger directory")
+    path = base / (sha(canonical([project["project_id"], project["main"]])) + ".sqlite")
+    if create:
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600))
+    elif not path.exists():
+        return None
+    st = path.stat()
+    if path.is_symlink() or not path.is_file() or st.st_uid != os.getuid() or st.st_mode & 0o077 or st.st_nlink != 1:
+        raise ValueError("unsafe ledger")
+    return path
+
+
+@contextmanager
+def read_ledger(project):
+    """No creation, migration, write lock or journal side effects on the proof path."""
+    path = ledger_path(project)
+    if not path:
+        yield None
+        return
+    db = sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=0.5)
+    try:
+        db.execute("PRAGMA query_only=ON")
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def ledger(project):
+    db = sqlite3.connect(ledger_path(project, create=True), timeout=0.5)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS assignments(
+                task TEXT, parent TEXT, worker TEXT, route TEXT UNIQUE, prompt_hash TEXT,
+                turn TEXT, recorded INTEGER DEFAULT 0, UNIQUE(task,parent,worker))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS reports(
+                task TEXT, event TEXT, token TEXT, UNIQUE(task,event,token))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS model_plans(
+                call_hash TEXT PRIMARY KEY, task TEXT, parent TEXT, thinking TEXT,
+                failures INTEGER, modes TEXT)""")
+            db.execute("CREATE INDEX IF NOT EXISTS model_task ON model_plans(task)")
+            db.execute("""CREATE TABLE IF NOT EXISTS notifications(
+                request TEXT, event TEXT, token TEXT, route TEXT, turn TEXT,
+                state TEXT, brief TEXT, receipt_key TEXT, target_turn TEXT, correction INTEGER,
+                PRIMARY KEY(request,event,token))""")
+            yield db
+    finally:
+        db.close()
+
+
+def prior_efforts(db, task):
+    return db.execute("SELECT thinking, failures FROM model_plans WHERE task=?", (task,)).fetchall()
+
+
+def remember_plan(project, data, call, route=None):
+    """Commit the exact tool arguments as a digest, never the business prompt."""
+    profile = data["taskProfile"]
+    task = data["taskId"]
+    thinking = call["arguments"]["thinking"]
+    with ledger(project) as db:
+        # Recheck under the writer lock in case another planner raised the floor.
+        if POLICY["EFFORT"].index(thinking) < POLICY["minimum"](profile, prior_efforts(db, task)):
+            raise ValueError("同单推理档位已上调，需重新核验")
+        if route:
+            save_assignment(db, route, call["arguments"]["prompt"])
+        db.execute("INSERT OR IGNORE INTO model_plans VALUES(?,?,?,?,?,?)",
+                   (sha(canonical(call)), task, data["mainTurn"], thinking,
+                    profile["failures"], canonical(profile["modalities"])))
+
+
+def matches_plan(project, call, parent=None, before_send=False):
+    """Both tools and both return channels require a real preflight."""
+    args = call["arguments"]
+    if not POLICY["compliant"](args.get("model"), args.get("thinking")):
+        return False
+    with ledger(project) as db:
+        row = db.execute("SELECT parent,modes,task FROM model_plans WHERE call_hash=?",
+                         (sha(canonical(call)),)).fetchone()
+        if not row or (parent and row[0] != parent):
+            return False
+        if before_send:
+            if args["thinking"] not in POLICY["supported"](json.loads(row[1])):
+                return False
+            rank = POLICY["EFFORT"].index(args["thinking"])
+            if any(POLICY["EFFORT"].index(level) > rank for level, _ in prior_efforts(db, row[2])):
+                return False
+    return True
+
+
+def save_assignment(db, route, prompt):
+    values = (route["taskId"], route["mainTurn"], route["source"])
+    db.execute("INSERT OR IGNORE INTO assignments(task,parent,worker,route,prompt_hash) VALUES(?,?,?,?,?)",
+               (*values, canonical(route), sha(prompt)))
+    row = db.execute("SELECT route,prompt_hash,turn FROM assignments WHERE task=? AND parent=? AND worker=?",
+                     values).fetchone()
+    if row != (canonical(route), sha(prompt), None):
+        raise ValueError("同单已签收或派单冲突，先核原单，禁止重复派发")
+
+
+def prepare(route, prompt):
+    with ledger(validate(route)) as db:
+        save_assignment(db, route, prompt)
+        return True
+
+
+def prepared(project, route, prompt):
+    try:
+        with ledger(project) as db:
+            return db.execute("SELECT prompt_hash,turn FROM assignments WHERE route=?",
+                              (canonical(route),)).fetchone() == (sha(prompt), None)
+    except ERRORS:
+        return False
+
+
+def session_file(source):
+    if not uuid(source):
+        raise ValueError("invalid session id")
+    sessions = HOME / "sessions"
+    path, = sessions.glob("*/*/*/rollout-*-" + source + ".jsonl")
+    if (sessions.is_symlink() or path.resolve() != sessions.resolve() / path.relative_to(sessions)
+            or path.stat().st_uid != os.getuid() or not path.is_file()):
+        raise ValueError("unsafe session file")
+    return path
+
+
+def verify_turn(route, turn):
+    """Check the local worker's actual turn, including changes after compaction."""
+    project = project_for(route["projectId"], worker=True)
+    if project["main"] != route["main"] or route["source"] != os.environ["CODEX_THREAD_ID"]:
+        raise ValueError("invalid execution scope")
+    result = local_observation(project, route["source"], turn, route)
+    observed = ACCESS["observe"](session_file, route["source"], turn)
+    ref = route.get("access",{}).get("browserSource")
+    consent = not ref or (ref.get("threadId") == route["main"] and ACCESS["specific_consent"](ref, host_events))
+    return dict(result, permissions=observed, accessMatched=consent and ACCESS["fits_current_turn"](route, observed))
+
+
+def local_observation(project, source, turn, request):
+    """Read only the requested turn's model metadata from a project-local session."""
+    if not uuid(turn) or source == project["main"]:
+        raise ValueError("invalid execution turn")
+    path = session_file(source)
+    actual = set()
+    with path.open("rb") as f:
+        header = json.loads(f.readline())
+        if header["type"] != "session_meta" or header["payload"]["id"] != source:
+            raise ValueError("wrong thread")
+        if source not in project["threads"]:
+            # New threads have not been enrolled yet. Never inspect an unrelated session.
+            if Path(header["payload"]["cwd"]).resolve() != Path(project["root"]).resolve():
+                raise ValueError("wrong project")
+        turn_bytes = turn.encode()
+        for line in f:
+            if b'turn_context' not in line or turn_bytes not in line:
+                continue
+            row = json.loads(line)
+            payload = row["payload"]
+            if row["type"] == "turn_context" and payload.get("turn_id") == turn:
+                actual.add((payload.get("model"), payload.get("effort")))
+    if len(actual) != 1:
+        return dict(status="unverified")
+    model, effort = actual.pop()
+    return POLICY["compare"](request, model, effort)
+
+
+def native(route, turn, expected_hash, *, history=False, parent_verified=False):
+    """Only the executor's current typed host events can bridge a missing sender receipt."""
+    source = route["source"]
+    if not history and source != os.environ["CODEX_THREAD_ID"]:
+        return False
+    path = session_file(source)
+    prefix = ("<codex_delegation>\n  <source_thread_id>" + route["main"]
+              + "</source_thread_id>\n  <input>")
+    required = instruction(route)
+    suffix = "</input>\n</codex_delegation>"
+    active = found = False
+    with path.open("rb") as f:
+        header = json.loads(f.readline())
+        if header["type"] != "session_meta" or header["payload"]["id"] != source:
+            return False
+        start = path.stat().st_size - 32 * 1024 * 1024
+        if not history and start > f.tell():
+            f.seek(start)
+            f.readline()
+        for line in f:
+            if not line.endswith(b"\n"):
+                return False
+            if not any(tag in line for tag in (b'task_started', b'task_complete', b'turn_aborted',
+                                               b'codex_delegation')):
+                continue
+            row = json.loads(line)
+            if row["type"] != "event_msg":
+                continue
+            event = row["payload"]
+            if event["type"] == "task_started":
+                if history and found:
+                    return True
+                attr = event.get("turn_attribution") or {}
+                active = (event["turn_id"] == turn == attr.get("turn_id")
+                          and attr.get("turn_trigger") == "app_tool_send_message"
+                          and (parent_verified or attr.get("parent_turn_id") == route["mainTurn"]))
+                found = False
+            elif event["type"] in ("task_complete", "turn_aborted") and event.get("turn_id") == turn:
+                if history:
+                    return found
+                active = False
+            elif (active and event["type"] == "item_completed" and event.get("turn_id") == turn
+                  and event.get("thread_id") == source):
+                item = event["item"]
+                if (item.get("type"), item.get("kind"), item.get("namespace"), item.get("name")) != (
+                        "FunctionCallOutput", "delegation", "codex_app", "send_message_to_thread"):
+                    continue
+                xml = item["output"]
+                if not xml.startswith(prefix) or not xml.endswith(suffix):
+                    continue
+                prompt = xml[len(prefix):-len(suffix)]
+                first = prompt.partition("\n")[0]
+                if (first.startswith("大衍路由 ") and json.loads(first.removeprefix("大衍路由 ")) == route
+                        and prompt.endswith("\n" + required) and prompt.count("大衍路由 ") == 1
+                        and (not expected_hash or expected_hash == sha(prompt))):
+                    found = True
+    return active and found
+
+
+def host_events(thread, tag):
+    path = session_file(thread)
+    with path.open("rb") as stream:
+        header = json.loads(stream.readline())
+        if header["type"] != "session_meta" or header["payload"]["id"] != thread:
+            raise ValueError("wrong session")
+        for line in stream:
+            if tag not in line or not line.endswith(b"\n"):
+                continue
+            row = json.loads(line)
+            if row["type"] == "event_msg":
+                yield row["payload"]
+
+
+def sender_records(project, task, parent=None, source=None):
+    """Use only typed successful calls from the registered controller's own log."""
+    main = project["main"]
+    for event in host_events(main, b'McpToolCall'):
+        if (event.get("type") != "item_completed" or event.get("thread_id") != main
+                or (parent and event.get("turn_id") != parent)):
+            continue
+        item = event["item"]
+        if (item.get("type"), item.get("server"), item.get("tool"), item.get("status")) != (
+                "McpToolCall", "codex_app", "send_message_to_thread", "completed"):
+            continue
+        try:
+            args, result = item["arguments"], item["result"]
+            if args.get("hostId") or result.get("isError") is not False:
+                continue
+            prompt = args["prompt"]
+            route = parse_prompt(prompt)
+            if (route["taskId"] != task or route["projectId"] != project["project_id"]
+                    or route["main"] != main or route["mainTurn"] != event["turn_id"]
+                    or route["source"] != args["threadId"] or route["source"] not in project["threads"]
+                    or route["source"] == main or (source and route["source"] != source)
+                    or not prompt.endswith("\n" + instruction(route))):
+                continue
+            receipt = json.loads(result["content"][0]["text"])
+            if (receipt.get("error") or receipt["threadId"] != route["source"]
+                    or not uuid(receipt["turnId"])):
+                continue
+            yield route, receipt["turnId"], args
+        except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+            continue
+
+
+def recover(project, task, parent=None, source=None):
+    if not task or not re.fullmatch(r"[\w.-]+", task):
+        return None
+    matches = {}
+    for route, turn, args in sender_records(project, task, parent, source):
+        if native(route, turn, sha(args["prompt"]), history=True, parent_verified=True):
+            matches[(canonical(route), turn)] = (route, turn, args)
+    if len(matches) > 1:
+        raise ValueError("ambiguous assignment: specify mainTurn and source")
+    return next(iter(matches.values()), None)
+
+
+def verify_legacy(route, data):
+    project = validate(route)
+    original = recover(project, route["taskId"], route["mainTurn"], route["source"])
+    if not original or original[0] != route or original[1] != data["receipt"]["turnId"]:
+        return dict(status="unverified", reason="缺少原生派单与执行轮对应证据")
+    args = original[2]
+    if args != data["call"]["arguments"]:
+        return dict(status="unverified", reason="与原始工具参数不符")
+    receipt, seen = data["receipt"], data["observation"]
+    if (seen.get("source") != "turn" or seen.get("projectId") != route["projectId"]
+            or receipt.get("threadId") != route["source"] or receipt.get("error")
+            or any(receipt.get(k) != seen.get(k) for k in ("threadId", "turnId"))
+            or not args.get("model") or not args.get("thinking")):
+        return dict(status="unverified", reason="缺少真实请求或同轮观测")
+    check = POLICY["compare"](args, seen.get("model"), seen.get("reasoningEffort"))
+    if check["status"] != "matched":
+        return check
+    actual = local_observation(project, route["source"], original[1], args)
+    return dict(actual, evidence="legacy_native")
+
+
+def supersede(db, scope):
+    db.execute("""UPDATE notifications SET state='superseded',brief=''
+        WHERE request=? AND event!='summary' AND correction=0 AND state!='reported'""", (scope,))
+
+
+def reported(db, task, event, token, correction):
+    if not correction and db.execute("SELECT 1 FROM reports WHERE task=? AND event='summary'", (task,)).fetchone():
+        return True
+    return bool(db.execute("SELECT 1 FROM reports WHERE task=? AND event=? AND token=?",
+                           (task, event, sha(token))).fetchone())
+
+
+def proof(route, turn, event=None, token=None, correction=False):
+    """Read-only even when the native delegation beats the sender receipt."""
+    project = validate(route, worker=True)
+    if not uuid(turn):
+        raise ValueError("invalid turn")
+    with read_ledger(project) as db:
+        row = db.execute("SELECT turn,prompt_hash,recorded FROM assignments WHERE route=?",
+                         (canonical(route),)).fetchone() if db else None
+        if db and event and reported(db, request_id(route), event, token, correction):
+            raise ValueError("already reported")
+    if row and row[0]:
+        if row[0] != turn:
+            raise ValueError("conflicting receipt")
+        if route["channel"] == "conditional" and not native(route, turn, row[1]):
+            sent = recover(project, route["taskId"], route["mainTurn"], route["source"])
+            if (not sent or sent[:2] != (route, turn) or sha(sent[2]["prompt"]) != row[1]
+                    or not native(route, turn, row[1], parent_verified=True)):
+                raise ValueError("conditional route requires current native evidence")
+        return "receipt" if row[2] else "native"
+    if not row and (route.get("requestId") or route.get("handoff") or route["channel"] != "explicit"):
+        raise ValueError("missing preflight")
+    if not native(route, turn, row and row[1]):
+        raise ValueError("missing dispatch evidence")
+    return "native"
+
+
+def bind_evidence(db, route, turn, evidence):
+    """The first authorized write is reservation, under the same lock as deduplication."""
+    key = canonical(route)
+    row = db.execute("SELECT turn FROM assignments WHERE route=?", (key,)).fetchone()
+    if row and row[0] == turn:
+        return
+    if evidence != "native" or (row and row[0]):
+        raise ValueError("conflicting receipt")
+    if row:
+        db.execute("UPDATE assignments SET turn=? WHERE route=?", (turn, key))
+    elif not route.get("handoff") and not route.get("requestId") and route["channel"] == "explicit":
+        db.execute("INSERT INTO assignments(task,parent,worker,route,turn) VALUES(?,?,?,?,?)",
+                   (route["taskId"], route["mainTurn"], route["source"], key, turn))
+    else:
+        raise ValueError("missing preflight")
+
+
+def worker_turn(route, prompt_hash):
+    """An exact typed native event can precede the controller's write."""
+    if not prompt_hash or not route.get("handoff"):
+        return None
+    try:
+        matches = set()
+        for ev in host_events(route["source"], route["handoff"].encode()):
+            if ev.get("type") != "item_completed" or ev.get("thread_id") != route["source"]:
+                continue
+            item = ev.get("item", {})
+            if item.get("kind") == "delegation" and route["handoff"] in item.get("output", ""):
+                turn = ev.get("turn_id")
+                if uuid(turn) and native(route, turn, prompt_hash, history=True):
+                    matches.add(turn)
+    except (OSError, ValueError):
+        return None
+    if len(matches) > 1:
+        raise ValueError("conflicting native turns")
+    return next(iter(matches), None)
+
+
+def final_excerpt(route, turn, *, require_heading=False):
+    """Locate a terminal event by exact turn even after the worker has been reused."""
+    for item in host_events(route["source"], b'task_complete'):
+        if item.get("type") == "task_complete" and item.get("turn_id") == turn:
+            message = item.get("last_agent_message")
+            if isinstance(message, str) and message.strip():
+                if require_heading and not re.match(re.escape(route["taskId"]) + r"(?![\w-])", message.strip()):
+                    return None
+                ids = set(re.findall(r"(?<![\w-])T-\d{6}-[\w-]+", message))
+                if ids and ids != {route["taskId"]}:
+                    # An explicit leading result heading can be separated from later references.
+                    if not re.match(re.escape(route["taskId"]) + r"(?![\w-])", message.strip()):
+                        return None
+                    message = re.split(r"(?<![\w-])T-\d{6}-[\w-]+", message.strip()[len(route["taskId"]):], 1)[0]
+                    message = route["taskId"] + message
+                return message.strip()[:480]
+    return None
+
+
+def lookup(data):
+    project = project_for(data["projectId"])
+    task, parent, source = data.get("taskId"), data.get("mainTurn"), data.get("source")
+    result = dict(found=False, maxReads=2, nextRead=None)
+    located = expected = None
+    with ledger(project) as db:
+        rows = db.execute("""SELECT route,turn,recorded,prompt_hash FROM assignments
+            WHERE (? IS NULL OR task=?) AND (? IS NULL OR parent=?) AND (? IS NULL OR worker=?)
+            ORDER BY rowid DESC""", (task,task,parent,parent,source,source))
+        remaining = 2
+        for raw, turn, recorded, prompt_hash in rows:
+            route = json.loads(raw)
+            if not task and reported(db,request_id(route),"summary","final",False):
+                continue
+            if not turn:
+                if not remaining:
+                    continue
+                remaining -= 1
+                validate(route)
+                turn = worker_turn(route, prompt_hash)
+                if not turn and not task:
+                    continue
+            if turn:
+                located = (route, turn, "receipt" if recorded else "native")
+            else:
+                expected = route
+                parent, source = route["mainTurn"], route["source"]
+            break
+    if not located and task:
+        try:
+            link = recover(project, task, parent, source)
+        except (OSError, ValueError):
+            return dict(result, reason="原生证据不完整或有多个匹配，请核对原主控轮与专线")
+        if link and (not expected or link[0] == expected):
+            located = (*link[:2], "native_history")
+    if not located:
+        return result
+    route, turn, evidence = located
+    validate(route)
+    result.update(found=True, route=route, sourceTurn=turn, recorded=evidence=="receipt",
+                  evidence=evidence, locateOnly=route["channel"]=="record" or evidence=="native_history")
+    if data.get("gap") is True:
+        try:
+            with ledger(project) as db:
+                shared = db.execute("""SELECT 1 FROM assignments WHERE worker=? AND turn=?
+                    AND route!=? LIMIT 1""",(route["source"],turn,canonical(route))).fetchone()
+            excerpt = final_excerpt(route, turn, require_heading=bool(shared))
+        except (OSError, ValueError):
+            excerpt = None
+        if excerpt:
+            return dict(result, finalExcerpt=excerpt)
+        reads, cursor = data.get("reads",0), data.get("itemCursor")
+        if reads == 0 or (reads == 1 and cursor):
+            result["nextRead"] = dict(threadId=route["source"], turnLimit=1, itemLimit=12,
+                                      **({"itemCursor":cursor} if reads else {}))
+    return result
+
+
+def handle(data):
+    action = data["action"]
+    if action == "lookup":
+        return lookup(data)
+    route = data["route"]
+    if action == "verifyTurn":
+        return verify_turn(route, data["sourceTurn"])
+    if action == "proof":
+        return dict(verified=True, evidence=proof(route, data["sourceTurn"]))
+    with ledger(validate(route)) as db:
+        key = canonical(route)
+        row = db.execute("SELECT turn,prompt_hash FROM assignments WHERE route=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("missing preflight")
+        if action == "record":
+            result = data.get("receipt") or {}
+            turn = result.get("turnId")
+            if not turn or data.get("isError") is not False:
+                return dict(recorded=False, reason="missing_receipt", notice=NOTICE)
+            if (not uuid(turn) or result.get("threadId") != route["source"]
+                    or result.get("error") or (row[0] and row[0] != turn)):
+                return dict(recorded=False, reason="receipt_mismatch", notice=NOTICE)
+            if not row[0] and worker_turn(route, row[1]) not in (None, turn):
+                return dict(recorded=False, reason="receipt_mismatch", notice=NOTICE)
+            db.execute("UPDATE assignments SET turn=?,recorded=1 WHERE route=?", (turn, key))
+            observed = ACCESS["observe"](session_file, route["source"], turn)
+            result = dict(recorded=True, sourceTurn=turn, taskId=route["taskId"], channel=route["channel"],
+                          permissions=observed)
+            if observed["turn"] and not ACCESS["fits_current_turn"](route, observed):
+                result["notice"] = "已签收，但执行轮权限不匹配。核实原单和影响，不提权、不重复投递。"
+            return result
+        if action == "reported" and data["confirmed"] is True and row[0] == data["sourceTurn"] and row[0]:
+            event = data["event"]
+            scope = request_id(route)
+            if data.get("key"):
+                token, = db.execute("""SELECT token FROM notifications WHERE request=? AND event=?
+                    AND receipt_key=? AND route=? AND turn=?""",
+                    (scope,event,data["key"],key,row[0])).fetchone()
+            else:
+                token = sha("final" if event == "summary" else data["eventId"])
+            if event in ("summary", "blocker", "decision", "dependency"):
+                db.execute("INSERT OR IGNORE INTO reports VALUES(?,?,?)", (scope, event, token))
+                db.execute("""UPDATE notifications SET state='reported',brief=''
+                    WHERE request=? AND event=? AND token=?""",(scope,event,token))
+                if event == "summary":
+                    supersede(db, scope)
+                return dict(reported=True)
+        raise ValueError("invalid action")
+
+
+ERRORS = (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, sqlite3.Error)
+if __name__ == "__main__":
+    try:
+        result = handle(json.load(sys.stdin))
+    except (OSError, sqlite3.Error):
+        result = dict(verified=False, recorded=False, reason="storage_error", notice="本机记录读写失败，按原单核查。")
+    except ERRORS:
+        result = dict(verified=False, recorded=False, reason="validation_error", notice=NOTICE)
+    print(json.dumps(result, ensure_ascii=False))

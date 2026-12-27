@@ -5,8 +5,10 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import sys
 import tempfile
+from uuid import UUID
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +38,9 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "handoff.py", "receipt.py"):
+        if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
+            raise ValueError("inconsistent " + filename)
     version = hashes["version"]
     title = f"🧭 <项目名>｜大衍{version}"
     marker = (re.fullmatch(r"[1-9]\d*\.(?:0|[1-9]\d*)", version) and
@@ -60,11 +65,15 @@ def main():
     for flag in ("list", "bind", "unbind"):
         group.add_argument("--" + flag, action="store_true")
     group.add_argument("--confirm-title")
+    group.add_argument("--pending",action="store_true")
+    group.add_argument("--close",metavar="CURRENT_TURN")
+    group.add_argument("--section", choices=("rules", "adapter"))
+    group.add_argument("--enroll", action="store_true")
     args = parser.parse_args()
     tid = os.getenv("CODEX_THREAD_ID")
     if not tid:
         sys.exit("No CODEX_THREAD_ID")
-    if args.bind or args.unbind or args.confirm_title:
+    if args.bind or args.unbind or args.confirm_title or args.enroll:
         lock = REGISTRY.with_suffix(".lock").open("a")
         fcntl.flock(lock, fcntl.LOCK_EX)
     rows = json.loads(REGISTRY.read_text()) if REGISTRY.exists() else []
@@ -77,7 +86,7 @@ def main():
                           main=None, main_title=None, threads={})]
             rows.extend(found)
     if len(found) != 1:
-        if args.bind or args.unbind or args.confirm_title:
+        if args.bind or args.unbind or args.confirm_title or args.enroll:
             sys.exit("ambiguous or missing project")
         print('{"role":"unconfigured"}')
         return
@@ -85,10 +94,37 @@ def main():
     info = {}
     if args.bind or (p["main"] == tid and not args.unbind):
         info = load_rules(p)
-    if args.bind or args.unbind or args.confirm_title:
+    if args.bind or args.unbind or args.confirm_title or args.enroll:
         if args.unbind and p["main"] != tid:
             sys.exit("not current main")
-        if args.confirm_title:
+        if args.enroll:
+            d = json.load(sys.stdin)
+            grant = runpy.run_path(str(HERE / "grant.py"))
+            target = str(UUID(d["threadId"]))
+            kind = d["authorizationKind"]
+            if (p["main"] != tid or not p["project_id"] or d["projectId"] != p["project_id"]
+                    or project_root(Path.cwd()) != Path(p["root"]).resolve()
+                    or any(target == r["main"] or target in r["threads"] for r in rows)
+                    or kind not in ("standing", "userMessage") or d["kind"] != "persistent"
+                    or any(d.get(k) is not True for k in ("hostVerified", "creationAllowed", "sourceVerified"))
+                    or not d["title"].strip() or str(UUID(d["turnId"])) != d["turnId"]
+                    or str(UUID(d["userMessageId"])) != d["userMessageId"]
+                    or not grant["permitted"](p["project_id"], "create", d["userMessageId"], kind == "standing")):
+                sys.exit("unverified execution thread")
+            check = d.get("initialization", {})
+            if (check.get("call", {}).get("tool") != "create_thread"
+                    or check.get("receipt", {}).get("threadId") != target
+                    or check["receipt"].get("turnId") != d["turnId"]):
+                sys.exit("missing initialization evidence")
+            dispatch = runpy.run_path(str(HERE / "dispatch.py"))
+            try:
+                verified = dispatch["verify"](check)["status"] == "matched"
+            except dispatch["HANDOFF"]["ERRORS"]:
+                verified = False
+            if not verified:
+                sys.exit("unverified initialization model")
+            p["threads"][target] = d["title"]
+        elif args.confirm_title:
             if p["main"] != tid or args.confirm_title != info["desired_title"]:
                 sys.exit("not current main or unexpected title")
             if p.get("main_title") == args.confirm_title and p["threads"].get(tid) == args.confirm_title:
@@ -106,10 +142,32 @@ def main():
     role = "main_control" if p["main"] == tid else "execution" if tid in p["threads"] else "unconfigured"
     if role == "execution":
         release = json.loads((HERE / "release.json").read_text())
-        for name in ("EXECUTION.md", "receipt.py"):
+        for name in ("EXECUTION.md", "receipt.py", "access.py", "handoff.py", "model_policy.py"):
             if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
                 raise ValueError("inconsistent " + name)
         info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
+    if role != "unconfigured":
+        grant = HERE / "grant.py"
+        release = json.loads((HERE / "release.json").read_text())
+        if hashlib.sha256(grant.read_bytes()).hexdigest() != release["grant.py"]:
+            raise ValueError("inconsistent grant.py")
+        info["standingGrant"] = runpy.run_path(str(grant))["status"](p.get("project_id"))
+    if role == "main_control":
+        receipts = runpy.run_path(str(HERE / "receipt.py"))
+        try:
+            info["pendingReceipts"] = receipts["inbox"](p, args.close)
+        except receipts["HANDOFF"]["ERRORS"]:
+            info["pendingReceiptsError"] = "待报记录读取失败，需按原单核对"
+    if args.pending or args.close is not None:
+        if role != "main_control":
+            sys.exit("not current main")
+        print(json.dumps({k:v for k,v in info.items() if k.startswith("pendingReceipts")},ensure_ascii=False))
+        return
+    if args.section:
+        if role != "main_control":
+            sys.exit("not current main")
+        print(info[args.section])
+        return
     out = {k: v for k, v in p.items() if k != "threads" or args.list}
     print(json.dumps(dict(out, role=role, **info), ensure_ascii=False))
 
@@ -117,6 +175,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(json.dumps(dict(role="unconfigured", load_error=str(error))))
         sys.exit(1)
