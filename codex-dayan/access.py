@@ -125,7 +125,9 @@ def specific_consent(ref, host_events):
         if re.search(denied,text,re.I) or re.search("撤销|取消授权|收回授权",text):
             return False
         if not found:
-            if not re.search(positive,text,re.I):
+            # A fallback condition cannot stand in for an unconditional one-off grant.
+            if (not re.search(positive,text,re.I)
+                    or (re.search("内置|iab", text, re.I) and re.search("不可用|失败|不支持|无法|不能用|缺失", text))):
                 return False
             found = True
     return found

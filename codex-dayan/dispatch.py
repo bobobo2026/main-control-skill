@@ -162,7 +162,8 @@ def preflight(data):
     if not options:
         return dict(ready=False, reason=POLICY["UNAVAILABLE"])
     spec = ACCESS["requirements"](data)
-    browser = ACCESS["local_reference"](data, spec, main, HANDOFF["host_events"])
+    HANDOFF["BROWSER"]["plan"](data, spec, main, HANDOFF["host_events"])
+    browser = None if spec.get("chromeFallback") else ACCESS["local_reference"](data, spec, main, HANDOFF["host_events"])
     if browser:
         spec["browserSource"] = browser
     choices, excluded, probes = [], [], []
@@ -227,6 +228,9 @@ def preflight(data):
             continue
         if line.get("denied") is True or line.get("archived") or line.get("hostId","local") != "local":
             excluded.append(unavailable(line, observed, "denied", "明确拒绝，不可重试"))
+            continue
+        if ("local_browser" in spec["requiredTools"] and HANDOFF["BROWSER"]["restricted"](line)):
+            excluded.append(unavailable(line, observed, "tool_unavailable", "宿主限制优先，不可切换浏览器"))
             continue
         cold = status.get("type") == "notLoaded"
         prior = cold_turn(line, project, observed) if cold and not busy else None
@@ -335,6 +339,9 @@ def preflight(data):
                  mainTurn=data["mainTurn"], source=source,
                  model=plan["model"], thinking=plan["thinking"],
                  userMessageId=mid if notify else "", channel=mode)
+    if spec.get("chromeFallback") and HANDOFF["BROWSER"]["restricted"](selected):
+        spec.pop("chromeFallback")
+        spec.pop("browserStart")
     route["access"] = dict(spec, ledgerVerified=selected.get("canWriteReceipts") is True)
     route["requestId"] = HANDOFF["request_id"](route)
     if "continueFrom" in data:
@@ -347,6 +354,13 @@ def preflight(data):
                               (HANDOFF["canonical"](original),)).fetchone():
                 raise ValueError("原单缺签收凭据")
         route["requestId"] = HANDOFF["request_id"](original)
+        if spec.get("chromeFallback") and not HANDOFF["browser_current"](project, route):
+            if "local_browser" in spec["requiredTools"]:
+                raise ValueError("续派无法核实原单浏览器许可或已有禁令")
+            route["access"]["browserProhibited"] = True
+            for key in ("chromeFallback", "browserStart"):
+                spec.pop(key)
+                route["access"].pop(key)
     if standing:
         route["authorizationKind"] = "standing"
     body = "\n".join(label + data[k] for k, label in
@@ -360,6 +374,10 @@ def preflight(data):
     browser_rule = ("按 browserSource 核本人原话及当前限制，仅限本单明确许可的必要操作。"
                     "使用 AI 专窗、独立标签、后台免抢焦点。禁令或撤销优先。"
                     if browser else "本单不使用本机浏览器。沿用已授权的其他合规路径，不重复请示。")
+    if spec.get("chromeFallback"):
+        browser_rule = ("优先 API、连接器或 CLI，必要时先内置。仅内置缺失、连接失败、所需页面、登录态或功能不可用时，"
+                        "按 execution_guide 实时核 browserCheck，通过即用本机 Chrome，无需另问或等接管。"
+                        "复用 Codex AI 专窗，分任务标签、后台免抢焦点。疑似已提交先查结果。禁令、撤销与宿主审批优先。")
     prompt = "\n".join(("大衍路由 "+json.dumps(route, ensure_ascii=False, sort_keys=True),
                         body, browser_rule, instruction))
     args = dict(threadId=source, prompt=prompt, model=plan["model"], thinking=plan["thinking"])

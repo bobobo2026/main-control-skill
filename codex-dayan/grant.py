@@ -57,6 +57,9 @@ def command(d):
     if (not pid or d["projectId"] != pid or not p["main"]
             or role["project_root"](Path.cwd()) != Path(p["root"]).resolve()):
         raise ValueError("project mismatch")
+    if d["action"] == "revokeChrome":
+        handoff = runpy.run_path(str(Path(__file__).with_name("handoff.py")))
+        return handoff["BROWSER"]["revoke"](d, actor, pid, handoff["host_events"])
     if d["action"] == "revoke":
         if (d["kind"] != "userMessage" or d["verified"] is not True
                 or d["scope"] not in ("project", "all") or not d["operations"]

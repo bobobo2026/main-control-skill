@@ -26,6 +26,7 @@ codex-dayan/EXECUTION.md
 codex-dayan/SKILL.md
 codex-dayan/access.py
 codex-dayan/app_server.py
+codex-dayan/browser.py
 codex-dayan/delivery.py
 codex-dayan/dispatch.py
 codex-dayan/grant.py

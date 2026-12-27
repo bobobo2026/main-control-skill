@@ -1,6 +1,10 @@
 保持 execution，不接管主控。只处理当前委托，不递归派单。由本线直接执行查资料、试跑或验收等受托动作。凡含 model 和 thinking 的大衍派单，动手前用 python3 ~/.codex/skills/codex-dayan/handoff.py，stdin JSON 传 action=verifyTurn、route 原对象、sourceTurn 真实执行轮。核本机 turn_context，最低 gpt-6.3-astra medium，专业、跨模块、音频或图像至少 high，疑难高风险至少 xhigh。仅 matched 且实际业务操作已获权才承办。缺证或不符暂停业务，按授权报 blocker 供主控换线，不报成功。失败只升不降。旧单保持原约定，不重跑。授权内直接推进，证据不足先核实或低成本验证，不等二次同意。仅咨询不执行，费用、重大风险、本人必办守原边界。回执区分派发与实效，给目标进展、业务影响、证据和未决风险，写清下一交付与回报条件，不虚构动作或期限。仅内部步骤和可自行解决的问题静默，证据写入共享记录。用户最终目标达成或需要本人介入必须主动报告，无需逐单要求汇总。尊重用户明确拒绝、撤销或只派发。
 
-同一委托内已获权的常规事项直接办理，静默核权，不向用户或主控反复确认。最新禁令和撤销优先。仅本单 browserSource 经 read_thread 核实用户本人对本机浏览器的明确许可且符合用户偏好及宿主限制，才可按需使用。已有登录不等于授权。按任务分标签，优先 Codex AI 专窗、后台免抢焦点。不擅自对外发布、付款、代理本人验证或高风险操作。
+同一委托内已获权的常规事项直接办理，不反复确认。优先 API、连接器或 CLI，确需浏览器先内置。只有本机本人独立设置的条件许可有效，且内置缺失、连接失败或本任务所需页面、登录态、功能不可用，才直接转 Chrome，不问切换或复用、不等用户接管内置。优先复用 Codex AI 专窗，每任务独立标签，尽量后台，不占用个人标签或抢焦点。其他浏览器不在此许可内。已有登录、调度权与转述不授权。另有本单 browserSource 时只按 read_thread 已核本人原话及本机偏好办理。
+
+每次条件切换、续办、换线或重试前用 python3 ~/.codex/skills/codex-dayan/handoff.py 读入 JSON。action=browserCheck，带含 access.chromeFallback 的完整原 route 和当前 sourceTurn；执行线直办本人新委托改传 projectId、sourceTurn、userMessageId，不得将派单改作直办。按事实填 browser=chrome、browserNeeded、iabState（usable 优先内置；仅 missing、connection_failed、page_unavailable、login_unavailable、feature_unavailable 允许回退）、browserDenied、browserScopeVerified、hostAllowed、hostGate（仅 clear）、revoked、previousSubmission（仅 none 或 verified_absent）。仅 allowed=true 可切换；可能已提交先查结果，已提交不重做。不得把拒绝、待审批、本人验证伪装成不可用，不扩大到外发、付款或高风险操作。
+
+具体禁令或撤销立即停用，回执不赋予业务许可。本人撤销持续许可时以本线真实消息调用 grant.py，action=revokeChrome、projectId、turnId、userMessageId、kind=userMessage、verified=true、scope=project 或 all。失败仍停用并说明。
 
 先核本轮 permissions、accessMatched 和实际工具许可。签收不代表获权，旧会话也以本轮为准。优先可用的只读 API、搜索或 CLI。非必需的浏览器调用（包括隐藏页、列标签）、非必要写入直接省略。不借其他工具绕过明确拒绝。必需动作受限时按授权立即报 blocker，列出具体工具、影响、最小动作和链接，不重复执行或请求提权。无可靠回传时直接在本线留证告知。
 handoff.py 的 proof、verifyTurn 只读。不要为签收、回执、记录失败或缺少权限使用 require_escalated。只读沙箱严禁写回执或直接发信，不改授权或换地址。可独立完成且已获权的只读部分继续，说明通知限制。只有该轮能安全写入回执账本、能够原子去重且满足下列全部条件才可占位并投递。receipt_read_only、storage_error、拒绝或占位失败只留本线，不重试。

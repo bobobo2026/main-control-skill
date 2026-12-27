@@ -92,6 +92,8 @@ def allowed(event, project):
             route, access["observe"](handoff["session_file"], tid)):
         return False
     ref = route["access"].get("browserSource")
+    if "chromeFallback" in route["access"] and not handoff["browser_current"](project, route):
+        return False
     if ref and not access["specific_consent"](ref, handoff["host_events"]):
         return False
     return (args["prompt"].startswith("大衍路由 ") and tid != main and tid in project["threads"]

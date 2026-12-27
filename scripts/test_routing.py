@@ -1,5 +1,7 @@
 """Run both installed endpoints against an isolated registry, ledger and host transcript."""
 import json
+import hashlib
+import platform
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +18,7 @@ def uid(n):
 main, worker, parent, turn, user, consent, next_turn = map(uid, range(1,8))
 model = "gpt-6.3-astra"
 with tempfile.TemporaryDirectory() as tmp:
-    env = dict(os.environ,HOME=tmp)
+    env = dict(os.environ,HOME=tmp,CODEX_HOME=str(Path(tmp)/".codex"))
     base = Path(tmp)/".codex"
     folder = base/"skills/codex-dayan"
     subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",tmp],
@@ -583,6 +585,138 @@ with tempfile.TemporaryDirectory() as tmp:
          text="现在不要使用本地浏览器。")])
     assert not plan("browser-access",**dict(retry,mainTurn=uid(128)))["ready"]
     assert "本单不使用本机浏览器" in plan("ordinary")["prompt"]
+
+    # Independent personal preference, issued once on this simulated machine.
+    personal = base/"dayan-browser.json"
+    prefs = base/"AGENTS.md"
+    assert not personal.exists()
+    local_text = "测试偏好：仅限必要的条件切换。"
+    saved = prefs.read_text()
+    prefs.write_text(saved+"\n## 浏览器操作偏好（所有会话）\n"+local_text+"\n")
+    issued = "内置功能不支持时允许自动切换 Chrome。"
+    origin = dict(type="userMessage",threadId=uid(500),turnId=uid(501),userMessageId=uid(502),
+                  requestHash=hashlib.sha256(issued.encode()).hexdigest())
+    item(uid(500),uid(501),type="UserMessage",id=uid(502),
+         content=[dict(type="text",text="ignored\n## My request:\n"+issued)])
+    policy = dict(version=1,enabled=True,uid=os.getuid(),host=platform.node(),home=str(base),
+                  scope="delegated-chrome-fallback",source=origin,revoked=[],
+                  sectionHash=hashlib.sha256(local_text.encode()).hexdigest())
+    def install_pref(**changes):
+        personal.write_text(json.dumps(dict(policy,**changes)))
+        personal.chmod(0o600)
+
+    def signed_user(tid,t,m,text):
+        item(tid,uid(t),type="UserMessage",id=uid(m),content=[dict(type="text",text=text)])
+
+    signed_user(main,503,504,"核对模拟清单")
+    allowed_line = dict(web_line,tools=dict(local_browser="allowed",iab="missing"),canSend=True,hostAllowed=True)
+    settings = dict(mainTurn=uid(503),lines=[allowed_line],access=browser_access)
+    def fallback(task,**values):
+        return plan(task,**dict(settings,**values))
+
+    assert not fallback("no-pref")["ready"]
+    for n,changes in enumerate([dict(enabled=False),dict(host="other-host"),
+                                dict(source=dict(origin,userMessageId=uid(505))),
+                                dict(sectionHash="tampered"),dict(revoked=["*"])]):
+        install_pref(**changes)
+        assert not fallback("negative-"+str(n))["ready"]
+    install_pref()
+    personal.chmod(0o644)
+    assert not fallback("public-file")["ready"]
+    install_pref()
+    protected = prefs.read_bytes(), personal.read_bytes()
+    subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",tmp],
+                   cwd=tmp,env=env,check=True,stdout=subprocess.DEVNULL)
+    assert (prefs.read_bytes(),personal.read_bytes())==protected
+    assert "browserCheck" in call("role",None,worker)["execution_guide"]
+    for n,changes in enumerate([dict(browserDenied=True),dict(scope="本单不使用本机浏览器"),
+                    dict(goal="仅用内置"),dict(browserScopeVerified=False),
+                    dict(lines=[dict(web_line,tools=dict(local_browser="allowed",iab="denied"))]),
+                    dict(lines=[dict(web_line,tools=dict(local_browser="allowed",chrome="approval_required"))])]):
+        assert not fallback("restricted-"+str(n),**changes)["ready"]
+    auto = fallback("optional",access=order["access"])
+    assert "chromeFallback" in auto["route"]["access"] and "本单不使用" not in auto["prompt"]
+    packet = fallback("fallback")
+    route = packet["route"]
+    assert "chromeFallback" in route["access"] and "browserSource" not in route["access"]
+    assert "browserCheck" in packet["prompt"] and "无需另问" in packet["prompt"]
+    assert issued not in packet["prompt"] and origin["threadId"] not in packet["prompt"]
+    def route_guard(out):
+        return call("guard",dict(session_id=main,hook_event_name="PreToolUse",turn_id=out["route"]["mainTurn"],
+                    tool_name="mcp__codex_app__send_message_to_thread",tool_input=out["call"]["arguments"]))
+    assert not route_guard(packet)
+    start(uid(506),uid(503))
+    delegate(packet,uid(506))
+    assert record(route,uid(506))["recorded"]
+    check = dict(action="browserCheck",route=route,sourceTurn=uid(506),browserNeeded=True,
+                 browserDenied=False,browserScopeVerified=True,hostAllowed=True,hostGate="clear",
+                 revoked=False,previousSubmission="none",browser="chrome",iabState="connection_failed")
+    def decision(**changes):
+        return call("handoff",dict(check,**changes),worker)
+
+    for state in ("missing","connection_failed","page_unavailable","login_unavailable","feature_unavailable"):
+        observed = decision(iabState=state)
+        assert observed == dict(allowed=True,next="chrome",window="Codex AI",isolatedTab=True,background=True), observed
+    assert decision(iabState="usable")["next"]=="use_iab"
+    assert decision(browserNeeded=False)["next"]=="prefer_api"
+    assert decision(previousSubmission="possible")["next"]=="verify_result"
+    assert decision(previousSubmission="submitted")["next"]=="already_submitted"
+    assert decision(previousSubmission="verified_absent")["allowed"]
+    for changes in [dict(browser="edge"),dict(browser="safari"),dict(iabState="unknown"),
+            dict(hostGate="approval_required"),dict(hostGate="identity_verification"),
+            dict(hostAllowed=False),dict(browserDenied=True),dict(browserScopeVerified=False),
+            dict(revoked=True),dict(sourceTurn=uid(505)),dict(route=dict(route,source=alternate))]:
+        assert not decision(**changes)["allowed"]
+    assert not call("handoff",check,main)["allowed"]
+    prefs.write_text(prefs.read_text()+"changed")
+    assert not decision()["allowed"]
+    prefs.write_bytes(protected[0])
+    signed_user(main,507,508,"继续原单")
+    swapped = fallback("fallback",mainTurn=uid(507),continueFrom=route,
+        lines=[dict(allowed_line,tools=dict(local_browser="allowed",iab="denied")),
+               dict(good,tools=dict(local_browser="allowed"))])["route"]
+    assert swapped["source"]==alternate and swapped["requestId"]==route["requestId"]
+    assert swapped["access"]["browserStart"]==uid(503)
+    signed_user(worker,506,521,"不要使用本地 Chrome")
+    assert not decision()["allowed"]
+    signed_user(main,522,523,"仍是同一次委托")
+    assert not fallback("fallback",mainTurn=uid(522),continueFrom=route)["ready"]
+    before_veto = fallback("pre-veto")
+    signed_user(main,509,510,"本任务禁止使用本地 Chrome")
+    assert route_guard(before_veto) and not decision()["allowed"]
+    assert not fallback("fallback",mainTurn=uid(509),continueFrom=route)["ready"]
+
+    # Direct user request and a second registered project on the same machine.
+    start(uid(511),uid(503))
+    signed_user(worker,511,512,"查看演示表单")
+    direct = dict(check,sourceTurn=uid(511),userMessageId=uid(512),projectId="p")
+    del direct["route"]
+    assert call("handoff",direct,worker)["allowed"]
+    assert not call("handoff",dict(direct,userMessageId=uid(501)),worker)["allowed"]
+    saved_registry = registry.read_bytes()
+    peer = dict(project="other",project_id="other",root=tmp,main=uid(513),threads={uid(514):"other-worker"})
+    registry.write_text(json.dumps(projects+[peer]))
+    signed_user(uid(513),515,516,"校对另一个示例")
+    def peer_plan(task):
+        return call("dispatch",dict(order,projectId="other",taskId=task,mainTurn=uid(515),
+                     lines=[dict(allowed_line,threadId=uid(514))],access=browser_access),uid(513))
+    assert "chromeFallback" in peer_plan("other-project")["route"]["access"]
+    revoke = dict(action="revokeChrome",projectId="p",scope="project",kind="userMessage",
+                  verified=True,turnId=uid(511),userMessageId=uid(512))
+    assert not call("grant",revoke,worker).get("revoked")
+    signed_user(main,517,518,"撤销这个项目的 Chrome 条件许可")
+    assert call("grant",dict(revoke,turnId=uid(517),userMessageId=uid(518)))["revoked"]
+    assert not call("handoff",direct,worker)["allowed"]
+    assert peer_plan("still-authorized")["ready"]
+    signed_user(main,519,520,"撤销所有项目的 Chrome 条件许可")
+    assert call("grant",dict(revoke,scope="all",turnId=uid(519),userMessageId=uid(520)))["revoked"]
+    subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",tmp],
+                   cwd=tmp,env=env,check=True,stdout=subprocess.DEVNULL)
+    assert not peer_plan("all-revoked")["ready"]
+    registry.write_bytes(saved_registry)
+    prefs.write_text(saved)
+    personal.unlink()
+    print("Conditional Chrome routing: personal scope, handoff, live checks, retry, veto, revocation OK")
 
     # A later task attached to an existing worker turn needs sender evidence for that specific parent.
     start(uid(51),uid(50))

@@ -12,6 +12,7 @@ import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+BROWSER = runpy.run_path(str(Path(__file__).with_name("browser.py")))
 ACCESS = runpy.run_path(str(Path(__file__).with_name("access.py")))
 POLICY = runpy.run_path(str(Path(__file__).with_name("model_policy.py")))
 ROLE = runpy.run_path(str(Path(__file__).with_name("role.py")))
@@ -560,6 +561,29 @@ def session_file(source):
     return path
 
 
+def browser_current(project, route):
+    """A restriction in an earlier signed worker turn survives a reassignment."""
+    try:
+        if not BROWSER["current"](route, host_events):
+            return False
+        with read_ledger(project) as db:
+            if db:
+                rows = db.execute("SELECT route,turn FROM assignments WHERE task=? AND turn IS NOT NULL",
+                                  (route["taskId"],))
+                for stored, turn in rows:
+                    prior = json.loads(stored)
+                    if request_id(prior) != request_id(route) or prior == route:
+                        continue
+                    if (prior["source"] not in project["threads"] or prior["main"] != project["main"]
+                            or prior["projectId"] != project["project_id"]
+                            or prior.get("access", {}).get("browserProhibited")
+                            or not BROWSER["clear_since"](prior["source"], turn, host_events)):
+                        return False
+        return True
+    except ERRORS:
+        return False
+
+
 def verify_turn(route, turn):
     """Check the local worker's actual turn, including changes after compaction."""
     project = project_for(route["projectId"], worker=True)
@@ -569,6 +593,14 @@ def verify_turn(route, turn):
     observed = ACCESS["observe"](session_file, route["source"], turn)
     ref = route.get("access",{}).get("browserSource")
     consent = not ref or (ref.get("threadId") == route["main"] and ACCESS["specific_consent"](ref, host_events))
+    spec = route.get("access", {})
+    if "chromeFallback" in spec:
+        current = browser_current(project, route)
+        result["chromeFallbackAvailable"] = current
+        if "local_browser" in spec["requiredTools"]:
+            consent = consent and current
+    if "local_browser" in spec.get("requiredTools", []) and not (ref or spec.get("chromeFallback")):
+        consent = False
     if route.get("authorizationKind") == "standing":
         grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
         info = grant["status"](project["project_id"])
@@ -670,8 +702,9 @@ def host_events(thread, tag):
         header = json.loads(stream.readline())
         if header["type"] != "session_meta" or header["payload"]["id"] != thread:
             raise ValueError("wrong session")
+        tags = tag if isinstance(tag, tuple) else (tag,)
         for line in stream:
-            if tag not in line or not line.endswith(b"\n"):
+            if not any(marker in line for marker in tags) or not line.endswith(b"\n"):
                 continue
             row = json.loads(line)
             if row["type"] == "event_msg":
@@ -950,10 +983,41 @@ def lookup(data):
     return result
 
 
+def browser_check(data):
+    """Revalidate either an assigned worker or this worker's own live direct request."""
+    actor, turn = os.environ["CODEX_THREAD_ID"], data["sourceTurn"]
+    route = data.get("route")
+    active = False
+    if route:
+        proof(route, turn)
+        check = verify_turn(route, turn)
+        active = (check.get("status") == "matched" and check["accessMatched"]
+                  and check.get("chromeFallbackAvailable") is True)
+    else:
+        # A pasted delegation, active controller or unrelated history cannot authorize a direct request.
+        project = project_for(data["projectId"], worker=True)
+        text = BROWSER["original"](dict(threadId=actor, turnId=turn,
+                                        userMessageId=data["userMessageId"]), host_events)
+        active = (not BROWSER["DENY"].search(text)
+                  and bool(BROWSER["reference"](project["project_id"], host_events)))
+    running = False
+    for ev in host_events(actor, (b"task_started", b"task_complete", b"turn_aborted")):
+        if ev.get("type") == "task_started":
+            running = ev["turn_id"] == turn
+        elif ev.get("type") in ("task_complete", "turn_aborted") and ev["turn_id"] == turn:
+            running = False
+    return BROWSER["decide"](data, active and running and BROWSER["clear_since"](actor, turn, host_events))
+
+
 def handle(data):
     action = data["action"]
     if action == "lookup":
         return lookup(data)
+    if action == "browserCheck":
+        try:
+            return browser_check(data)
+        except ERRORS:
+            return dict(allowed=False, next="unverified")
     route = data["route"]
     if action == "verifyTurn":
         return verify_turn(route, data["sourceTurn"])
