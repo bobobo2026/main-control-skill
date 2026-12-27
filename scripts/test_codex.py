@@ -263,10 +263,10 @@ with tempfile.TemporaryDirectory() as tmp:
                    dict(goal="仅用原生完成事件，不另跨线程发信")):
         assert not plan(dict(base, **update))["ready"]
     assert not plan(base, a)["ready"]
-    for update in (dict(noNotify=True), dict(explicitPermission=False), dict(otherChannel=True),
+    for index, update in enumerate((dict(noNotify=True), dict(explicitPermission=False), dict(otherChannel=True),
                    dict(userMessageId=""), dict(authorizationKind="delegation"),
-                   dict(lines=[dict(line, hostAllowed=False)]), dict(lines=[dict(line, canSend=False)])):
-        fallback = plan(dict(base, taskId="silent", **update))
+                   dict(lines=[dict(line, hostAllowed=False)]), dict(lines=[dict(line, canSend=False)]))):
+        fallback = plan(dict(base, taskId=f"silent-{index}", **update))
         assert fallback["ready"] and fallback["route"]["channel"] == "record"
         assert fallback["notice"] and "send_message_to_thread" not in fallback["prompt"]
 

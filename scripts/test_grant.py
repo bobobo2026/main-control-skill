@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert call(n,"grant",revoke)["revoked"]
         assert not call(n,"receipt",pay,True)["reserved"]
         assert not call(n,"grant",dict(check,action="return",target=uid(n)),True)["allowed"]
-        assert call(n,"dispatch",order)["route"]["channel"] == "record"
+        assert call(n,"dispatch",dict(order,taskId="after-revoke"))["route"]["channel"] == "record"
     assert call(20,"grant",dict(revoke,scope="all",operations=["create","dispatch","return"]))["revoked"]
     before = config.read_bytes()
     sync()

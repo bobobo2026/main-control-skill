@@ -95,6 +95,8 @@ def verify(data):
         return dict(status="unverified")
     if call["tool"] == "create_thread":
         right_target = args["target"]["projectId"] == seen["projectId"]
+    elif is_probe(call):
+        right_target = args["threadId"] == receipt["threadId"]
     elif call["tool"] == "send_message_to_thread":
         route = json.loads(args["prompt"].splitlines()[0].removeprefix("大衍路由 "))
         right_target = (route["source"] == args["threadId"] == receipt["threadId"]
@@ -106,3 +108,17 @@ def verify(data):
     if not right_target:
         return dict(status="unverified")
     return compare(args, seen.get("model"), seen.get("reasoningEffort"))
+
+
+WAKE_PREFIX = "仅核验本项目持久专线能否唤醒。遵守角色检查，不做业务、不改文件、不用浏览器、不恢复历史工作、不发信。最终只回复 "
+
+
+def wake_prompt(data, thread):
+    import hashlib
+    key = [data["projectId"], data["taskId"], data["mainTurn"], thread]
+    return WAKE_PREFIX + "WAKE-" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:20]
+
+
+def is_probe(call):
+    return (call["tool"] == "send_message_to_thread"
+            and call["arguments"]["prompt"].startswith(WAKE_PREFIX))

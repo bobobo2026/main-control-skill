@@ -112,7 +112,7 @@ def main():
                     or not grant["permitted"](p["project_id"], "create", d["userMessageId"], kind == "standing")):
                 sys.exit("unverified execution thread")
             check = d.get("initialization", {})
-            if (check.get("call", {}).get("tool") != "create_thread"
+            if (check.get("projectId") != p["project_id"] or check.get("call", {}).get("tool") != "create_thread"
                     or check.get("receipt", {}).get("threadId") != target
                     or check["receipt"].get("turnId") != d["turnId"]):
                 sys.exit("missing initialization evidence")

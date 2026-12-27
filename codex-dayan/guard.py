@@ -53,7 +53,7 @@ def allowed(event, project):
     action = tool[len(prefix):]
     tid = args.get("threadId")
     main = project["main"]
-    if action == "list_threads":
+    if action in ("list_threads","list_projects"):
         return True
     if action == "set_thread_title":
         return tid == main
@@ -61,7 +61,13 @@ def allowed(event, project):
         if tid == main or tid in project["threads"]:
             return True
         grant = runpy.run_path(str(HERE / "grant.py"))["status"](project["project_id"])
-        return tid is not None and tid == grant.get("source", {}).get("threadId")
+        if tid is not None and tid == grant.get("source", {}).get("threadId"):
+            return True
+        # Before enrollment only allow metadata for a native, planned creation.
+        if not tid or args.get("includeTurns") is not False:
+            return False
+        handoff = runpy.run_path(str(HERE / "handoff.py"))
+        return handoff["created_here"](project, tid)
     if action not in ("send_message_to_thread", "create_thread"):
         return False
     policy = runpy.run_path(str(HERE / "model_policy.py"))
@@ -71,8 +77,13 @@ def allowed(event, project):
         return False
     if action == "create_thread":
         target = args["target"]
-        return (target.get("type") == "project" and target["projectId"] == project["project_id"]
-                and args["prompt"].startswith(policy["CREATE_PROMPT"] + "\n"))
+        return (target.get("type") == "project" and target.get("projectId")
+                and target.get("environment") == {"type":"local"}
+                and args["prompt"].startswith(policy["CREATE_PROMPT"] + "\n")
+                and handoff["claim_call"](project,call,event.get("turn_id")))
+    if policy["is_probe"](call):
+        return (tid != main and tid in project["threads"]
+                and handoff["claim_call"](project,call,event.get("turn_id")))
     route = json.loads(args["prompt"].splitlines()[0].removeprefix("大衍路由 "))
     if tid == main or tid not in project["threads"] or not handoff["prepared"](project, route, args["prompt"]):
         return False
@@ -87,7 +98,8 @@ def allowed(event, project):
             and route["main"] == main and route["projectId"] == project["project_id"]
             and route["source"] == tid and route.get("channel") in ("record", "conditional", "explicit")
             and route.get("taskId") and route.get("mainTurn")
-            and (not event.get("turn_id") or event["turn_id"] == route["mainTurn"]))
+            and event.get("turn_id") == route["mainTurn"]
+            and handoff["claim_call"](project,call,event["turn_id"]))
 
 
 def guard(event):

@@ -134,6 +134,10 @@ def ledger(project):
             db.execute("""CREATE TABLE IF NOT EXISTS model_plans(
                 call_hash TEXT PRIMARY KEY, task TEXT, parent TEXT, thinking TEXT,
                 failures INTEGER, modes TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS attempts(
+                call_hash TEXT PRIMARY KEY, task TEXT, parent TEXT, worker TEXT,
+                kind TEXT, prior TEXT, mid TEXT, standing INTEGER, state TEXT, target TEXT)""")
+            db.execute("CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task,state)")
             db.execute("CREATE INDEX IF NOT EXISTS model_task ON model_plans(task)")
             db.execute("""CREATE TABLE IF NOT EXISTS notifications(
                 request TEXT, event TEXT, token TEXT, route TEXT, turn TEXT,
@@ -148,7 +152,17 @@ def prior_efforts(db, task):
     return db.execute("SELECT thinking, failures FROM model_plans WHERE task=?", (task,)).fetchall()
 
 
-def remember_plan(project, data, call, route=None):
+def completed(project, tid, turn, **checks):
+    return ACCESS["completed"](session_file, ROLE["project_root"], project, tid, turn, **checks)
+
+
+def pending_attempt(db, task, parent):
+    return db.execute("""SELECT kind,worker,state FROM attempts WHERE task=? AND
+        (state IN ('planned','sending') OR (parent=? AND state='received')) LIMIT 1""",
+        (task, parent)).fetchone()
+
+
+def remember_plan(project, data, call, route=None, prior=None):
     """Commit the exact tool arguments as a digest, never the business prompt."""
     profile = data["taskProfile"]
     task = data["taskId"]
@@ -157,6 +171,26 @@ def remember_plan(project, data, call, route=None):
         # Recheck under the writer lock in case another planner raised the floor.
         if POLICY["EFFORT"].index(thinking) < POLICY["minimum"](profile, prior_efforts(db, task)):
             raise ValueError("同单推理档位已上调，需重新核验")
+        key = sha(canonical(call))
+        parent = data["mainTurn"]
+        worker = call["arguments"].get("threadId")
+        kind = "business" if route else "wake" if worker else "create"
+        if pending_attempt(db, task, parent):
+            if (data.get("prompt") == call["arguments"]["prompt"] or data.get("call") == call) and db.execute(
+                    "SELECT 1 FROM attempts WHERE call_hash=? AND state='planned'", (key,)).fetchone():
+                return
+            raise ValueError("同单已预检、签收或投递未明，先核原单，禁止重复投递")
+        if db.execute("""SELECT 1 FROM assignments WHERE task=? AND parent=? AND turn IS NOT NULL""",
+                      (task,parent)).fetchone():
+            raise ValueError("原单已有签收，禁止换线重发")
+        if worker and db.execute("""SELECT 1 FROM attempts WHERE worker=? AND state IN ('planned','sending')
+                AND (prior IS NOT NULL OR ? IS NOT NULL)""", (worker,prior)).fetchone():
+            raise ValueError("该专线已有未决派单，先核原单")
+        if prior and not completed(project,worker,prior):
+            raise ValueError("最近执行轮已变化，重新核对")
+        db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,NULL)",
+                   (key, task, parent, worker, kind, prior, data.get("userMessageId"),
+                    data.get("authorizationKind") == "standing", "planned"))
         if route:
             save_assignment(db, route, call["arguments"]["prompt"])
         db.execute("INSERT OR IGNORE INTO model_plans VALUES(?,?,?,?,?,?)",
@@ -181,6 +215,113 @@ def matches_plan(project, call, parent=None, before_send=False):
             if any(POLICY["EFFORT"].index(level) > rank for level, _ in prior_efforts(db, row[2])):
                 return False
     return True
+
+
+def claim_call(project, call, parent):
+    """Optional hook: recheck live consent and consume the exact plan once."""
+    grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
+    key = sha(canonical(call))
+    with ledger(project) as db:
+        row = db.execute("""SELECT kind,worker,prior,mid,standing,parent FROM attempts
+                          WHERE call_hash=? AND state='planned'""", (key,)).fetchone()
+        if not row or parent != row[5]:
+            return False
+        kind, worker, prior, mid, standing, _ = row
+        ops = ["dispatch"]
+        if kind == "create":
+            ops.append("create")
+        if kind == "business" and parse_prompt(call["arguments"]["prompt"])["channel"] != "record":
+            ops.append("return")
+        if any(not grant["permitted"](project["project_id"], op, mid, standing) for op in ops):
+            return False
+        if prior and not completed(project, worker, prior):
+            return False
+        db.execute("UPDATE attempts SET state='sending' WHERE call_hash=?", (key,))
+        return True
+
+
+def created_here(project, tid):
+    """Authorize metadata lookup for an unregistered initialization receipt only."""
+    if not uuid(tid):
+        return False
+    with read_ledger(project) as db:
+        if not db:
+            return False
+        pending = dict(db.execute("""SELECT call_hash,parent FROM attempts
+                       WHERE kind='create' AND state IN ('planned','sending')"""))
+    if not pending:
+        return False
+    for ev in host_events(project["main"], b'McpToolCall'):
+        item = ev.get("item", {})
+        if (ev.get("type") != "item_completed" or ev.get("thread_id") != project["main"]
+                or item.get("type") != "McpToolCall" or item.get("server") != "codex_app"
+                or item.get("tool") != "create_thread" or item.get("status") != "completed"):
+            continue
+        key = sha(canonical(dict(tool="create_thread",arguments=item["arguments"])))
+        if key not in pending or pending[key] != ev.get("turn_id"):
+            continue
+        result = item.get("result") or {}
+        if result.get("isError") is False:
+            receipt = json.loads(result["content"][0]["text"])
+            if receipt.get("threadId") == tid and uuid(receipt["turnId"]) and not receipt.get("error"):
+                return True
+    return False
+
+
+def transport_result(project, call, parent):
+    """Exact, unique typed host result. An error, timeout or missing receipt alone proves nothing."""
+    matches = []
+    main = project["main"]
+    for ev in host_events(main, b'McpToolCall'):
+        item = ev.get("item", {})
+        if (ev.get("type") == "item_completed" and ev.get("thread_id") == main
+                and ev.get("turn_id") == parent and item.get("type") == "McpToolCall"
+                and item.get("server") == "codex_app" and item.get("tool") == call["tool"]
+                and item.get("arguments") == call["arguments"]):
+            matches.append(item)
+    if len(matches) != 1:
+        return None, None
+    item = matches[0]
+    result = item.get("result") or {}
+    payload = json.loads(result["content"][0]["text"])
+    if item.get("status") == "completed" and result.get("isError") is False and not payload.get("error"):
+        return "received", payload
+    # Only explicit pre-delivery routing failures can release the owner.
+    if (result.get("isError") is True and payload.get("delivered") is False
+            and payload.get("code") in ("thread_not_found", "project_not_found", "thread_archived")
+            and not payload.get("turnId")):
+        return "failed", payload
+    return None, None
+
+
+def settle(project, call, receipt=None):
+    """Resolve initialization or a provably undelivered call. Business receipts use record."""
+    key = sha(canonical(call))
+    with ledger(project) as db:
+        kind, parent, worker, task = db.execute(
+            "SELECT kind,parent,worker,task FROM attempts WHERE call_hash=?", (key,)).fetchone()
+    outcome, value = transport_result(project, call, parent)
+    if not outcome or (outcome == "failed") != (receipt is None):
+        return False
+    if receipt is not None:
+        if (kind == "business" or any(receipt[k] != value[k] for k in ("threadId", "turnId"))
+                or not uuid(receipt["threadId"]) or not uuid(receipt["turnId"])):
+            return False
+        if kind == "create" and not completed(project, receipt["threadId"], receipt["turnId"]):
+            return False
+        if kind == "wake" and (worker != receipt["threadId"] or not completed(
+                project, worker, receipt["turnId"], parent=parent,
+                answer=call["arguments"]["prompt"].removeprefix(POLICY["WAKE_PREFIX"]))):
+            return False
+        outcome = "verified"
+    with ledger(project) as db:
+        if outcome == "failed" and db.execute(
+                "SELECT 1 FROM assignments WHERE task=? AND parent=? AND turn IS NOT NULL",
+                (task,parent)).fetchone():
+            return False
+        return db.execute("""UPDATE attempts SET state=?,target=? WHERE call_hash=?
+                   AND state IN ('planned','sending',?)""",
+                   (outcome,value.get("threadId"),key,outcome)).rowcount == 1
 
 
 def save_assignment(db, route, prompt):
@@ -228,6 +369,11 @@ def verify_turn(route, turn):
     observed = ACCESS["observe"](session_file, route["source"], turn)
     ref = route.get("access",{}).get("browserSource")
     consent = not ref or (ref.get("threadId") == route["main"] and ACCESS["specific_consent"](ref, host_events))
+    if route.get("authorizationKind") == "standing":
+        grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
+        info = grant["status"](project["project_id"])
+        consent = (consent and "dispatch" in info["operations"] and
+                   (route["channel"] == "record" or route["userMessageId"] == info["source"]["userMessageId"]))
     return dict(result, permissions=observed, accessMatched=consent and ACCESS["fits_current_turn"](route, observed))
 
 
@@ -574,6 +720,13 @@ def handle(data):
                 return dict(recorded=False, reason="receipt_mismatch", notice=NOTICE)
             if not row[0] and worker_turn(route, row[1]) not in (None, turn):
                 return dict(recorded=False, reason="receipt_mismatch", notice=NOTICE)
+            if db.execute("""SELECT 1 FROM attempts WHERE task=? AND parent=? AND worker=?
+                            AND kind='business' AND (state='failed' OR prior=?)""",
+                          (route["taskId"],route["mainTurn"],route["source"],turn)).fetchone():
+                return dict(recorded=False, reason="receipt_mismatch", notice=NOTICE)
+            db.execute("""UPDATE attempts SET state='received' WHERE task=? AND parent=? AND worker=?
+                          AND kind='business' AND state IN ('planned','sending')""",
+                       (route["taskId"],route["mainTurn"],route["source"]))
             db.execute("UPDATE assignments SET turn=?,recorded=1 WHERE route=?", (turn, key))
             observed = ACCESS["observe"](session_file, route["source"], turn)
             result = dict(recorded=True, sourceTurn=turn, taskId=route["taskId"], channel=route["channel"],

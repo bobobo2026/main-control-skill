@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory() as tmp:
     packet = plan()
     route = packet["route"]
     assert route["channel"] == "explicit" and not lookup()["found"]
-    assert plan(taskId="offline",canRecord=False)["notice"] and plan(taskId="offline",canRecord=False)["route"]["channel"] == "record"
+    offline = plan(taskId="offline",canRecord=False)
+    assert offline["notice"] and offline["route"]["channel"] == "record"
     assert not record(route, actor=worker) and not record(route, target=wrong)
     assert not record(route, actual=None) and not record(route, fail=True)
     assert not record(dict(route, mainTurn=other)) and not proof(route)

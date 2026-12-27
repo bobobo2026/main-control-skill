@@ -124,17 +124,26 @@ with tempfile.TemporaryDirectory() as tmp:
     low = dict(line, currentModel=LOWER[0], currentThinking="low")
     reuse = plan(taskId="reuse",lines=[low])["call"]["arguments"]
     assert (reuse["model"],reuse["thinking"]) == (ASTRA,"medium")
-    new = dict(hostAllowed=True,creationConditionsMet=True,createAllowed=True,supportsSelection=True)
-    init = plan(lines=[],create=new)
+    native = dict(id=MAIN,kind="codex",hostId="local",cwd=tmp,projectId="native")
+    new = dict(localProjectIds=["native"],localMain=native,hostAllowed=True,creationConditionsMet=True,createAllowed=True,supportsSelection=True)
+    assert not blocked(APP+"list_projects",{})
+    for bad in (dict(new, localProjectIds=[]),dict(new,localMain=None),dict(new,localMain=dict(native,id=LINE)),
+                dict(new,localMain=dict(native,kind="chatgpt")),dict(new,localMain=dict(native,hostId="remote"))):
+        assert "call" not in plan(lines=[],create=bad)
+    init = plan(lines=[],create=new,taskId="init")
     assert not init["ready"] and init["initializationOnly"]
-    assert not blocked(APP+"create_thread",init["call"]["arguments"])
+    assert init["call"]["arguments"]["target"]["projectId"] == "native"
+    assert "call" not in plan(lines=[],create=new,taskId="init")
     for limits in (dict(creationConditionsMet=False),dict(availableModels=LOWER),
                    dict(availableThinking=["low"]),dict(supportsThinking=False)):
         assert "call" not in plan(lines=[],create=dict(new,**limits))
-    assert plan(lines=[dict(low,supportsSelection=False)],create=new)["initializationOnly"]
+    assert plan(taskId="unsupported-line",lines=[dict(low,supportsSelection=False)],create=new)["initializationOnly"]
     # A restricted line can raise the floor. Preserve that floor after switching lines.
     high = plan(taskId="retry",lines=[dict(line,availableThinking=["high","xhigh"])])
     assert high["selection"]["thinking"] == "high"
+    assert "call" not in plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
+    assert run("handoff.py", data=dict(action="record",route=high["route"],
+           receipt=dict(threadId=LINE,turnId=TURN),isError=False))["recorded"]
     retry = plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
     assert retry["selection"]["thinking"] == "xhigh"
     assert blocked(APP+"send_message_to_thread", high["call"]["arguments"])
@@ -148,7 +157,9 @@ with tempfile.TemporaryDirectory() as tmp:
         path = home/"sessions/2026/01/01"/("rollout-test-"+tid+".jsonl")
         path.parent.mkdir(parents=True,exist_ok=True)
         rows = [dict(type="session_meta",payload=dict(id=tid,cwd=tmp)),
-                dict(type="turn_context",payload=dict(turn_id=TURN,model=model,effort=effort))]
+                dict(type="event_msg",payload=dict(type="task_started",turn_id=TURN)),
+                dict(type="turn_context",payload=dict(turn_id=TURN,model=model,effort=effort)),
+                dict(type="event_msg",payload=dict(type="task_complete",turn_id=TURN))]
         path.write_text("".join(json.dumps(row)+"\n" for row in rows))
 
     for packet,tid in ((init,NEW),(plan(),LINE),(opt_out,LINE),(elevated,NEW)):
@@ -159,14 +170,28 @@ with tempfile.TemporaryDirectory() as tmp:
         assert blocked(tool,args,turn_id=MSG)
         receipt = dict(threadId=tid,turnId=TURN)
         seen = dict(receipt,source="turn",projectId="p",model=ASTRA,reasoningEffort=args["thinking"])
-        correct = dict(call=call,receipt=receipt,observation=seen)
+        correct = dict(call=call,receipt=receipt,observation=seen,projectId="p")
+        assert blocked(tool,args)
+        if tid == NEW:
+            seen["projectId"] = "native"
+            sender = home/"sessions/2026/01/01"/("rollout-test-"+MAIN+".jsonl")
+            sender.parent.mkdir(parents=True,exist_ok=True)
+            if not sender.exists():
+                sender.write_text(json.dumps(dict(type="session_meta",payload=dict(id=MAIN,cwd=tmp)))+"\n")
+            item = dict(type="McpToolCall",server="codex_app",tool="create_thread",arguments=args,
+                        status="completed",result=dict(isError=False,content=[dict(text=json.dumps(receipt))]))
+            with sender.open("a") as stream:
+                stream.write(json.dumps(dict(type="event_msg",payload=dict(type="item_completed",
+                             thread_id=MAIN,turn_id=TURN,item=item)))+"\n")
+            assert not blocked(APP+"read_thread",dict(threadId=NEW,includeTurns=False))
+            assert blocked(APP+"read_thread",dict(threadId=NEW))
         observation_file(tid,LOWER[0],"low")
         assert run("dispatch.py","--verify",data=correct)["status"] == "mismatch"
         observation_file(tid,ASTRA,args["thinking"])
         for delta, expected in (({},"matched"),(dict(model=LOWER[1]),"mismatch"),
                                 (dict(reasoningEffort="low"),"mismatch"),(dict(projectId="other"),"unverified"),
                                 (dict(turnId=MSG),"unverified"),(dict(source="thread"),"unverified")):
-            data = dict(call=call,receipt=receipt,observation=dict(seen,**delta))
+            data = dict(correct,observation=dict(seen,**delta))
             assert run("dispatch.py","--verify",data=data)["status"] == expected
         tampered = [dict(model=m) for m in LOWER+["invented",None]]
         tampered += [dict(thinking=t) for t in ("none","minimal","low","persistent",None)]
@@ -177,7 +202,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert blocked(tool,fake), fake
             # Even matching falsified request and observation fields must not pass.
             observation = dict(seen,model=fake.get("model"),reasoningEffort=fake.get("thinking"))
-            data = dict(call=dict(call,arguments=fake),receipt=receipt,observation=observation)
+            data = dict(correct,call=dict(call,arguments=fake),observation=observation)
             assert run("dispatch.py","--verify",data=data)["status"] != "matched"
     original = catalog[-1]
     for available in (catalog[:-1], [dict(original,visibility="hide")],
@@ -188,8 +213,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "call" not in denied and "Astra" in denied["reason"]
         assert blocked(APP+"create_thread",init["call"]["arguments"])
     (home/"models_cache.json").write_text(json.dumps(dict(models=catalog)))
-    creation = dict(call=init["call"], receipt=dict(threadId=NEW,turnId=TURN),
-                    observation=dict(source="turn",projectId="p",threadId=NEW,turnId=TURN,
+    creation = dict(projectId="p",call=init["call"], receipt=dict(threadId=NEW,turnId=TURN),
+                    observation=dict(source="turn",projectId="native",threadId=NEW,turnId=TURN,
                                      model=ASTRA,reasoningEffort="medium"))
     observation_file(NEW,ASTRA,"medium")
     enroll = dict(initialization=creation,projectId="p", threadId=NEW, turnId=TURN, title="fixture ｜ 转写",
@@ -207,7 +232,7 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             raise AssertionError("invalid registration")
     run("role.py","--enroll",data=enroll)
-    alternate = plan(lines=[dict(low,availableModels=LOWER),dict(line,threadId=NEW)])
+    alternate = plan(taskId="init",lines=[dict(low,availableModels=LOWER),dict(line,threadId=NEW)])
     assert alternate["call"]["arguments"]["threadId"] == NEW
     assert alternate["call"]["arguments"]["model"] == ASTRA
     # A previous session's capability is a snapshot. A restriction appearing after

@@ -69,6 +69,36 @@ def recovery(excluded, *, project_missing=False, active=False):
                 grantsPermission=False, continueIndependent=True)
 
 
+def native_target(project, new, catalog):
+    """A migrated registry id scopes permissions, not the native create_thread target."""
+    if not catalog:
+        return None
+    owner = new.get("localMain")
+    if "localMain" not in new:
+        pid = project["project_id"]
+        return pid if pid and catalog.count(pid) == 1 else None
+    if not isinstance(owner,dict):
+        return None
+    pid = owner.get("projectId")
+    if (owner.get("id") == project["main"] and owner.get("kind") == "codex"
+            and owner.get("hostId") == "local" and pid and catalog.count(pid) == 1
+            and HANDOFF["ROLE"]["project_root"](owner["cwd"]) == Path(project["root"]).resolve()):
+        return pid
+    return None
+
+
+def cold_turn(line, project, observed):
+    latest = line.get("lastTurn") or {}
+    turn = latest.get("id")
+    if (line.get("wakeAllowed") is True and line.get("hostId") == "local"
+            and line.get("cwd") and HANDOFF["ROLE"]["project_root"](line["cwd"]) == Path(project["root"]).resolve()
+            and valid_id(turn) and latest.get("status") == "completed"
+            and not latest.get("error") and not latest.get("activeFlags")
+            and observed["turn"] in (None, turn) and HANDOFF["completed"](project, line["threadId"], turn)):
+        return turn
+    return None
+
+
 def preflight(data):
     role = runpy.run_path(str(Path(__file__).with_name("role.py")))
     main = os.environ.get("CODEX_THREAD_ID")
@@ -85,7 +115,8 @@ def preflight(data):
             raise ValueError("missing " + field)
     if not valid_id(data["mainTurn"]) or not re.fullmatch(r"[\w.-]+", data["taskId"]):
         raise ValueError("invalid turn or task")
-    if data.get("dispatchAllowed") is not True or data.get("revoked") is not False:
+    if (data.get("dispatchAllowed") is not True or data.get("revoked") is not False
+            or data.get("dispatchHostAllowed") is False or data.get("denied") is True):
         return dict(ready=False, reason="派发许可未核实")
     grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
     standing = data.get("authorizationKind") == "standing"
@@ -100,6 +131,17 @@ def preflight(data):
                and data.get("noNotify") is False and data.get("otherChannel") is False)
     with HANDOFF["ledger"](project) as db:
         previous = HANDOFF["prior_efforts"](db, data["taskId"])
+        pending = HANDOFF["pending_attempt"](db, data["taskId"], data["mainTurn"])
+        if pending and "prompt" not in data and "call" not in data:
+            return dict(ready=False, activeThread=pending[1], stage=pending[0], state=pending[2],
+                        reason="同单已预检、签收或投递未明，先核原单，禁止重复投递",
+                        recovery=recovery([], active=True))
+        attempts = db.execute("SELECT kind,worker,state,target FROM attempts WHERE task=? AND parent=?",
+                              (data["taskId"], data["mainTurn"])).fetchall()
+        occupied = {r[0] for r in db.execute("""SELECT worker FROM attempts WHERE state IN ('planned','sending')
+                    AND prior IS NOT NULL AND task!=?""", (data["taskId"],))}
+    failed = {worker for _,worker,state,_ in attempts if state == "failed"}
+    probed = {worker for kind,worker,state,_ in attempts if state == "verified" and kind == "wake"}
     options = list(POLICY["candidates"](data["taskProfile"], previous))
     if not options:
         return dict(ready=False, reason=POLICY["UNAVAILABLE"])
@@ -107,7 +149,7 @@ def preflight(data):
     browser = ACCESS["local_reference"](data, spec, main, HANDOFF["host_events"])
     if browser:
         spec["browserSource"] = browser
-    choices, excluded = [], []
+    choices, excluded, probes = [], [], []
     # A migrated directory can still have valid threads even if its old project
     # identifier is absent on this host. A catalog can veto creation only.
     new = data.get("create") or {}
@@ -115,7 +157,13 @@ def preflight(data):
     if "localProjectIds" in new and (not isinstance(catalog, list) or any(
             not isinstance(v, str) or not v.strip() for v in catalog)):
         raise ValueError("本地项目列表格式错误")
-    project_missing = catalog is not None and pid not in catalog
+    native_id = native_target(project, new, catalog)
+    project_missing = bool(new) and not native_id
+    if native_id and any(p is not project and p.get("project_id") == native_id for p in rows):
+        raise ValueError("原生项目已登记到其他项目")
+    for kind, _, state, target in attempts:
+        if kind == "create" and state == "verified" and target not in project["threads"]:
+            return dict(ready=False, reason="新建已核实，须先登记原会话", activeThread=target)
     seen = set()
     for line in data["lines"]:
         tid = line["threadId"]
@@ -129,32 +177,55 @@ def preflight(data):
         observed = ACCESS["observe"](HANDOFF["session_file"], tid)
         status = line.get("status") or {}
         flags = status.get("activeFlags") or []
-        approval = "waitingOnApproval" in flags
-        if line.get("activeTaskId") == data["taskId"] and (
-                status.get("type") == "active" or approval):
+        latest = line.get("lastTurn") or {}
+        approval = "waitingOnApproval" in flags or "waitingOnApproval" in (latest.get("activeFlags") or [])
+        busy = (status.get("type") == "active" or flags or approval or line.get("activeTaskId") or latest.get("activeFlags")
+                or latest.get("status") in ("inProgress","active","waitingOnApproval"))
+        if line.get("activeTaskId") == data["taskId"]:
             current = unavailable(line, observed, "waiting_approval" if approval else "in_use",
                                   "原单等待宿主审批" if approval else "原单执行中")
             return dict(ready=False, reason="原单仍在执行或等待审批，禁止重复派发",
                         recovery=recovery([current], project_missing=project_missing, active=True),
                         activeThread=tid, status=line["status"], observed=observed)
-        if line.get("denied") is True:
+        if tid in failed or tid in occupied:
+            excluded.append(unavailable(line, observed, "failed" if tid in failed else "in_use",
+                                        "已确认未投递，换线" if tid in failed else "另有未决唤醒"))
+            continue
+        if line.get("denied") is True or line.get("archived") or line.get("hostId","local") != "local":
             excluded.append(unavailable(line, observed, "denied", "明确拒绝，不可重试"))
             continue
-        if status.get("type") != "idle" or flags:
+        cold = status.get("type") == "notLoaded"
+        prior = cold_turn(line, project, observed) if cold and not busy else None
+        if prior and (not valid_id(mid) or data.get("authorizationKind") not in ("standing","userMessage")
+                      or data.get("dispatchHostAllowed") is not True or data.get("canRecord") is not True):
+            prior = None
+        if busy or (status.get("type") != "idle" and not prior):
             if approval:
                 code, why = "waiting_approval", "等待宿主审批，保留原任务"
-            elif flags or status.get("type") == "active":
+            elif busy:
                 code, why = "in_use", "会话正在使用，不打断"
             elif status.get("type") == "notLoaded":
-                code, why = "not_loaded", "会话尚未加载，不代表缺少模型或用户授权"
+                code, why = "not_loaded", "未加载，需核本机归属、末轮完成、权限和原生投递许可"
             else:
                 code, why = "unknown_status", "缺少可信的空闲状态"
             excluded.append(unavailable(line, observed, code, why))
             continue
-        if line.get("canExecute") is not True:
+        if not cold and line.get("canExecute") is not True:
             excluded.append(unavailable(line, observed, "execution_unverified", "执行能力未核实"))
             continue
-        reason = ACCESS["checkout"](spec, line, observed)
+        # Migrated history may have no permission metadata. A metadata-only
+        # probe is permitted only when the host explicitly supports it.
+        plan = POLICY["choose"](options, line)
+        if cold and (observed["approval"] == "unknown" or observed["sandbox"] == "unknown"):
+            if (plan and line.get("probeAllowed") is True and tid not in probed
+                    and not (observed["sandbox"] == "read-only" and (spec["mode"] != "read" or spec["requireReturn"]))
+                    and (not spec["requireReturn"] or channel(line,allowed,standing) != "record")
+                    and not any(line.get("tools", {}).get(k) == "denied" for k in spec["requiredTools"])):
+                probes.append((tid, plan, prior, observed))
+            else:
+                excluded.append(unavailable(line, observed, "execution_unverified", "缺少权限或审批记录"))
+            continue
+        reason = ACCESS["checkout"](spec, line, observed, cold_verified=bool(prior))
         if reason:
             missing = any(line.get("tools", {}).get(k) != "allowed" for k in spec["requiredTools"])
             excluded.append(unavailable(line, observed, "tool_unavailable" if missing else "write_unverified", reason))
@@ -164,17 +235,32 @@ def preflight(data):
         if spec["requireReturn"] and mode == "record":
             excluded.append(unavailable(line, observed, "return_unverified", "不能核实回传所需权限或记账能力"))
             continue
-        plan = POLICY["choose"](options, line)
-        if plan:
-            choices.append((mode, tid, plan, observed, line))
+        if plan and cold and line.get("canExecute") is not True:
+            if tid not in probed and line.get("probeAllowed") is True:
+                probes.append((tid, plan, prior, observed))
+            else:
+                excluded.append(unavailable(line, observed, "execution_unverified", "缺少直投或首次无业务探针条件"))
+        elif plan:
+            choices.append((mode, tid, plan, observed, line, prior))
         else:
             excluded.append(unavailable(line, observed, "model_unavailable", POLICY["UNAVAILABLE"]))
+    if not choices and probes:
+        tid, plan, prior, observed = probes[0]
+        args = dict(threadId=tid, prompt=POLICY["wake_prompt"](data,tid),
+                    model=plan["model"], thinking=plan["thinking"])
+        call = dict(tool="send_message_to_thread", arguments=args)
+        check_parameters(data, call)
+        HANDOFF["remember_plan"](project, data, call, prior=prior)
+        return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed,
+                    notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
     if not choices:
         plan = POLICY["choose"](options, new)
-        if (not project_missing and plan and new.get("creationConditionsMet") is True and new.get("hostAllowed") is True
+        if (native_id and not any(a[0] == "create" for a in attempts) and plan
+                and data.get("authorizationKind") in ("standing", "userMessage")
+                and new.get("creationConditionsMet") is True and new.get("hostAllowed") is True
                 and new.get("createAllowed") is True and valid_id(mid)
                 and grant["permitted"](pid, "create", mid, standing)):
-            args = dict(target=dict(type="project", projectId=pid, environment=dict(type="local")),
+            args = dict(target=dict(type="project", projectId=native_id, environment=dict(type="local")),
                         model=plan["model"], thinking=plan["thinking"], prompt=POLICY["create_prompt"](data))
             call = dict(tool="create_thread", arguments=args)
             check_parameters(data, call)
@@ -188,12 +274,14 @@ def preflight(data):
                    "check_model_selection": POLICY["UNAVAILABLE"],
                    "preserve_active_work": "候选会话都在执行或待审批"}
         why = reasons.get(advice["action"], "无可用的已核权专线")
+        if failed:
+            why += "。已有明确未投递记录，须另选合规目标"
         if project_missing:
-            why += "。本地项目列表未匹配原编号，已停止按此编号新建"
+            why += "。未核实本机原生项目编号，已停止新建"
         return dict(ready=False, reason=why, recovery=advice, excluded=excluded,
                     notice="当前项未派发。保留原任务，继续其余已获准且无依赖的工作。"
                            "沿用本单用户明确指定的执行方式，不重复索权，不因内部选线暂停整批。")
-    mode, source, plan, observed, selected = max(choices, key=lambda c: CHANNELS.index(c[0]))
+    mode, source, plan, observed, selected, prior = max(choices, key=lambda c: CHANNELS.index(c[0]))
     notify = mode != "record"
     route = dict(projectId=data["projectId"], taskId=data["taskId"], main=main,
                  mainTurn=data["mainTurn"], source=source,
@@ -229,28 +317,46 @@ def preflight(data):
     args = dict(threadId=source, prompt=prompt, model=plan["model"], thinking=plan["thinking"])
     call = dict(tool="send_message_to_thread", arguments=args)
     check_parameters(data, call)
-    HANDOFF["remember_plan"](project, data, call, route)
+    HANDOFF["remember_plan"](project, data, call, route, prior)
     notice = {"explicit": "", "conditional": "反向能力待本线实核，确认许可后才可回传。", "record": NOTICE}
-    return dict(ready=True, route=route, prompt=prompt, notice=notice[mode],
+    return dict(ready=True, wakeAndDispatch=bool(prior), route=route, prompt=prompt, notice=notice[mode],
                 observed=observed, excluded=excluded, selection=plan, call=call)
 
 
 def verify(data):
     call = data["call"]
-    if call["tool"] == "send_message_to_thread":
+    init = call["tool"] == "create_thread"
+    probe = POLICY["is_probe"](call)
+    if data.get("checkFailure") is True:
+        project = HANDOFF["project_for"](data["projectId"])
+        try:
+            failed = HANDOFF["matches_plan"](project, call) and HANDOFF["settle"](project, call)
+        except HANDOFF["ERRORS"]:
+            failed = False
+        if failed:
+            return dict(status="not_delivered", recovery="replan_other_line")
+        return dict(status="unverified", recovery="keep_owner")
+    if call["tool"] == "send_message_to_thread" and not probe:
         route = HANDOFF["parse_prompt"](call["arguments"]["prompt"])
         if "model" not in route and "thinking" not in route:
             return HANDOFF["verify_legacy"](route, data)
     result = POLICY["verify"](data)
     if result["status"] == "matched":
-        project = HANDOFF["project_for"](data["observation"]["projectId"])
+        project = HANDOFF["project_for"](data["projectId"] if init else data["observation"]["projectId"])
         if not HANDOFF["matches_plan"](project, data["call"]):
             return dict(status="mismatch", reason="未命中原始派前参数")
         receipt = data["receipt"]
+        if init and receipt["threadId"] in project["threads"]:
+            return dict(status="unverified")
         if data["call"]["tool"] == "send_message_to_thread" and receipt["threadId"] not in project["threads"]:
             return dict(status="unverified")
-        return HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"],
-                                            data["call"]["arguments"])
+        local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"],
+                                              data["call"]["arguments"])
+        if (init or probe) and local["status"] == "matched":
+            if not HANDOFF["settle"](project, call, receipt):
+                return dict(status="unverified", recovery="keep_owner")
+            local.update(wakeOnly=probe, initializationOnly=init)
+        return local
     return result
 
 

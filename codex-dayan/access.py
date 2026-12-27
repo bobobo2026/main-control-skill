@@ -47,10 +47,11 @@ def requirements(data):
     return dict(mode=mode, requiredTools=sorted(set(tools)), requireReturn=spec.get("requireReturn", False))
 
 
-def checkout(spec, line, observed):
+def checkout(spec, line, observed, *, cold_verified=False):
     """The caller must check live host state. A tool name or model is not permission."""
     status = line.get("status") or {}
-    if status.get("type") != "idle" or status.get("activeFlags"):
+    expected = "notLoaded" if cold_verified else "idle"
+    if status.get("type") != expected or status.get("activeFlags"):
         return "线程未空闲或状态未核实"
     if line.get("denied") is True:
         return "明确拒绝，不可重试"
@@ -128,3 +129,43 @@ def specific_consent(ref, host_events):
                 return False
             found = True
     return found
+
+
+def completed(session_file, project_root, project, tid, turn, *, answer=None, parent=None):
+    """Corroborate a fresh host read with the last local lifecycle, never a title or preview."""
+    from pathlib import Path
+    try:
+        with session_file(tid).open("rb") as stream:
+            header = json.loads(stream.readline())
+            root = Path(project["root"]).resolve()
+            if (header["type"] != "session_meta" or header["payload"]["id"] != tid
+                    or project_root(header["payload"]["cwd"]) != root):
+                return False
+            started = finished = False
+            for line in stream:
+                if not line.endswith(b"\n"):
+                    return False
+                if not any(tag in line for tag in (b'task_started', b'task_complete', b'turn_aborted', b'turn_context')):
+                    continue
+                row = json.loads(line)
+                ev = row["payload"]
+                if row["type"] == "turn_context":
+                    if ev.get("turn_id") != turn or project_root(ev.get("cwd", root)) != root:
+                        started = finished = False
+                    continue
+                if row["type"] != "event_msg":
+                    continue
+                if ev["type"] == "task_started":
+                    started = ev.get("turn_id") == turn
+                    if parent:
+                        attr = ev.get("turn_attribution") or {}
+                        started = (started and attr.get("turn_trigger") == "app_tool_send_message"
+                                   and attr.get("turn_id") == turn and attr.get("parent_turn_id") == parent)
+                    finished = False
+                elif ev["type"] in ("task_complete", "turn_aborted"):
+                    finished = (started and ev["type"] == "task_complete" and ev.get("turn_id") == turn
+                                and (answer is None or ev.get("last_agent_message") == answer))
+                    started = False
+            return finished
+    except (ValueError, TypeError, OSError, AttributeError, KeyError):
+        return False

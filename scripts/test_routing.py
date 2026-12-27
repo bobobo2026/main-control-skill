@@ -420,7 +420,7 @@ with tempfile.TemporaryDirectory() as tmp:
         untouched = plan("approval",lines=candidates,create=migrated)
         assert "call" not in untouched and untouched["recovery"]["action"]=="keep_owner"
         assert untouched["recovery"]["grantsPermission"] is False
-        independent = plan("other-work",lines=candidates,create=migrated)
+        independent = plan("other-work-"+candidates[0]["threadId"],lines=candidates,create=migrated)
         assert independent["ready"] and independent["route"]["source"]==alternate
     chosen = plan("warm",lines=[cold,good],create=migrated)
     assert chosen["ready"] and chosen["route"]["source"]==alternate
@@ -439,6 +439,102 @@ with tempfile.TemporaryDirectory() as tmp:
                     lines=[limited])["ready"]
     append(worker,"turn_context",turn_id=uid(86),model=model,effort="medium",
            approval_policy="never",sandbox_policy={"type":"danger-full-access"})
+
+    # Cold lifecycle. All session events here are synthetic. No actual app calls.
+    def new_cold(n, sandbox="danger-full-access", root=tmp):
+        tid, last = uid(n), uid(n+1)
+        projects[0]["threads"][tid] = "cold"
+        registry.write_text(json.dumps(projects))
+        path = base/"sessions/2026/01/01"/("rollout-test-"+tid+".jsonl")
+        path.write_text(json.dumps(dict(type="session_meta",payload=dict(id=tid,cwd=root)))+"\n")
+        append(tid,"event_msg",type="task_started",turn_id=last)
+        append(tid,"turn_context",turn_id=last,model=model,effort="medium",
+               approval_policy="on-request",sandbox_policy={"type":sandbox})
+        append(tid,"event_msg",type="task_complete",turn_id=last)
+        return dict(cold,threadId=tid,hostId="local",cwd=tmp,lastTurn=dict(id=last,status="completed"),
+                    wakeAllowed=True,probeAllowed=True,canExecute=True,writeVerified=True)
+
+    def guard(packet):
+        return call("guard",dict(session_id=main,hook_event_name="PreToolUse",turn_id=parent,
+                    tool_name="mcp__codex_app__"+packet["call"]["tool"],tool_input=packet["call"]["arguments"]))
+
+    def transport(packet, payload, error=False):
+        item(main,parent,type="McpToolCall",server="codex_app",tool="send_message_to_thread",
+             arguments=packet["call"]["arguments"],status="completed",
+             result=dict(isError=error,content=[dict(text=json.dumps(payload))]))
+
+    ready_line = new_cold(300)
+    for bad in [dict(hostId="remote"),dict(archived=True),dict(wakeAllowed=False),dict(cwd=str(base)),
+                dict(status=busy_status),dict(status=dict(type="notLoaded",activeFlags=["waitingOnApproval"])),
+                dict(lastTurn=dict(id=uid(299),status="completed")),dict(lastTurn=dict(id=uid(301),status="inProgress")),
+                dict(denied=True),dict(supportsSelection=False),dict(canExecute=False,probeAllowed=False)]:
+        assert "call" not in plan("negative",lines=[dict(ready_line,**bad)]),bad
+    assert not plan("wrong-root",lines=[new_cold(302,root=str(base))])["ready"]
+    for changes in (dict(dispatchHostAllowed=False),dict(revoked=True),dict(sourceVerified=False),
+                    dict(canRecord=False),dict(noNotify=True,access=dict(order["access"],requireReturn=True))):
+        assert "call" not in plan("revoked-cold",lines=[ready_line],**changes)
+    assert "call" not in plan("pending-owner",lines=[good,dict(ready_line,activeTaskId="pending-owner",
+                                    status=dict(type="notLoaded",activeFlags=["waitingOnApproval"]))])
+    ro = new_cold(304,"read-only")
+    assert "call" not in plan("ro-write",lines=[ro],access=dict(mode="workspace",requiredTools=[]))
+    assert "call" not in plan("ro-return",lines=[ro],access=dict(order["access"],requireReturn=True))
+    assert plan("ro-cold",lines=[ro])["route"]["channel"] == "record"
+    direct = plan("direct",lines=[ready_line],access=dict(mode="external",requiredTools=[],requireReturn=True))
+    assert direct["ready"] and direct["wakeAndDispatch"] and direct["route"]["channel"]=="conditional"
+    assert not guard(direct) and guard(direct)
+    assert "call" not in plan("direct",lines=[good])
+    assert "call" not in plan("direct",lines=[good],mainTurn=uid(310))
+    assert "call" not in plan("other-cold",lines=[ready_line])
+    direct_ack = dict(threadId=uid(300),turnId=uid(311))
+    assert not record(direct["route"],receipt=dict(direct_ack,turnId=uid(301)))["recorded"]
+    assert record(direct["route"],receipt=direct_ack)["recorded"]
+    assert "call" not in plan("direct",lines=[good])
+
+    migrated_line = new_cold(350,"unknown")
+    assert plan("metadata-only",lines=[migrated_line])["wakeOnly"]
+    probe_line = dict(new_cold(312),canExecute=False)
+    probe = plan("probe",lines=[probe_line],goal="business-sentinel")
+    assert probe["wakeOnly"] and not probe["ready"] and "route" not in probe
+    args = probe["call"]["arguments"]
+    assert "business-sentinel" not in args["prompt"] and not guard(probe) and guard(probe)
+    ack = dict(threadId=uid(312),turnId=uid(314))
+    sample = dict(call=probe["call"],receipt=ack,
+                  observation=dict(ack,source="turn",projectId="p",model=model,reasoningEffort="medium"))
+    transport(probe,ack)
+    append(uid(312),"event_msg",type="task_started",turn_id=uid(314),turn_attribution=dict(
+        turn_trigger="app_tool_send_message",parent_turn_id=parent,turn_id=uid(314)))
+    append(uid(312),"turn_context",turn_id=uid(314),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
+    assert call("dispatch",sample,main,"--verify")["status"]=="unverified"
+    assert "call" not in plan("probe",lines=[good])
+    append(uid(312),"event_msg",type="task_complete",turn_id=uid(314),last_agent_message=args["prompt"].split()[-1])
+    assert call("dispatch",sample,main,"--verify")["wakeOnly"]
+    assert "call" not in plan("probe",lines=[dict(probe_line,lastTurn=dict(id=uid(314),status="completed"))])
+    assert plan("probe",lines=[dict(line,threadId=uid(312))])["ready"]
+
+    for n,details in [(320,dict(code="timeout")),(322,dict(code="thread_not_found",delivered=False))]:
+        candidate = new_cold(n)
+        attempt = plan("failure-"+str(n),lines=[candidate])
+        assert not guard(attempt)
+        failure = dict(call=attempt["call"],checkFailure=True,projectId="p")
+        assert call("dispatch",failure,main,"--verify")["status"]=="unverified"
+        transport(attempt,details,True)
+        check = call("dispatch",failure,main,"--verify")
+        fallback = plan("failure-"+str(n),lines=[candidate,good])
+        if n==320:
+            assert check["status"]=="unverified" and "call" not in fallback
+        else:
+            assert check["status"]=="not_delivered" and fallback["route"]["source"]==alternate
+    race = new_cold(330)
+    queued = plan("race",lines=[race])
+    append(uid(330),"event_msg",type="task_started",turn_id=uid(332))
+    assert guard(queued)
+    revoked_plan = plan("revoked-at-send",lines=[new_cold(340)])
+    config.write_text(json.dumps(dict(grant,revocations=[dict(projectId="p",operations=["dispatch"])])))
+    assert guard(revoked_plan)
+    assert not call("handoff",dict(action="verifyTurn",route=revoked_plan["route"],
+                    sourceTurn=uid(341)),uid(340))["accessMatched"]
+    config.write_text(json.dumps(grant))
 
     # Local-browser permission belongs to the specific user commission, not the tool
     # or the coordinator's dispatch grant. Only fixture user events; no browser.
