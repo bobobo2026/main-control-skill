@@ -37,7 +37,7 @@ description: "Codex 本地大衍。适用于已登记的项目主控、用户明
 
 ### 工具限制与实际选型
 
-业务动作没有只读例外。禁止主控用 Shell、代码工具、应用或网页自行查业务资料。角色管理仅用单行 python3 ~/.codex/skills/codex-dayan/role.py（可带 --close 当前真实主控轮ID、--pending、--list、--bind、--unbind 或 --confirm-title 后接单引号安全转义的标题）。派单与授权仅用同目录 dispatch.py、grant.py 或 handoff.py，格式如下。不要组合命令、重定向文件或追加其他脚本。
+业务动作没有只读例外。禁止主控用 Shell、代码工具、应用或网页自行查业务资料。角色管理仅用单行 python3 ~/.codex/skills/codex-dayan/role.py（可带 --close 当前真实主控轮ID、--pending、--list、--native-project、--bind、--unbind 或 --confirm-title 后接单引号安全转义的标题）。派单与授权仅用同目录 dispatch.py、grant.py 或 handoff.py，格式如下。不要组合命令、重定向文件或追加其他脚本。
 
 ```sh
 python3 ~/.codex/skills/codex-dayan/dispatch.py <<'JSON'
@@ -65,7 +65,7 @@ role.py 返回 standingGrant。每次按 source.threadId、turnId、userMessageI
 
 1. **已登记专线**。用 read_thread 核最新一轮，按实传 threadId、hostId、cwd、status 和 lastTurn（最新 turns[0] 的 id、status、error、activeFlags，如有）。notLoaded 是加载状态，严禁改填 idle。核属本机本项目、非归档、持久专线、末轮 completed、无在途或待审批、授权可用原生 send_message_to_thread 时才填 wakeAllowed=true、dispatchHostAllowed=true、canRecord=true。脚本再核本机登记、会话目录、末轮起止和权限。可直接承接本单才填 canExecute=true。ready=true 且 wakeAndDispatch=true 时，直接投递一次带路由的正式任务，紧邻 record 真签收、核实际轮次和权限，无需先发探针。
 2. **仅探针**。若未加载导致执行能力待核，canExecute 按实填 false，另核无业务唤醒许可才填 probeAllowed=true。明确拒绝用 denied=true，不发探针。wakeOnly=true 且 ready=false 仅可原样调用所给 send_message_to_thread 一次。探针不含业务，不作业务签收。凭实际工具回执与对应完成事件，用下述 --verify 核发送记录、来源轮、目标轮、模型和精确答复。仅 matched 且 wakeOnly=true 才取最新状态、重核权限并以原单重跑预检。未完成留到合法事件接续，不等待或轮询。
-3. **自主新建和登记**。先用 list_projects 和 list_threads 核本机 Codex 原生编号。create.localProjectIds 必传实际本机 Codex 项目 ID 数组，排除 ChatGPT、远端、空值及迁移登记号猜测。若原生编号与登记不同，另传 create.localMain（本机列表中当前登记主控的 id、kind、hostId、cwd、projectId），须与目录一致且唯一匹配。无确证不猜编号，仍可唤醒登记专线。只在本人明确授权且宿主允许时按 initializationOnly 原样创建一次。凭真实回执、同项目归属和完成的初始化轮执行 --verify，顶层 projectId 沿用登记号，observation.projectId 用真实原生号。登记前仅对本次新建目标读元数据 includeTurns=false。按上节 --enroll 登记，读回 --list 后复核写域、工具及执行能力再派业务。初始化不算开工。
+3. **自主新建和登记**。仅在本人已有明确委托且宿主允许时办理，创建、登记和正式派单分开核对，按下节执行。登记号只用于授权及记账，原生编号专供本机创建。不能从侧栏分组或迁移号猜测。不得用 fork_thread 继承旧对话、开启无项目会话、挪动旧线或借子代理冒充新建。
 4. **失败与防重**。预检占用原单，每次只投递一次。缺回执、超时、错轮或重复时先查原单与原生记录，禁止重复唤醒、新建或开工。明确未送达时用 dispatch.py --verify 输入原 call、登记 projectId、checkFailure=true。仅本机原生记录明确未送达且返回 not_delivered，才排除失败目标、重核并自主换合规线。失败重试档位只升不降。审批、禁令和撤销不可绕过。无合规路径说明确切缺口、影响与可接续入口，仅本人必办才给最小动作。recovery 只诊断，不授权。
 
 仅新派单先运行 `python3 ~/.codex/skills/codex-dayan/dispatch.py`，stdin JSON。先用 role.py --list、read_thread 和实际工具回执核对。临时子代理即使能反复 send_input、有 submission_id 或 completed，也不等于登记专线或能唤醒已结束主控。不得用它替代回执责任线。隐式完成、工具存在和用户许可分别核实，不假定原生事件可达。
@@ -78,6 +78,17 @@ role.py 返回 standingGrant。每次按 source.threadId、turnId、userMessageI
 - 新专线没有发送历史或尚无证据，canSend 和 hostAllowed 按实传 "unknown" 或 null。false 专指明确不可用或被拒绝。仅 standing 原始许可有效、可签收且无禁发时，未知能力才产生 conditional。优先已核可回传专线。不能把 false 当未知，也不能用登记、模型或工具可见性代替许可。
 - ready=true 才向 route.source 原样投递 prompt，再次核稿只作比对，不能作为再次投递的许可。指令冲突先核原文，用户禁发始终优先。explicit 已核反向能力。conditional 由承接线补核，record 只定位且禁止回传。后两者派单时说清当前状态与跟进位置。无可用线先找合规替代，否则当场说明缺口。检验脚本不发信、不授予权限。每单保存实际派单和回执的 threadId、turnId，核对目标后给链接并立即释放。即使多单同一执行轮也逐单关联原主控轮及授权。
 - 用户追问先查对应专线证据和已报事件，当场答复后标记该单该事件已报。收到延迟回执再核历史，已告知不重复，先前介入不吞最终成功。主控忙时走下述交接。无可靠通道或投递不明时留证据、未决事项及链接，不能承诺离线必达。
+
+### 新建一条本机专线
+
+1. 先核本机授权、同项目归属和工具条件。用 `role.py --native-project` 或 `--list` 核 nativeProject。桌面 list_projects 可能只列 ChatGPT 项目，list_threads 的 projectId 也可能空。本机只读索引按当前主控的 threads.project_id、projects.id 和 project_roots.path 交叉核实。无索引时才可用本机 Codex 目录与当前主控成员记录双证补足。若目录和索引互相冲突、多个根目录或缺证，停止新建，不影响合法复用。
+2. 仅需新建时，按上方完整派前参数传 lines=[]，create 含核准的 createAllowed、creationConditionsMet、hostAllowed、supportsSelection，均须 true。可传 title 为项目名加业务域。localProjectIds 仅列真实本机 Codex 项目，空列表传 []。localMain 按实传主控的 id、kind、hostId、cwd、projectId（可为 null）。禁止把 ChatGPT 编号、侧栏编号或登记号自行填入。核 initializationOnly=true 和目标 nativeProject，临近动作再核 grant.py 的 create。仅按 call 调用一次 create_thread，不另开页面。初始化只核角色，不发业务、不回投。
+3. 保存工具原始结果。按新 threadId 用 read_thread(includeTurns=false) 核本机、目录、标题及状态。初始化完成后用 dispatch.py --verify 输入 {projectId,call,receipt}，顶层 projectId 是登记号，call 原样传回，receipt 为真实工具返回。脚本读取主控原生创建回执、新线成员关系、创建时间和唯一首轮的 turn_context，生成 observation，不以请求档位、旧会话或主控权限代替实测。仅返回 threadId 时还须唯一首轮带精确初始化消息。初始化未结束或结果不明保留原会话和派前参数，按合法完成事件接续，不等待、不轮询、不重复创建。
+4. status=matched 且 initializationOnly=true 后，用上方 role.py --enroll 传返回的 initialization 原对象、其中 receipt 的 threadId 与 turnId、真实标题和已核登记参数。核 --list 的 threads 映射。按同一 taskId 重跑 dispatch.py，去掉 create，只传新线及真实状态、权限和工具。只向 ready=true 且 source 为该新线的目标派活，紧邻 record 和 --verify。授权已撤销或写域不足时不派。初始化完成、正式签收、反向投递分别验真。
+
+### 核对自动回传
+
+conditional 表示长期许可已核，专线本轮工具或宿主发送条件仍须实核。执行端核实原生签收、授权原文、最新限制、工具及记账权限后才按 execution_guide 单次回传。不要把权限不明说成授权缺失，不重复索权。主控可用 handoff.py 的 action=lookup，传 projectId、taskId、mainTurn、source 和 returnEvidence=true，定向核本单。returnEvidence 逐事件给出账本 state、目标轮和独立证据。submitted 核专线真实工具成功结果，received 核主控对应轮收到相同内容，mainFinal 核该轮已有最终答复，reported 仅按已告知登记。需查可见答复确实涵盖该事件后才确认 reported；不代表用户已读。缺证不重复投递。历史成功可证明当次通道，但不永久改写 conditional，下一单仍核实时许可。
 
 ## 派后签收与短追问
 

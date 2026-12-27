@@ -8,7 +8,7 @@ MODEL = "gpt-6.3-astra"
 EFFORT = ("medium", "high", "xhigh", "max", "ultra")
 TIERS = ("常规", "专业", "专家")
 FACTORS = ("complexity", "risk", "uncertainty", "expertise", "failureCost")
-CREATE_PROMPT = "仅初始化本项目持久执行专线。核对角色后停止，不访问业务、不递归派单，登记后另收任务。"
+CREATE_PROMPT = "仅初始化本项目持久执行专线。只核角色，未登记是正常初始状态。最终只回复 READY。不做业务，不开页面，不发信，不递归派单，登记后另收任务。"
 UNAVAILABLE = "当前目录、模态或专线不支持所需 GPT-6.3 Astra 档位（最低 medium），须换合规路径，已停止派单。"
 
 

@@ -169,3 +169,50 @@ def completed(session_file, project_root, project, tid, turn, *, answer=None, pa
             return finished
     except (ValueError, TypeError, OSError, AttributeError, KeyError):
         return False
+
+
+def local_project(project, *, child=None, since_ms=None):
+    """Read only this controller's native membership. Never infer an id from a directory."""
+    from contextlib import closing
+    import os
+    from pathlib import Path
+    import sqlite3
+
+    home = Path.home() / ".codex"
+    if (Path(os.environ.get("CODEX_HOME", home)).resolve() != home.resolve()
+            or Path(os.environ.get("CODEX_SQLITE_HOME", home)).resolve() != home.resolve()):
+        raise ValueError("当前宿主状态目录与登记环境不一致")
+    paths = [p for p in home.glob("state_*.sqlite") if p.stem[6:].isdigit()]
+    if not paths:
+        return None
+    if len(paths) != 1:
+        raise ValueError("本机项目索引版本不唯一")
+    path = paths[0]
+    if home.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
+        raise ValueError("本机项目索引身份不可信")
+    root = Path(project["root"]).resolve()
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        member = """SELECT t.project_id,t.cwd,t.created_at_ms
+                    FROM threads t JOIN projects p ON p.id=t.project_id
+                    WHERE t.id=? AND t.archived=0 AND t.thread_source='user'
+                      AND t.attached_thread_parent_id IS NULL"""
+        row = db.execute(member, (project["main"],)).fetchone()
+        if not row or not row[0] or not Path(row[1]).is_absolute() or Path(row[1]).resolve() != root:
+            raise ValueError("本机主控未关联有效原生项目或目录不一致")
+        pid = row[0]
+        roots = db.execute("SELECT path FROM project_roots WHERE project_id=?", (pid,)).fetchall()
+        if len(roots) != 1 or not Path(roots[0][0]).is_absolute() or Path(roots[0][0]).resolve() != root:
+            raise ValueError("本机项目根目录缺失、冲突或不唯一")
+        if child is not None:
+            target = db.execute(member + """ AND t.project_id=? AND t.created_at_ms>=?
+                    AND EXISTS (SELECT 1 FROM threads m WHERE m.id=?
+                      AND m.creator_user_id IS t.creator_user_id
+                      AND m.creator_account_id IS t.creator_account_id)""",
+                                (child, pid, since_ms, project["main"])).fetchone()
+            if (child == project["main"] or not target or not Path(target[1]).is_absolute()
+                    or Path(target[1]).resolve() != root):
+                raise ValueError("新线不属于本次同项目创建")
+        return dict(projectId=pid, hostId="local", source="threads/projects/project_roots")

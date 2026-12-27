@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 REPO = Path(__file__).resolve().parents[1]
@@ -162,7 +165,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 dict(type="event_msg",payload=dict(type="task_complete",turn_id=TURN))]
         path.write_text("".join(json.dumps(row)+"\n" for row in rows))
 
-    for packet,tid in ((init,NEW),(plan(),LINE),(opt_out,LINE),(elevated,NEW)):
+    extra = str(UUID(int=18))
+    for packet,tid in ((init,NEW),(plan(),LINE),(opt_out,LINE),(elevated,extra)):
         call = packet["call"]
         args = call["arguments"]
         tool = APP+call["tool"]
@@ -172,7 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
         seen = dict(receipt,source="turn",projectId="p",model=ASTRA,reasoningEffort=args["thinking"])
         correct = dict(call=call,receipt=receipt,observation=seen,projectId="p")
         assert blocked(tool,args)
-        if tid == NEW:
+        if tid in (NEW,extra):
             seen["projectId"] = "native"
             sender = home/"sessions/2026/01/01"/("rollout-test-"+MAIN+".jsonl")
             sender.parent.mkdir(parents=True,exist_ok=True)
@@ -183,7 +187,7 @@ with tempfile.TemporaryDirectory() as tmp:
             with sender.open("a") as stream:
                 stream.write(json.dumps(dict(type="event_msg",payload=dict(type="item_completed",
                              thread_id=MAIN,turn_id=TURN,item=item)))+"\n")
-            assert not blocked(APP+"read_thread",dict(threadId=NEW,includeTurns=False))
+            assert not blocked(APP+"read_thread",dict(threadId=tid,includeTurns=False))
             assert blocked(APP+"read_thread",dict(threadId=NEW))
         observation_file(tid,LOWER[0],"low")
         assert run("dispatch.py","--verify",data=correct)["status"] == "mismatch"
@@ -250,6 +254,130 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not blocked("Bash",dict(command="fixture"),LINE)
     assert json.loads(run("role.py",actor=NEW))["role"] == "execution"
     assert run("role.py","--section","rules").decode().strip() == rules.read_text().strip()
+
+    # The desktop projection can be empty while Codex has native membership.
+    state = home / "state_5.sqlite"
+    db = sqlite3.connect(state)
+    db.executescript("""
+        CREATE TABLE projects(id TEXT PRIMARY KEY);
+        CREATE TABLE project_roots(project_id TEXT,path TEXT);
+        CREATE TABLE threads(id TEXT PRIMARY KEY,project_id TEXT,cwd TEXT,archived INTEGER,
+          thread_source TEXT,attached_thread_parent_id TEXT,created_at_ms INTEGER,
+          creator_user_id TEXT,creator_account_id TEXT);
+        INSERT INTO projects VALUES ('native');
+    """)
+    db.execute("INSERT INTO project_roots VALUES('native',?)",(tmp,))
+    db.execute("INSERT INTO threads VALUES(?,'native',?,0,'user',NULL,1,'u','a')",(MAIN,tmp))
+    db.commit()
+    view = dict(new,localProjectIds=[],localMain=dict(native,projectId=None),title="fixture ｜ verification")
+    assert json.loads(run("role.py","--list"))["nativeProject"]["projectId"] == "native"
+    assert not blocked("Bash",dict(command=controls+"role.py --native-project"))
+    assert json.loads(run("role.py","--native-project"))["nativeProject"]["projectId"]=="native"
+    assert json.loads(run("role.py","--native-project",actor=LINE))["nativeProject"] is None
+    assert "call" not in plan(taskId="conflict",lines=[],create=dict(view,localMain=dict(native,projectId="wrong")))
+    for bad in ("UPDATE threads SET project_id=NULL", "UPDATE threads SET archived=1",
+                "UPDATE threads SET thread_source='subagent'", "UPDATE project_roots SET path='wrong'"):
+        db.execute(bad)
+        db.commit()
+        assert "call" not in plan(taskId="inconsistent",lines=[],create=view)
+        db.execute("UPDATE threads SET project_id='native',archived=0,thread_source='user'")
+        db.execute("UPDATE project_roots SET path=?",(tmp,))
+        db.commit()
+
+    def initialize():
+        return plan(taskId="native-init",lines=[],create=view)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        packets = list(pool.map(lambda _: initialize(),range(2)))
+    packet, = [x for x in packets if "call" in x]
+    assert packet["initializationOnly"] and packet["nativeProject"]["projectId"] == "native"
+    call = packet["call"]
+    args = call["arguments"]
+    assert args["target"]["projectId"]=="native" and args["title"]==view["title"]
+    assert "call" not in plan(taskId="native-init",mainTurn=MSG,lines=[],create=view)
+    assert "call" not in plan(taskId="return-denied",lines=[],create=view,noNotify=True,
+                             access=dict(mode="read",requiredTools=[],requireReturn=True))
+    assert "call" not in plan(taskId="native-init",lines=[],create=view,call=call)
+    db.execute("UPDATE threads SET archived=1")
+    db.commit()
+    assert blocked(APP+"create_thread",args)
+    db.execute("UPDATE threads SET archived=0")
+    db.commit()
+    assert not blocked(APP+"create_thread",args) and blocked(APP+"create_thread",args)
+    child = str(UUID(int=45))
+    ack = dict(threadId=child,turnId=TURN)
+    parent_item = dict(type="McpToolCall",server="codex_app",tool="create_thread",arguments=args,
+                       status="completed",result=dict(isError=False,content=[dict(text=json.dumps(ack))]))
+    with sender.open("a") as stream:
+        stream.write(json.dumps(dict(type="event_msg",payload=dict(type="item_completed",
+                     thread_id=MAIN,turn_id=TURN,item=parent_item)))+"\n")
+
+    def verify_creation(**changes):
+        check = dict(projectId="p",call=call,receipt=ack)
+        return run("dispatch.py","--verify",data=dict(check,**changes))
+
+    observation_file(child,ASTRA,"medium")
+    assert verify_creation()["status"] == "unverified"
+    db.execute("INSERT INTO threads VALUES(?,'native',?,0,'user',NULL,1,'u','a')",(child,tmp))
+    db.commit()
+    assert verify_creation()["status"] == "unverified"  # pre-existing
+    db.execute("UPDATE threads SET created_at_ms=? WHERE id=?",(time.time_ns()//1_000_000,child))
+    db.commit()
+    for col,value in (("creator_account_id","other"),("project_id","p"),("cwd","other"),
+                      ("thread_source","subagent"),("archived",1),("attached_thread_parent_id",MAIN)):
+        original = db.execute("SELECT "+col+" FROM threads WHERE id=?",(child,)).fetchone()[0]
+        db.execute("UPDATE threads SET "+col+"=? WHERE id=?",(value,child))
+        db.commit()
+        assert verify_creation()["status"] == "unverified"
+        db.execute("UPDATE threads SET "+col+"=? WHERE id=?",(original,child))
+        db.commit()
+    assert verify_creation(receipt=dict(ack,threadId=LINE))["status"] == "unverified"
+    assert verify_creation(receipt=dict(ack,threadId=MAIN))["status"] == "unverified"
+    assert verify_creation(receipt=dict(ack,turnId=MSG))["status"] == "unverified"
+    assert blocked(APP+"fork_thread",dict(threadId=MAIN,environment={"type":"same-directory"}))
+    child_log = home/"sessions/2026/01/01"/("rollout-test-"+child+".jsonl")
+    lines = child_log.read_text().splitlines(True)
+    child_log.write_text("".join(lines[:-1]))
+    assert verify_creation()["status"] == "unverified"  # busy
+    child_log.write_text("".join(lines+[lines[1]]))
+    assert verify_creation()["status"] == "unverified"  # more than one turn
+    child_log.write_text("".join(lines))
+    verified = verify_creation()
+    assert verified["status"]=="matched" and verified["initializationOnly"]
+    assert verified["initialization"]["observation"]["projectId"]=="native"
+    assert "call" not in plan(taskId="native-init",lines=[line],mainTurn=MSG)
+    run("role.py","--enroll",data=dict(enroll,initialization=verified["initialization"],threadId=child,
+                                       title=args["title"]))
+    assert json.loads(run("role.py",actor=child))["role"]=="execution"
+    assert json.loads(run("role.py","--native-project",actor=child))["nativeProject"]["projectId"]=="native"
+    assert "call" not in initialize()
+    assert "call" not in plan(taskId="native-init",lines=[],mainTurn=MSG,create=view)
+    assert "call" not in plan(taskId="native-init",lines=[line])
+    selected = plan(taskId="native-init",lines=[line,dict(line,threadId=child)])
+    assert selected["ready"] and selected["route"]["source"]==child
+    assert not blocked(APP+"send_message_to_thread",selected["call"]["arguments"])
+    assert blocked(APP+"send_message_to_thread",selected["call"]["arguments"])
+    # A tool that only returned threadId needs exact native first-message evidence.
+    packet = plan(taskId="short-result",lines=[],create=view)
+    call = packet["call"]
+    args = call["arguments"]
+    child = str(UUID(int=46))
+    ack = dict(threadId=child)
+    parent_item.update(arguments=args,result=dict(isError=False,content=[dict(text=json.dumps(ack))]))
+    with sender.open("a") as stream:
+        stream.write(json.dumps(dict(type="event_msg",payload=dict(type="item_completed",
+                     thread_id=MAIN,turn_id=TURN,item=parent_item)))+"\n")
+    db.execute("INSERT INTO threads VALUES(?,'native',?,0,'user',NULL,?,'u','a')",
+               (child,tmp,time.time_ns()//1_000_000))
+    db.commit()
+    observation_file(child,ASTRA,"medium")
+    assert verify_creation()["status"]=="unverified"
+    logfile = home/"sessions/2026/01/01"/("rollout-test-"+child+".jsonl")
+    rows = logfile.read_text().splitlines(True)
+    rows.insert(-1,json.dumps(dict(type="event_msg",payload=dict(type="user_message",
+                message=args["prompt"])))+"\n")
+    logfile.write_text("".join(rows))
+    assert verify_creation()["initialization"]["receipt"]["turnId"] == TURN
+    db.close()
 shared = [REPO/"AGENTS.md",REPO/"README.md",REPO/"codex-dayan/SKILL.md",
           REPO/"dsh/SKILL.md",REPO/"dsh-anywhere/SKILL.md",REPO/"claude-code/SKILL.md",
           *list((REPO/"t3-code").glob("*template.md"))]

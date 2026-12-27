@@ -62,7 +62,7 @@ def load_rules(project):
 def main():
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
-    for flag in ("list", "bind", "unbind"):
+    for flag in ("list", "bind", "unbind", "native-project"):
         group.add_argument("--" + flag, action="store_true")
     group.add_argument("--confirm-title")
     group.add_argument("--pending",action="store_true")
@@ -114,14 +114,21 @@ def main():
             check = d.get("initialization", {})
             if (check.get("projectId") != p["project_id"] or check.get("call", {}).get("tool") != "create_thread"
                     or check.get("receipt", {}).get("threadId") != target
-                    or check["receipt"].get("turnId") != d["turnId"]):
+                    or check["receipt"].get("turnId") != d["turnId"]
+                    or check["call"].get("arguments",{}).get("title",d["title"]) != d["title"]):
                 sys.exit("missing initialization evidence")
             dispatch = runpy.run_path(str(HERE / "dispatch.py"))
             try:
-                verified = dispatch["verify"](check)["status"] == "matched"
+                handoff = dispatch["HANDOFF"]
+                with handoff["read_ledger"](p) as db:
+                    key = handoff["sha"](handoff["canonical"](check["call"]))
+                    consent = db and db.execute("""SELECT mid,standing FROM attempts
+                                WHERE kind='create' AND call_hash=?""", (key,)).fetchone()
+                verified = (consent == (d["userMessageId"], int(kind == "standing"))
+                            and dispatch["verify"](check)["status"] == "matched")
             except dispatch["HANDOFF"]["ERRORS"]:
                 verified = False
-            if not verified:
+            if not verified or not grant["permitted"](p["project_id"], "dispatch", d["userMessageId"], kind == "standing"):
                 sys.exit("unverified initialization model")
             p["threads"][target] = d["title"]
         elif args.confirm_title:
@@ -152,8 +159,24 @@ def main():
         if hashlib.sha256(grant.read_bytes()).hexdigest() != release["grant.py"]:
             raise ValueError("inconsistent grant.py")
         info["standingGrant"] = runpy.run_path(str(grant))["status"](p.get("project_id"))
+    if args.native_project:
+        if (role == "unconfigured" or not p["main"]
+                or project_root(Path.cwd()) != Path(p["root"]).resolve()):
+            sys.exit("unverified local membership")
+        handoff = runpy.run_path(str(HERE / "handoff.py"))
+        try:
+            native = handoff["ACCESS"]["local_project"](p, child=tid if role == "execution" else None, since_ms=0)
+            print(json.dumps(dict(projectId=p["project_id"], nativeProject=native), ensure_ascii=False))
+        except handoff["ERRORS"] as exc:
+            print(json.dumps(dict(nativeProject=None, reason=str(exc)), ensure_ascii=False))
+        return
     if role == "main_control":
         receipts = runpy.run_path(str(HERE / "receipt.py"))
+        if args.list:
+            try:
+                info["nativeProject"] = receipts["HANDOFF"]["ACCESS"]["local_project"](p)
+            except receipts["HANDOFF"]["ERRORS"] as exc:
+                info["nativeProjectError"] = str(exc)
         try:
             info["pendingReceipts"] = receipts["inbox"](p, args.close)
         except receipts["HANDOFF"]["ERRORS"]:

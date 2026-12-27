@@ -23,7 +23,7 @@ def coordination(command):
         if not command.startswith(prefix):
             continue
         tail = command[len(prefix):]
-        if tail in ("role.py", "role.py --list", "role.py --pending", "role.py --bind", "role.py --unbind",
+        if tail in ("role.py", "role.py --list", "role.py --native-project", "role.py --pending", "role.py --bind", "role.py --unbind",
                     "role.py --section adapter", "role.py --section rules"):
             return True
         if re.fullmatch(r"role\.py --close [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", tail):

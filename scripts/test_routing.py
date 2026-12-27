@@ -142,7 +142,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert call("receipt",ack,worker)["submitted"]
     sent, = pending()
     assert sent["state"]=="submitted" and sent["targetTurn"]==uid(90)
+    def return_path():
+        return lookup("first",returnEvidence=True)["returnEvidence"][0]
+    assert not return_path()["submitted"]  # local state alone cannot prove transport
+    payload = "[大衍回执 "+sent["key"]+"] fixture"
+    item(worker,turn,type="McpToolCall",server="codex_app",tool="send_message_to_thread",status="completed",
+         arguments=dict(threadId=main,prompt=payload),
+         result=dict(isError=False,content=[dict(text=json.dumps(ack["receipt"]))]))
+    assert return_path()["submitted"] and not return_path()["received"]
+    xml = f"<codex_delegation>\n  <source_thread_id>{worker}</source_thread_id>\n  <input>{payload}</input>\n</codex_delegation>"
+    item(main,uid(90),type="FunctionCallOutput",kind="delegation",namespace="codex_app",
+         name="send_message_to_thread",output=xml)
+    assert return_path()["received"] and not return_path()["mainFinal"]
+    append(main,"event_msg",type="task_complete",turn_id=uid(90),last_agent_message="fixture answer")
+    assert return_path()["mainFinal"] and not return_path()["reported"]
     assert reported(sent) and not pending()
+    assert return_path()["reported"] and return_path()["received"]
+    assert "returnEvidence" not in lookup("silent",returnEvidence=True)
 
     # Shared execution turn: an unlabelled final answer cannot be attributed to either job.
     append(worker,"event_msg",type="task_complete",turn_id=turn,last_agent_message="combined result")
@@ -412,7 +428,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # catalog cannot supply the separate right to create a thread.
     assert "call" not in plan("no-create",lines=[cold],create=dict(migrated,localProjectIds=["p"]))
     one_off = dict(authorizationKind="userMessage",userMessageId=uid(207))
-    init = plan("can-init",lines=[cold],create=dict(migrated,localProjectIds=["p"]),**one_off)
+    assert "call" not in plan("registry-only",lines=[],create=dict(migrated,localProjectIds=["p"]),**one_off)
+    native_main = dict(hostId="local",id=main,projectId="p",kind="codex",cwd=tmp)
+    init = plan("can-init",lines=[cold],create=dict(migrated,localProjectIds=["p"],localMain=native_main),**one_off)
     assert init.get("initializationOnly") and init["call"]["tool"]=="create_thread", init
     assert "call" not in plan("cannot-init",lines=[cold],create=dict(migrated,localProjectIds=["q"]),**one_off)
     assert "call" not in plan("empty-catalog",lines=[cold],create=migrated,**one_off)
