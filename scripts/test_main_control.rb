@@ -630,6 +630,7 @@ Dir.mktmpdir("mcs-test-") do |tmp|
          "ceo_progress_calc fail-closed degrades to proactive_enabled=false (paused) with explicit warning on corrupted JSON")
 end
 
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_publication.py")), "Isolated maintainer publication, retries and redaction")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_reporting.py")), "Evidence and decision examples")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_controller.py")), "Controller tool scope and model routing")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_routing.py")), "Receipt channels, pending results and native recovery")

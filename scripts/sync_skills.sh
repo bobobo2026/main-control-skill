@@ -286,14 +286,22 @@ check_no_split_ceo_skill() {
 }
 
 case "$MODE" in
+  --release)
+    [[ "$#" -eq 1 ]] || exit 1
+    exec python3 "$REPO_ROOT/scripts/dayan_release.py" --finalize
+    ;;
   --check|--apply) ;;
   *)
-    echo "Usage: $0 [--check|--apply]" >&2
+    echo "Usage: $0 [--check|--apply|--release]" >&2
     exit 1
     ;;
 esac
 
-python3 "$REPO_ROOT/scripts/dayan_release.py"
+if [[ "$MODE" == "--apply" && -f "$REPO_ROOT/.git/dayan-publication/authorization.json" ]]; then
+  python3 "$REPO_ROOT/scripts/dayan_release.py" --sync-check
+else
+  python3 "$REPO_ROOT/scripts/dayan_release.py"
+fi
 
 echo "=== Main-Control Skill Entity Sync ($MODE) ==="
 echo "Source repo: $REPO_ROOT"

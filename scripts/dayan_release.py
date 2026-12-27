@@ -12,36 +12,39 @@ STAMP = re.compile(r"(🧭 [^\n`｜]{1,60}｜大衍|大衍 |Dayan |大衍(?=\d+(
 VERSION = re.compile(r"[1-9]\d*\.(?:0|[1-9]\d*)")
 
 
-def sources():
+def sources(root=ROOT):
     for name in ("dsh", "dsh-anywhere", "codex-dayan", "claude-code", "t3-code"):
-        for p in sorted((ROOT / name).rglob("*")):
+        for p in sorted((root / name).rglob("*")):
             if p.suffix in (".md", ".rb", ".py"):
                 yield p
-    yield ROOT / "AGENTS.md"
-    yield ROOT / "scripts/sync_codex.py"
-    yield ROOT / "scripts/sync_gemini.py"
-    yield ROOT / "scripts/sync_skills.sh"
+    yield root / "AGENTS.md"
+    yield root / "scripts/sync_codex.py"
+    yield root / "scripts/sync_gemini.py"
+    yield root / "scripts/sync_skills.sh"
 
 
-def snapshot(version, write=False):
+def snapshot(version, write=False, root=ROOT):
     digest = hashlib.sha256()
-    for path in [*sources(), ROOT / "README.md"]:
+    for path in [*sources(root), root / "README.md"]:
         raw = path.read_text()
         rendered = STAMP.sub(lambda m: m[1] + version, raw) if path.suffix == ".md" else raw
         if raw != rendered:
             if not write:
                 raise SystemExit(f"Title drift: {path}")
             path.write_text(rendered)
-        if path != ROOT / "README.md":
-            digest.update(str(path.relative_to(ROOT)).encode() + b"\0" + rendered.encode() + b"\0")
-    if (ROOT / "dsh/SKILL.md").read_text().count(f"<!-- dayan-title: 🧭 <项目名>｜大衍{version} -->") != 1:
+        if path != root / "README.md":
+            digest.update(str(path.relative_to(root)).encode() + b"\0" + rendered.encode() + b"\0")
+    if (root / "dsh/SKILL.md").read_text().count(f"<!-- dayan-title: 🧭 <项目名>｜大衍{version} -->") != 1:
         raise SystemExit("Invalid title marker")
     return {"version": version, "digest": digest.hexdigest()}
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bump", choices=("minor", "major"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bump", choices=("minor", "major"), help="Prepare a local candidate")
+    mode.add_argument("--sync-check", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--finalize", action="store_true", help="Accept and publish from the authorized maintainer checkout")
     args = parser.parse_args()
     old = json.loads(LOCK.read_text())
     v = old["version"]
@@ -62,7 +65,13 @@ def main():
         live = json.loads(installed.read_text())
         if live.get("version") == v and live.get("digest") != old["digest"]:
             raise SystemExit("Already published with different content: " + v)
-    print("Dayan", v, old["digest"])
+    if args.sync_check and installed.is_file():
+        from publish_skills import guard_upgrade
+        guard_upgrade(ROOT, v, live["version"])
+    print("Dayan", v, old["digest"], flush=True)
+    if args.finalize:
+        from publish_skills import finalize
+        finalize(ROOT, old)
 
 
 if __name__ == "__main__":

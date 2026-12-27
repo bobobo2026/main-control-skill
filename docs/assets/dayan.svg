@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="572" viewBox="0 0 720 572" role="img" aria-labelledby="title desc">
+  <title id="title">一个项目，一位主控</title>
+  <desc id="desc">你只和项目主控对话。主控协调前端、后端、营销和售后，检查证据并汇报。项目文档把这次的成败带到下一次决策。</desc>
+  <rect width="720" height="572" rx="24" fill="#102e30"/>
+  <g font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle">
+    <g fill="#f6f6eb" font-size="32" font-weight="bold">
+      <text x="360" y="53">你定目标，划好边界</text>
+    </g>
+    <g fill="none" stroke="#bef2cb" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M214 76v58m-8-8 8 8 8-8M506 134V76m-8 8 8-8 8 8"/>
+    </g>
+    <g fill="#bef2cb" font-size="24">
+      <text x="135" y="113">一次委托</text>
+      <text x="582" y="113">回报结果</text>
+    </g>
+    <g stroke="#77ab9f" stroke-width="3" fill="none">
+      <path d="M348 240v50M99 324v-18q0-16 16-16h466q16 0 16 16v18M265 290v34M431 290v34"/>
+      <path d="M99 428v14q0 14 14 14h470q14 0 14-14v-14M265 428v28M431 428v28M348 456v24"/>
+    </g>
+    <rect x="85" y="151" width="526" height="108" rx="22" fill="#c1f3cc"/>
+    <g fill="#102e30">
+      <text x="348" y="198" font-size="35" font-weight="bold">项目主控 · CEO</text>
+      <text x="348" y="235" font-size="25">拆分任务　核对证据　做出取舍</text>
+    </g>
+    <g fill="#f8f6eb">
+      <rect x="23" y="322" width="152" height="108" rx="16"/>
+      <rect x="189" y="322" width="152" height="108" rx="16"/>
+      <rect x="355" y="322" width="152" height="108" rx="16"/>
+      <rect x="521" y="322" width="152" height="108" rx="16"/>
+    </g>
+    <g fill="#123737" font-size="29" font-weight="bold">
+      <text x="99" y="366">前端</text><text x="265" y="366">后端</text>
+      <text x="431" y="366">营销</text><text x="597" y="366">售后</text>
+    </g>
+    <g fill="#365953" font-size="24">
+      <text x="99" y="404">查结账页</text><text x="265" y="404">查失败日志</text>
+      <text x="431" y="404">看流量来源</text><text x="597" y="404">看用户反馈</text>
+    </g>
+    <rect x="23" y="479" width="650" height="66" rx="16" fill="#244648"/>
+    <g stroke="#f9cd85" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M63 496h23v31H63zM70 505h9m-9 7h9m594 0h4q16 0 16-16V221q0-16-16-16h-49m10-10-10 10 10 10"/>
+    </g>
+    <text x="372" y="521" fill="#ffdb9e" font-size="25" font-weight="bold">项目文档保留成败依据，供下次决策</text>
+  </g>
+</svg>
