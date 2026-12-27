@@ -171,7 +171,7 @@ def completed(session_file, project_root, project, tid, turn, *, answer=None, pa
         return False
 
 
-def local_project(project, *, child=None, since_ms=None):
+def local_project(project, *, child=None, since_ms=None, empty_since=None, protocol=False):
     """Read only this controller's native membership. Never infer an id from a directory."""
     from contextlib import closing
     import os
@@ -197,17 +197,26 @@ def local_project(project, *, child=None, since_ms=None):
         db.execute("BEGIN")
         member = """SELECT t.project_id,t.cwd,t.created_at_ms
                     FROM threads t JOIN projects p ON p.id=t.project_id
-                    WHERE t.id=? AND t.archived=0 AND t.thread_source='user'
+                    WHERE t.id=? AND t.archived=0
                       AND t.attached_thread_parent_id IS NULL"""
-        row = db.execute(member, (project["main"],)).fetchone()
+        row = db.execute(member+" AND t.thread_source='user'", (project["main"],)).fetchone()
         if not row or not row[0] or not Path(row[1]).is_absolute() or Path(row[1]).resolve() != root:
             raise ValueError("本机主控未关联有效原生项目或目录不一致")
         pid = row[0]
         roots = db.execute("SELECT path FROM project_roots WHERE project_id=?", (pid,)).fetchall()
         if len(roots) != 1 or not Path(roots[0][0]).is_absolute() or Path(roots[0][0]).resolve() != root:
             raise ValueError("本机项目根目录缺失、冲突或不唯一")
+        if empty_since is not None and db.execute("""SELECT 1 FROM threads
+                WHERE (project_id=? OR cwd=?) AND (created_at_ms IS NULL OR created_at_ms>=?)
+                LIMIT 1""", (pid, str(root), empty_since)).fetchone():
+            raise ValueError("原预检后已有可能关联的会话，保留原单")
         if child is not None:
-            target = db.execute(member + """ AND t.project_id=? AND t.created_at_ms>=?
+            # threadSource is optional analytics metadata on the protocol. Only the
+            # separately attested new standalone protocol session may omit it.
+            source = (" AND (t.thread_source='user' OR (t.thread_source IS NULL AND "
+                      "t.source IN ('appServer','app_server','vscode','cli')))" if protocol
+                      else " AND t.thread_source='user'")
+            target = db.execute(member + source + """ AND t.project_id=? AND t.created_at_ms>=?
                     AND EXISTS (SELECT 1 FROM threads m WHERE m.id=?
                       AND m.creator_user_id IS t.creator_user_id
                       AND m.creator_account_id IS t.creator_account_id)""",

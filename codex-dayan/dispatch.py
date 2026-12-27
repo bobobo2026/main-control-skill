@@ -70,7 +70,7 @@ def recovery(excluded, *, project_missing=False, active=False):
 
 
 def native_target(project, new, catalog):
-    """A null UI projection does not erase the app-server membership."""
+    """The desktop target catalog and the local project store are separate namespaces."""
     if not new:
         return None
     member = ACCESS["local_project"](project)
@@ -81,11 +81,20 @@ def native_target(project, new, catalog):
                 or not owner.get("cwd") or Path(owner["cwd"]).resolve() != Path(project["root"]).resolve()):
             raise ValueError("本机主控归属冲突")
     displayed = owner.get("projectId") if owner else None
+    transport = new.get("transport", "desktop")
+    if transport not in ("desktop","app-server"):
+        raise ValueError("未知的创建入口")
     if member:
         if displayed is not None and displayed != member["projectId"]:
             raise ValueError("原生项目与主控列表编号冲突")
-        return member
-    if displayed and catalog and catalog.count(displayed) == 1:
+        if transport == "app-server":
+            if not owner or catalog is None or member["projectId"] in catalog:
+                raise ValueError("须核当前本机主控及桌面目录，优先使用已列出的目标")
+            return dict(member,source="app-server")
+        if not catalog or catalog.count(member["projectId"]) != 1:
+            raise ValueError("本机项目已确认，但未在桌面创建目标中唯一列出")
+        return dict(member,source="catalog+index")
+    if transport == "desktop" and displayed and catalog and catalog.count(displayed) == 1:
         return dict(projectId=displayed, hostId="local", source="catalog+main")
     return None
 
@@ -158,6 +167,7 @@ def preflight(data):
         spec["browserSource"] = browser
     choices, excluded, probes = [], [], []
     new = data.get("create") or {}
+    local = new.get("transport") == "app-server"
     catalog = new.get("localProjectIds")
     if "localProjectIds" in new and (not isinstance(catalog, list) or any(
             not isinstance(v, str) or not v.strip() for v in catalog)):
@@ -175,6 +185,10 @@ def preflight(data):
     for kind, _, state, target in attempts:
         if kind == "create" and state == "verified" and target not in project["threads"]:
             return dict(ready=False, reason="新建已核实，须先登记原会话", activeThread=target)
+    if (any(a[0]=="create" and a[2]=="failed" for a in attempts)
+            and not any(a[0]=="create" and a[2]=="verified" for a in attempts)
+            and not (local and new.get("replaces") and not data["lines"])):
+        return dict(ready=False,reason="原桌面创建失败，保留本单，仅可凭原始拒绝证据改用已核本机协议")
     seen = set()
     for line in data["lines"]:
         tid = line["threadId"]
@@ -202,7 +216,7 @@ def preflight(data):
             excluded.append(unavailable(line, observed, "not_created_here", "须先向本单新登记专线派单"))
             continue
         if fresh:
-            member = ACCESS["local_project"](project,child=tid,since_ms=fresh[4])
+            member = ACCESS["local_project"](project,child=tid,since_ms=fresh[4],protocol=fresh[3]=="app-server")
             if ((not member and fresh[3] != "catalog+main")
                     or (member and member["projectId"] != fresh[2])
                     or not HANDOFF["completed"](project,tid,fresh[1])):
@@ -275,7 +289,7 @@ def preflight(data):
                     notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
     if not choices:
         plan = POLICY["choose"](options, new)
-        if (native_id and not any(a[0] == "create" for a in attempts) and plan
+        if (native_id and (local or not any(a[0] == "create" for a in attempts)) and plan
                 and data.get("authorizationKind") in ("standing", "userMessage")
                 and (allowed or not spec["requireReturn"])
                 and new.get("creationConditionsMet") is True and new.get("hostAllowed") is True
@@ -283,7 +297,12 @@ def preflight(data):
                 and grant["permitted"](pid, "create", mid, standing)):
             args = dict(target=dict(type="project", projectId=native_id, environment=dict(type="local")),
                         model=plan["model"], thinking=plan["thinking"], prompt=POLICY["create_prompt"](data))
-            call = dict(tool="create_thread", arguments=args)
+            if local and not (standing and allowed and spec["requireReturn"] and not data["lines"]
+                              and new.get("protocolAllowed") is True and new.get("title")
+                              and new.get("userRequestVerified") is True
+                              and data.get("denied") is not True):
+                raise ValueError("本机协议仅用于已核本人委托、长期授权及当前宿主许可的单独新建")
+            call = dict(tool="app_server_start" if local else "create_thread", arguments=args)
             if "title" in new:
                 title = new["title"]
                 if (not isinstance(title, str) or not title.strip() or len(title) > 100
@@ -304,7 +323,7 @@ def preflight(data):
         if failed:
             why += "。已有明确未投递记录，须另选合规目标"
         if project_missing:
-            why += "。未核实本机原生项目编号，已停止新建"
+            why += "。创建目标未核实，已停止新建"
             if native_error:
                 why += "：" + native_error
         return dict(ready=False, reason=why, recovery=advice, excluded=excluded,
@@ -354,7 +373,7 @@ def preflight(data):
 
 def verify(data):
     call = data["call"]
-    init = call["tool"] == "create_thread"
+    init = call["tool"] in ("create_thread", "app_server_start")
     probe = POLICY["is_probe"](call)
     if data.get("checkFailure") is True:
         project = HANDOFF["project_for"](data["projectId"])
@@ -363,6 +382,9 @@ def verify(data):
         except HANDOFF["ERRORS"]:
             failed = False
         if failed:
+            if init:
+                return dict(status="not_delivered",recovery="check_local_protocol",
+                            replaces=HANDOFF["sha"](HANDOFF["canonical"](call)))
             return dict(status="not_delivered", recovery="replan_other_line")
         return dict(status="unverified", recovery="keep_owner")
     if call["tool"] == "send_message_to_thread" and not probe:
@@ -373,7 +395,7 @@ def verify(data):
         project = HANDOFF["project_for"](data["projectId"])
         if not HANDOFF["matches_plan"](project, call):
             return dict(status="mismatch", reason="未命中本次创建预检")
-        receipt = HANDOFF["creation_turn"](project, call, data["receipt"])
+        receipt = HANDOFF["creation_turn"](project, call, data.get("receipt"))
         local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"], call["arguments"])
         if local["status"] != "matched":
             return local
@@ -406,12 +428,29 @@ def verify(data):
     return result
 
 
+def start_local(data):
+    path = Path(__file__).with_name("app_server.py")
+    release = json.loads(path.with_name("release.json").read_text())
+    if HANDOFF["sha"](path.read_text()) != release["app_server.py"]:
+        raise ValueError("本机协议适配器版本不一致")
+    receipt = runpy.run_path(str(path))["start"](HANDOFF,data)
+    try:
+        result = verify(dict(projectId=data["projectId"],call=data["call"],receipt=receipt))
+    except HANDOFF["ERRORS"] as exc:
+        result = dict(status="unverified", recovery="keep_owner",reason=str(exc))
+    result.update(receipt=receipt,transport="app-server")
+    return result
+
+
 if __name__ == "__main__":
     verifying = sys.argv[1:] == ["--verify"]
     try:
-        result = (verify if verifying else preflight)(json.load(sys.stdin))
+        entry = {():preflight, ("--verify",):verify, ("--start-local",):start_local}[tuple(sys.argv[1:])]
+        result = entry(json.load(sys.stdin))
     except HANDOFF["ERRORS"] as exc:
         result = dict(ready=False, reason="预检失败，已停止派单：" + str(exc), notice=NOTICE)
-        if verifying:
+        if sys.argv[1:] == ["--start-local"]:
+            result = dict(status="unverified", recovery="keep_owner",reason=str(exc))
+        elif verifying:
             result = dict(status="unverified", reason=str(exc))
     print(json.dumps(result, ensure_ascii=False))

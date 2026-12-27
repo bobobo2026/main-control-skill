@@ -25,6 +25,7 @@ codex-dayan/AGENTS.fragment.md
 codex-dayan/EXECUTION.md
 codex-dayan/SKILL.md
 codex-dayan/access.py
+codex-dayan/app_server.py
 codex-dayan/delivery.py
 codex-dayan/dispatch.py
 codex-dayan/grant.py
@@ -54,6 +55,7 @@ scripts/publish_skills.py
 scripts/sync_codex.py
 scripts/sync_gemini.py
 scripts/sync_skills.sh
+scripts/test_app_server.py
 scripts/test_codex.py
 scripts/test_controller.py
 scripts/test_grant.py

@@ -274,6 +274,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not blocked("Bash",dict(command=controls+"role.py --native-project"))
     assert json.loads(run("role.py","--native-project"))["nativeProject"]["projectId"]=="native"
     assert json.loads(run("role.py","--native-project",actor=LINE))["nativeProject"] is None
+    # A native project is not a desktop creation target until listed there.
+    assert "call" not in plan(taskId="hidden-native",lines=[],create=view)
+    assert "call" not in plan(taskId="wrong-catalog",lines=[],create=dict(view,localProjectIds=["other"]))
+    assert "call" not in plan(taskId="ambiguous",lines=[],create=dict(view,localProjectIds=["native","native"]))
+    view = dict(view,localProjectIds=["native"])
     assert "call" not in plan(taskId="conflict",lines=[],create=dict(view,localMain=dict(native,projectId="wrong")))
     for bad in ("UPDATE threads SET project_id=NULL", "UPDATE threads SET archived=1",
                 "UPDATE threads SET thread_source='subagent'", "UPDATE project_roots SET path='wrong'"):

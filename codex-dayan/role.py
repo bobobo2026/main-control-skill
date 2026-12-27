@@ -38,7 +38,7 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "handoff.py", "receipt.py"):
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "handoff.py", "receipt.py", "app_server.py"):
         if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
             raise ValueError("inconsistent " + filename)
     version = hashes["version"]
@@ -112,7 +112,7 @@ def main():
                     or not grant["permitted"](p["project_id"], "create", d["userMessageId"], kind == "standing")):
                 sys.exit("unverified execution thread")
             check = d.get("initialization", {})
-            if (check.get("projectId") != p["project_id"] or check.get("call", {}).get("tool") != "create_thread"
+            if (check.get("projectId") != p["project_id"] or check.get("call", {}).get("tool") not in ("create_thread","app_server_start")
                     or check.get("receipt", {}).get("threadId") != target
                     or check["receipt"].get("turnId") != d["turnId"]
                     or check["call"].get("arguments",{}).get("title",d["title"]) != d["title"]):
@@ -165,7 +165,9 @@ def main():
             sys.exit("unverified local membership")
         handoff = runpy.run_path(str(HERE / "handoff.py"))
         try:
-            native = handoff["ACCESS"]["local_project"](p, child=tid if role == "execution" else None, since_ms=0)
+            child = tid if role == "execution" else None
+            native = handoff["ACCESS"]["local_project"](p,child=child,since_ms=0,
+                    protocol=bool(child and handoff["created_here"](p,child)))
             print(json.dumps(dict(projectId=p["project_id"], nativeProject=native), ensure_ascii=False))
         except handoff["ERRORS"] as exc:
             print(json.dumps(dict(nativeProject=None, reason=str(exc)), ensure_ascii=False))

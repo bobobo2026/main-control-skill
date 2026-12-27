@@ -1,0 +1,310 @@
+"""Offline protocol and routing tests. No Codex process, personal files or real sessions."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import runpy
+import sqlite3
+import subprocess
+import tempfile
+import time
+from unittest.mock import patch
+from uuid import UUID
+
+ROOT = Path(__file__).resolve().parents[1]
+main, parent, next_turn, msg, child, first = (str(UUID(int=i)) for i in range(10,16))
+model = "gpt-6.3-astra"
+levels = ["xhigh","max","ultra"]
+native = "native-local"
+title = "fixture ｜ protocol"
+
+
+def write_events(path, *rows):
+    with path.open("a") as f:
+        for row in rows:
+            print(json.dumps(row),file=f)
+
+
+def start_event(turn, origin=None):
+    return dict(type="event_msg",payload=dict(type="task_started",turn_id=turn,
+                turn_attribution=dict(turn_id=turn,parent_turn_id=origin,root_turn_id=turn)))
+
+
+def context(turn):
+    return dict(type="turn_context",payload=dict(turn_id=turn,model=model,effort="max",
+                approval_policy="never",sandbox_policy=dict(type="danger-full-access")))
+
+
+def denied(fn):
+    try:
+        fn()
+    except (ValueError, OSError):
+        return
+    raise AssertionError("unexpected authorization")
+
+
+def database(root):
+    db = sqlite3.connect(home/"state_5.sqlite")
+    db.executescript("""
+      CREATE TABLE projects(id TEXT PRIMARY KEY);
+      CREATE TABLE project_roots(project_id TEXT,path TEXT);
+      CREATE TABLE threads(id TEXT PRIMARY KEY,project_id TEXT,cwd TEXT,archived INTEGER,
+        thread_source TEXT,attached_thread_parent_id TEXT,created_at_ms INTEGER,
+        creator_user_id TEXT,creator_account_id TEXT,source TEXT);
+    """)
+    db.execute("INSERT INTO projects VALUES(?)",(native,))
+    db.execute("INSERT INTO project_roots VALUES(?,?)",(native,root))
+    db.execute("INSERT INTO threads VALUES(?,?,?,0,'user',NULL,1,'u','a','vscode')",(main,native,root))
+    db.commit()
+    return db
+
+
+class Fixture:
+    def __init__(self, fault=None):
+        self.operations = []
+        self.fault = fault
+        self.tid = str(UUID(int=17)) if fault=="aborted" else child
+        self.thread = dict(projectId=native,id=self.tid,source="appServer",threadSource=None,cwd=root,
+                           turns=[],ephemeral=False,createdAt=int(time.time()))
+
+    def send(self, message):
+        assert message["method"]=="initialized"
+
+    def request(self, method, **params):
+        self.operations.append(method)
+        assert not set(params).intersection({"sandbox","permissions","sandboxPolicy","approvalPolicy",
+                                              "developerInstructions","baseInstructions","config","threadSource"})
+        if method=="initialize":
+            assert params["capabilities"]["experimentalApi"]
+            return dict(codexHome=str(home))
+        if method=="thread/read":
+            if params["threadId"]==main:
+                return dict(thread=dict(id=main,cwd=root,threadSource="user",projectId=native))
+            assert params["threadId"]==child
+            return dict(thread=self.thread)
+        if method=="project/read":
+            return dict(project=dict(id=native,roots=[dict(path=root)]))
+        if method=="thread/list":
+            assert params["currentAccountOnly"] and params["includedThreadIds"]==[main]
+            return dict(data=[] if self.fault=="account" else [dict(id=main)])
+        if method=="config/read":
+            return dict(config=dict(sandbox_mode="read-only" if self.fault=="limited" else "danger-full-access",
+                                    approval_policy="never"))
+        if method=="model/list":
+            return dict(data=[dict(model=model,supportedReasoningEfforts=[dict(reasoningEffort="max")])])
+        if method=="thread/start":
+            assert params==dict(projectId=native,cwd=root,ephemeral=False,model=model,allowProviderModelFallback=False)
+            if self.fault=="lost":
+                raise TimeoutError("missing response")
+            return dict(model=model,thread=self.thread,cwd=root,sandbox=dict(type="dangerFullAccess"),
+                        approvalPolicy="never")
+        if method=="turn/start":
+            assert params["threadId"]==self.tid and params["parentTurnId"]==next_turn
+            assert params["model"]==model and params["effort"]=="max"
+            self.text, = params["input"]
+            assert self.text["text"].startswith(h["POLICY"]["CREATE_PROMPT"])
+            return dict(turn=dict(id=first if not self.fault else str(UUID(int=18))))
+        if method=="thread/name/set":
+            assert params==dict(threadId=child,name=title)
+            self.thread["name"]=title
+            return {}
+        raise AssertionError(method)
+
+    def finish(self, tid, turn):
+        if self.fault=="aborted":
+            raise ValueError("missing completion")
+        assert (tid,turn)==(child,first)
+        db.execute("INSERT INTO threads VALUES(?,?,?,0,NULL,NULL,?,'u','a','appServer')",
+                   (child,native,root,time.time_ns()//1_000_000))
+        db.commit()
+        write_events(log(child),dict(type="session_meta",payload=dict(id=child,cwd=root)),
+                     start_event(first,next_turn),context(first),
+                     dict(type="event_msg",payload=dict(type="user_message",message=self.text["text"])),
+                     dict(type="event_msg",payload=dict(type="task_complete",turn_id=first,last_agent_message="READY")))
+
+
+@contextmanager
+def isolated():
+    here = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp).resolve()
+        with patch.dict(os.environ,HOME=str(folder),CODEX_THREAD_ID=main,CODEX_HOME=str(folder/".codex"),
+                        CODEX_SQLITE_HOME=str(folder/".codex")):
+            os.chdir(folder)
+            try:
+                yield str(folder)
+            finally:
+                os.chdir(here)
+
+
+with isolated() as root:
+    home = Path(root)/".codex"
+    subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",root],check=True,stdout=subprocess.DEVNULL)
+    folder = home/"skills/codex-dayan"
+    rules = folder.parent/"dsh-main-control/SKILL.md"
+    rules.parent.mkdir()
+    rules.write_bytes((ROOT/"dsh/SKILL.md").read_bytes())
+    db = database(root)
+    project = dict(project="fixture",project_id="p",root=root,main=main,threads={main:"main"})
+    (folder/"projects.json").write_text(json.dumps([project]))
+    (home/"models_cache.json").write_text(json.dumps(dict(models=[dict(slug=model,visibility="list",
+              input_modalities=["text"],supported_reasoning_levels=[dict(effort=l) for l in levels])])))
+    grant = dict(version=1,uid=os.getuid(),scope="registered-project-local",operations=["create","dispatch","return"],
+                 revocations=[],source=dict(type="userMessage",threadId=main,turnId=parent,userMessageId=msg,text="fixture"))
+    policy = home/"dayan-grant.json"
+    policy.write_text(json.dumps(grant))
+    policy.chmod(0o600)
+    sessions = home/"sessions/2026/01/01"
+    sessions.mkdir(parents=True)
+    log = lambda tid: sessions/("rollout-test-"+tid+".jsonl")
+    write_events(log(main),dict(type="session_meta",payload=dict(id=main,cwd=root)),start_event(parent))
+    d = runpy.run_path(str(folder/"dispatch.py"))
+    a = runpy.run_path(str(folder/"app_server.py"))
+    h = d["HANDOFF"]
+    guard = runpy.run_path(str(folder/"guard.py"))
+    profile = dict(complexity=2,risk=0,uncertainty=0,expertise=0,failureCost=0,failures=0,mixed=False,modalities=["text"])
+    base = dict(projectId="p",mainTurn=parent,userMessageId=msg,authorizationKind="standing",taskId="one",
+                goal="fixture",scope="fixture",evidence="fixture",taskProfile=profile,lines=[],canRecord=True,
+                dispatchAllowed=True,dispatchHostAllowed=True,revoked=False,explicitPermission=True,
+                noNotify=False,otherChannel=False,sourceVerified=True,access=dict(mode="read",requiredTools=[],requireReturn=True))
+    desktop = dict(localProjectIds=[native],title=title,createAllowed=True,creationConditionsMet=True,hostAllowed=True,
+                   supportsSelection=True,localMain=dict(id=main,cwd=root,projectId=None,kind="codex",hostId="local"))
+    original = d["preflight"](dict(base,create=desktop))["call"]
+    failure = dict(call=original,projectId="p",checkFailure=True)
+    detail = f"Unknown projectId: {native}. Call list_projects to find available projects."
+    item = dict(type="McpToolCall",server="codex_app",environmentId="local",pluginId="codex-app-tools@openai-bundled",
+                tool="create_thread",arguments=original["arguments"],status="failed",
+                result=dict(isError=True,content=[dict(type="text",text=detail)]))
+
+    def rejected(row):
+        return dict(type="event_msg",payload=dict(type="item_completed",thread_id=main,turn_id=parent,item=row))
+
+    before = log(main).read_text()
+    for bad in (dict(item,environmentId="remote"),dict(item,status="completed"),dict(item,arguments={}),
+                dict(item,result=dict(item["result"],isError=False)),dict(item,result=dict(item["result"],threadId=child)),
+                dict(item,result=dict(isError=True,content=[dict(type="text",text="timeout")])),
+                dict(item,result=dict(isError=True,content=[dict(type="text",text=detail+" extra")])),
+                dict(item,result=dict(isError=True,content=[dict(type="text",text=detail.replace(native,"other"))]))):
+        log(main).write_text(before)
+        write_events(log(main),rejected(bad))
+        assert d["verify"](failure)["status"]=="unverified"
+    log(main).write_text(before)
+    write_events(log(main),rejected(item),rejected(item))
+    assert d["verify"](failure)["status"]=="unverified"
+    log(main).write_text(before)
+    write_events(log(main),rejected(item),start_event(next_turn),context(next_turn))
+    db.execute("INSERT INTO threads VALUES(?,?,?,0,'user',NULL,?,'u','a','vscode')",
+               (child,native,root,time.time_ns()//1_000_000))
+    db.commit()
+    assert d["verify"](failure)["status"]=="unverified"
+    db.execute("DELETE FROM threads WHERE id=?",(child,))
+    db.commit()
+    proof = d["verify"](failure)
+    assert proof["status"]=="not_delivered" and proof["recovery"]=="check_local_protocol",proof
+    assert not d["preflight"](dict(base,mainTurn=next_turn,create=desktop))["ready"]
+    local = dict(desktop,transport="app-server",protocolAllowed=True,userRequestVerified=True,localProjectIds=[])
+    order = dict(base,mainTurn=next_turn,taskProfile=dict(profile,failures=1),create=dict(local,replaces=proof["replaces"]))
+
+    def plan(**kw):
+        try:
+            return d["preflight"](dict(order,**kw))
+        except (ValueError,sqlite3.Error):
+            return {}
+
+    for change in (dict(create=local),dict(create=dict(local,replaces="wrong")),dict(taskProfile=profile),
+                   dict(create=dict(local,protocolAllowed=False)),dict(create=dict(local,localProjectIds=[native])),
+                   dict(create=dict(local,userRequestVerified=False)),dict(noNotify=True),dict(sourceVerified=False)):
+        assert "call" not in plan(**change)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        packets=list(pool.map(lambda _: plan(),range(2)))
+    packet, = [r for r in packets if "call" in r]
+    assert packet["call"]["tool"]=="app_server_start" and packet["selection"]["thinking"]=="max"
+    assert "call" not in plan(mainTurn=first)
+    request = dict(projectId="p",call=packet["call"],hostAllowed=True,creationConditionsMet=True,sourceVerified=True)
+    command = "python3 ~/.codex/skills/codex-dayan/dispatch.py --start-local <<'JSON'\n"+json.dumps(request)+"\nJSON"
+    assert guard["coordination"](command) and not guard["coordination"](command+"\nls")
+    assert not guard["coordination"]("codex app-server --stdio")
+    denied(lambda:a["start"](h,dict(request,hostAllowed=False)))
+    denied(lambda:a["start"](h,dict(request,sandbox="unsafe")))
+    with patch.dict(os.environ,CODEX_THREAD_ID=child):
+        denied(lambda:a["start"](h,request))
+    policy.write_text(json.dumps(dict(grant,revocations=[dict(projectId="p",operations=["return"])])))
+    denied(lambda:a["start"](h,request))
+    policy.write_text(json.dumps(grant))
+
+    @contextmanager
+    def offline(path):
+        assert str(path)==root
+        yield fake
+
+    a["start"].__globals__["connection"]=offline
+    for failure_mode in ("limited","account"):
+        fake=Fixture(failure_mode)
+        denied(lambda:a["start"](h,request))
+        assert "thread/start" not in fake.operations
+    # Exercise an independent fresh request with a lost response. No second RPC is allowed.
+    for fault in ("lost","aborted"):
+        fresh=plan(taskId=fault,create=local)["call"]
+        req=dict(request,call=fresh)
+        fake=Fixture(fault)
+        denied(lambda:a["start"](h,req))
+        denied(lambda:a["start"](h,req))
+        assert fake.operations.count("thread/start")==1 and "call" not in plan(taskId=fault,create=local,mainTurn=first)
+
+    fake=Fixture()
+    original_run=runpy.run_path
+    def module(path,*args,**kw):
+        if Path(path)==folder/"app_server.py":
+            return a
+        return original_run(path,*args,**kw)
+    with patch.object(runpy,"run_path",module):
+        launch=d["start_local"](request)
+        assert launch["status"]=="matched" and launch["transport"]=="app-server",launch
+        receipt=launch["receipt"]
+    denied(lambda:a["start"](h,request))
+    assert fake.operations.count("thread/start")==fake.operations.count("turn/start")==1
+    check=dict(projectId="p",call=packet["call"],receipt=receipt)
+    denied(lambda:d["verify"](dict(check,receipt=dict(receipt,turnId=parent))))
+    verified=d["verify"](check)
+    assert verified["status"]=="matched",verified
+    assert d["verify"](dict(projectId="p",call=packet["call"]))["initialization"]==verified["initialization"]
+    assert h["created_here"](project,child)
+    assert guard["allowed"](dict(tool_name="mcp__codex_app__read_thread",
+                  tool_input=dict(threadId=child,includeTurns=False)),project)
+    assert not guard["allowed"](dict(tool_name="mcp__codex_app__read_thread",
+                  tool_input=dict(threadId=child)),project)
+    enroll=dict(projectId="p",threadId=child,turnId=first,title=title,kind="persistent",authorizationKind="standing",
+                userMessageId=msg,hostVerified=True,creationAllowed=True,sourceVerified=True,initialization=verified["initialization"])
+    subprocess.run(["python3",str(folder/"role.py"),"--enroll"],input=json.dumps(enroll),text=True,check=True,stdout=subprocess.DEVNULL)
+    with patch.dict(os.environ,CODEX_THREAD_ID=child):
+        info=subprocess.check_output(["python3",str(folder/"role.py"),"--native-project"])
+        assert json.loads(info)["nativeProject"]["projectId"]==native
+    target=dict(threadId=child,kind="persistent",supportsSelection=True,status=dict(type="idle"),
+                canExecute=True,canSend=None,hostAllowed=None)
+    assert "call" not in plan()
+    ready=plan(create={},lines=[target])
+    assert ready["ready"] and ready["route"]["source"]==child and ready["route"]["channel"]=="conditional",ready
+    assert h["handle"](dict(action="record",route=ready["route"],isError=False,
+                            receipt=dict(threadId=child,turnId=msg)))["recorded"]
+    assert "call" not in plan(create={},lines=[target],mainTurn=first)
+    assert "call" not in plan(mainTurn=first)
+    db.close()
+
+    def stream(*messages):
+        class Pipe:
+            stdin=StringIO()
+            stdout=StringIO("".join(json.dumps(e)+"\n" for e in messages))
+        return a["Client"](Pipe())
+
+    done=dict(method="turn/completed",params=dict(threadId=child,turn=dict(id=first,status="completed")))
+    incoming=stream(done,dict(id=1,result={}))
+    incoming.request("fixture")
+    incoming.finish(child,first)
+    denied(lambda:stream(done).finish(child,parent))
+    denied(lambda:stream().finish(child,first))
+    approval=stream(dict(id=1,method="item/commandExecution/requestApproval"))
+    denied(approval.receive)
+    assert not approval.process.stdin.getvalue()
+print("PASS: isolated desktop rejection, protocol exchange, live grant, event checks, one creation and registration")

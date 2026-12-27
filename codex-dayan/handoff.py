@@ -141,6 +141,9 @@ def ledger(project):
             db.execute("""CREATE TABLE IF NOT EXISTS creations(
                 call_hash TEXT PRIMARY KEY, task TEXT UNIQUE, native_id TEXT, origin TEXT,
                 planned_ms INTEGER, target TEXT UNIQUE, first_turn TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS app_starts(
+                call_hash TEXT PRIMARY KEY, task TEXT UNIQUE, replaces TEXT, original_ms INTEGER,
+                thread_id TEXT UNIQUE, turn_id TEXT UNIQUE, completed INTEGER DEFAULT 0)""")
             db.execute("CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task,state)")
             db.execute("CREATE INDEX IF NOT EXISTS model_task ON model_plans(task)")
             db.execute("""CREATE TABLE IF NOT EXISTS notifications(
@@ -166,6 +169,67 @@ def pending_attempt(db, task, parent):
         (task, parent)).fetchone()
 
 
+def rejected_desktop(project, key, parent, native_id, since):
+    """A typed routing rejection and no possible new local thread are both required."""
+    if not since or not native_id:
+        return False
+    member = ACCESS["local_project"](project, empty_since=since)
+    if not member or member["projectId"] != native_id:
+        return False
+    calls = []
+    for ev in host_events(project["main"], b'McpToolCall'):
+        item = ev.get("item") or {}
+        if (ev.get("type") == "item_completed" and ev.get("turn_id") == parent
+                and ev.get("thread_id") == project["main"] and item.get("server") == "codex_app"
+                and item.get("type") == "McpToolCall" and item.get("tool") == "create_thread"):
+            calls.append(item)
+    if len(calls) != 1:
+        return False
+    item = calls[0]
+    args = item["arguments"]
+    result = item.get("result") or {}
+    message = f"Unknown projectId: {native_id}. Call list_projects to find available projects."
+    return (sha(canonical(dict(tool="create_thread",arguments=args))) == key
+            and args["target"] == dict(type="project",projectId=native_id,environment=dict(type="local"))
+            and item.get("environmentId") == "local" and item.get("status") == "failed"
+            and item.get("pluginId") == "codex-app-tools@openai-bundled"
+            and not item.get("error") and result.get("isError") is True
+            and set(result) <= {"isError", "content", "_meta"}
+            and result.get("content") == [dict(type="text",text=message)])
+
+
+def reserve_creation(db, project, data, call, identity, key):
+    task = data["taskId"]
+    old = db.execute("""SELECT a.call_hash,a.parent,a.state,c.planned_ms,c.target,a.mid,a.standing,m.failures
+        FROM attempts a LEFT JOIN creations c ON a.call_hash=c.call_hash
+        LEFT JOIN model_plans m ON m.call_hash=a.call_hash WHERE a.task=? AND a.kind='create'""", (task,)).fetchall()
+    local = call["tool"] == "app_server_start"
+    replaces = data["create"].get("replaces")
+    now = time.time_ns() // 1_000_000
+    pid = identity["projectId"]
+    if db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='business'",(task,)).fetchone():
+        raise ValueError("原单已有派单记录，禁止重新建线")
+    if old or replaces:
+        if not (local and replaces and len(old) == 1):
+            raise ValueError("该单已有创建记录，核原回执，不重复创建")
+        previous, parent, state, since, target, mid, standing, failures = old[0]
+        if (replaces != previous or state != "failed" or target or not standing
+                or mid != data["userMessageId"] or data["taskProfile"]["failures"] <= failures
+                or not rejected_desktop(project,previous,parent,pid,since)):
+            raise ValueError("缺原单明确未创建证据、原授权或上调档位")
+        # Transfer the one creation slot, retaining the original attempt and model history.
+        if db.execute("UPDATE creations SET call_hash=?,origin=?,planned_ms=? WHERE call_hash=? AND task=?",
+                      (key,identity["source"],now,previous,task)).rowcount != 1:
+            raise ValueError("创建归属变化，停止接续")
+    else:
+        since = now
+        db.execute("INSERT INTO creations VALUES(?,?,?,?,?,NULL,NULL)",
+                   (key,task,pid,identity["source"],now))
+    if local:
+        db.execute("INSERT INTO app_starts(call_hash,task,replaces,original_ms) VALUES(?,?,?,?)",
+                   (key,task,replaces,since))
+
+
 def remember_plan(project, data, call, route=None, prior=None, identity=None):
     """Commit the exact tool arguments as a digest, never the business prompt."""
     profile = data["taskProfile"]
@@ -187,16 +251,20 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None):
         if db.execute("""SELECT 1 FROM assignments WHERE task=? AND parent=? AND turn IS NOT NULL""",
                       (task,parent)).fetchone():
             raise ValueError("原单已有签收，禁止换线重发")
+        if kind == "business" and db.execute("SELECT 1 FROM app_starts WHERE task=?",(task,)).fetchone():
+            bound = db.execute("SELECT target FROM creations WHERE task=?", (task,)).fetchone()
+            if not bound or bound[0] != worker:
+                raise ValueError("只可向本单已核实的新线派发")
+            if not data.get("continueFrom") and db.execute(
+                    "SELECT 1 FROM assignments WHERE task=? AND turn IS NOT NULL",(task,)).fetchone():
+                raise ValueError("该线已有真实签收，禁止跨轮重新派发")
         if worker and db.execute("""SELECT 1 FROM attempts WHERE worker=? AND state IN ('planned','sending')
                 AND (prior IS NOT NULL OR ? IS NOT NULL)""", (worker,prior)).fetchone():
             raise ValueError("该专线已有未决派单，先核原单")
         if prior and not completed(project,worker,prior):
             raise ValueError("最近执行轮已变化，重新核对")
         if kind == "create":
-            if db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='create'", (task,)).fetchone():
-                raise ValueError("该单已有创建记录，核原回执，不重复创建")
-            db.execute("INSERT INTO creations VALUES(?,?,?,?,?,NULL,NULL)",
-                       (key, task, identity["projectId"], identity["source"], time.time_ns() // 1_000_000))
+            reserve_creation(db,project,data,call,identity,key)
         db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                    (key, task, parent, worker, kind, prior, data.get("userMessageId"),
                     data.get("authorizationKind") == "standing", "planned"))
@@ -241,6 +309,18 @@ def claim_call(project, call, parent):
             ops.append("create")
             if not creation_scope(db, project, call):
                 return False
+            if call["tool"] == "app_server_start":
+                ops.append("return")
+                previous, since = db.execute("SELECT replaces,original_ms FROM app_starts WHERE call_hash=?",
+                                              (key,)).fetchone()
+                if previous:
+                    first, = db.execute("SELECT parent FROM attempts WHERE call_hash=? AND state='failed'",
+                                        (previous,)).fetchone()
+                    if not rejected_desktop(project, previous, first, call["arguments"]["target"]["projectId"], since):
+                        return False
+            elif not db.execute("""SELECT 1 FROM creations WHERE call_hash=?
+                                     AND origin IN ('catalog+main','catalog+index')""", (key,)).fetchone():
+                return False
         if kind == "business" and parse_prompt(call["arguments"]["prompt"])["channel"] != "record":
             ops.append("return")
         if any(not grant["permitted"](project["project_id"], op, mid, standing) for op in ops):
@@ -256,7 +336,7 @@ def creation_scope(db, project, call, child=None):
                      (sha(canonical(call)),)).fetchone()
     if not row or row[0] != call["arguments"]["target"]["projectId"] or row[3] not in (None, child):
         return False
-    member = ACCESS["local_project"](project, child=child, since_ms=row[2])
+    member = ACCESS["local_project"](project, child=child, since_ms=row[2],protocol=row[1]=="app-server")
     if member is None:
         return row[1] == "catalog+main"
     return member["projectId"] == row[0]
@@ -271,6 +351,9 @@ def creation_turn(project, call, receipt):
         if not attempt:
             raise ValueError("缺创建预检")
     outcome, actual = transport_result(project, call, attempt[0])
+    protocol = call["tool"] == "app_server_start"
+    if protocol and receipt is None:
+        receipt = actual or {}
     tid = receipt.get("threadId")
     if (outcome != "received" or not uuid(tid) or tid != actual.get("threadId") or receipt.get("error")
             or any(tid == p["main"] or tid in p["threads"] for p in json.loads(ROLE["REGISTRY"].read_text()))):
@@ -292,8 +375,11 @@ def creation_turn(project, call, receipt):
             or receipt.get("turnId") not in (None, turn)
             or attribution.get("parent_turn_id") not in (None, attempt[0])):
         raise ValueError("创建首轮与回执不符")
-    # A thread-only tool result needs evidence of this exact initialization.
-    if not actual.get("turnId"):
+    if protocol and (attribution.get("parent_turn_id") != attempt[0]
+                     or not completed(project,tid,turn,answer="READY")):
+        raise ValueError("本机协议首轮归属或完成结果未核实")
+    # Direct protocol starts and thread-only desktop receipts need exact input evidence.
+    if protocol or not actual.get("turnId"):
         prompt = call["arguments"]["prompt"]
         xml = ("<codex_delegation>\n  <source_thread_id>" + project["main"]
                + "</source_thread_id>\n  <input>" + prompt + "</input>\n</codex_delegation>")
@@ -304,7 +390,7 @@ def creation_turn(project, call, receipt):
                     or ev.get("turn_id") != turn):
                 continue
             item = ev.get("item", {})
-            if (item.get("type") == "FunctionCallOutput" and item.get("kind") == "delegation"
+            if (not protocol and item.get("type") == "FunctionCallOutput" and item.get("kind") == "delegation"
                     and item.get("namespace") == "codex_app" and item.get("name") == "create_thread"
                     and item.get("output") == xml):
                 break
@@ -323,6 +409,14 @@ def created_here(project, tid):
     with read_ledger(project) as db:
         if not db:
             return False
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_starts'").fetchone():
+            entry = db.execute("""SELECT c.planned_ms,c.native_id FROM app_starts s
+                  JOIN creations c USING(call_hash) JOIN attempts a USING(call_hash)
+                  WHERE s.thread_id=? AND s.completed=1 AND s.turn_id=c.first_turn
+                  AND c.target=? AND a.state='verified'""",(tid,tid)).fetchone()
+            if entry:
+                info = ACCESS["local_project"](project,child=tid,since_ms=entry[0],protocol=True)
+                return bool(info and info["projectId"]==entry[1])
         pending = dict(db.execute("""SELECT call_hash,parent FROM attempts
                        WHERE kind='create' AND state IN ('planned','sending')"""))
     if not pending:
@@ -347,6 +441,15 @@ def created_here(project, tid):
 
 def transport_result(project, call, parent):
     """Exact, unique typed host result. An error, timeout or missing receipt alone proves nothing."""
+    if call["tool"] == "app_server_start":
+        with read_ledger(project) as db:
+            row = db.execute("""SELECT s.thread_id,s.turn_id FROM app_starts s
+                 JOIN attempts a USING(call_hash) WHERE a.call_hash=? AND a.parent=?
+                 AND a.state IN ('sending','verified') AND s.completed=1""",
+                 (sha(canonical(call)),parent)).fetchone()
+        if row and all(uuid(i) for i in row):
+            return "received",dict(threadId=row[0],turnId=row[1])
+        return None,None
     matches = []
     main = project["main"]
     for ev in host_events(main, b'McpToolCall'):
@@ -360,11 +463,23 @@ def transport_result(project, call, parent):
         return None, None
     item = matches[0]
     result = item.get("result") or {}
+    if call["tool"] == "create_thread" and item.get("status") == "failed":
+        key = sha(canonical(call))
+        with read_ledger(project) as db:
+            row = db.execute("""SELECT native_id,planned_ms FROM creations WHERE call_hash=?
+                              AND target IS NULL AND first_turn IS NULL""",(key,)).fetchone()
+        if row and rejected_desktop(project,key,parent,*row):
+            return "failed",dict(code="unknown_desktop_project",delivered=False)
+        return None,None
+    if len(result.get("content") or []) != 1:
+        return None,None
     payload = json.loads(result["content"][0]["text"])
+    if not isinstance(payload, dict):
+        return None,None
     if item.get("status") == "completed" and result.get("isError") is False and not payload.get("error"):
         return "received", payload
     # Only explicit pre-delivery routing failures can release the owner.
-    if (result.get("isError") is True and payload.get("delivered") is False
+    if (call["tool"] != "create_thread" and result.get("isError") is True and payload.get("delivered") is False
             and payload.get("code") in ("thread_not_found", "project_not_found", "thread_archived")
             and not payload.get("turnId")):
         return "failed", payload

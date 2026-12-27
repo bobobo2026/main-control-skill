@@ -93,7 +93,7 @@ def verify(data):
             or any(not isinstance(receipt.get(k), str) or receipt[k] != seen.get(k)
                    or str(UUID(receipt[k])) != receipt[k] for k in ("threadId", "turnId"))):
         return dict(status="unverified")
-    if call["tool"] == "create_thread":
+    if call["tool"] in ("create_thread","app_server_start"):
         right_target = args["target"]["projectId"] == seen["projectId"]
     elif is_probe(call):
         right_target = args["threadId"] == receipt["threadId"]

@@ -35,7 +35,7 @@ def coordination(command):
         lines = tail.split("\n")
         if (len(lines) == 3 and lines[2] == "JSON" and lines[0] in
                 ("role.py --enroll <<'JSON'", "dispatch.py <<'JSON'", "dispatch.py --verify <<'JSON'", "grant.py <<'JSON'",
-                 "handoff.py <<'JSON'")):
+                "handoff.py <<'JSON'", "dispatch.py --start-local <<'JSON'")):
             data = json.loads(lines[1])
             return isinstance(data, dict) and (not lines[0].startswith("handoff.py")
                     or data.get("action") in ("record", "lookup", "reported"))
