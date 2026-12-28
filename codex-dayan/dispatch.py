@@ -9,6 +9,7 @@ from uuid import UUID
 
 HANDOFF = runpy.run_path(str(Path(__file__).with_name("handoff.py")))
 ACCESS = HANDOFF["ACCESS"]
+TRIGGERS = HANDOFF["TRIGGERS"]
 POLICY = runpy.run_path(str(Path(__file__).with_name("model_policy.py")))
 NOTICE = "本单仅保存签收与跟进位置，未启用跨会话通知。"
 CHANNELS = ("record", "conditional", "explicit")
@@ -141,6 +142,8 @@ def preflight(data):
                and grant["permitted"](pid, "return", mid, standing)
                and valid_id(data.get("userMessageId")) and data.get("explicitPermission") is True
                and data.get("noNotify") is False and data.get("otherChannel") is False)
+    TRIGGERS["check_dispatch"](data)
+    timing = TRIGGERS["intent"](data, main, HANDOFF["time_source"])
     with HANDOFF["ledger"](project) as db:
         previous = HANDOFF["prior_efforts"](db, data["taskId"])
         pending = HANDOFF["pending_attempt"](db, data["taskId"], data["mainTurn"])
@@ -361,6 +364,8 @@ def preflight(data):
             for key in ("chromeFallback", "browserStart"):
                 spec.pop(key)
                 route["access"].pop(key)
+    if timing:
+        route["timing"] = timing
     if standing:
         route["authorizationKind"] = "standing"
     body = "\n".join(label + data[k] for k, label in
@@ -369,6 +374,9 @@ def preflight(data):
         return dict(ready=False, reason="通道指令冲突，核对用户原文，禁止覆盖禁发")
     body += ("\n权限 已委托范围内的常规操作自主完成，静默核本轮实际读写与工具许可，不重复请示。优先已获权的只读 API、搜索或 CLI。"
              "不调用非必需的受限工具，不为签收或回执提权。受阻时报告具体缺口，禁止绕过审批。")
+    body += "\n收尾 " + TRIGGERS["NO_WAIT"]
+    if timing:
+        body += " 仅按本人定时委托查重，按 execution_guide 核 scheduleCheck，未核实不承诺。"
     route["handoff"] = HANDOFF["sha"](HANDOFF["canonical"]([route, body]))
     instruction = HANDOFF["instruction"](route)
     browser_rule = ("按 browserSource 核本人原话及当前限制，仅限本单明确许可的必要操作。"
@@ -385,7 +393,7 @@ def preflight(data):
     check_parameters(data, call)
     HANDOFF["remember_plan"](project, data, call, route, fresh[1] if fresh else prior)
     notice = {"explicit": "", "conditional": "已核长期许可，新专线须核本轮回传工具与权限。签收后再凭回执核对送达，无需重复授权。", "record": NOTICE}
-    return dict(ready=True, wakeAndDispatch=bool(prior), route=route, prompt=prompt, notice=notice[mode],
+    return dict(ready=True, afterReceipt="release", scheduleConfirmed=False, wakeAndDispatch=bool(prior), route=route, prompt=prompt, notice=notice[mode],
                 observed=observed, excluded=excluded, selection=plan, call=call)
 
 

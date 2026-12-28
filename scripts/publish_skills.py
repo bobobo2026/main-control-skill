@@ -35,6 +35,7 @@ codex-dayan/handoff.py
 codex-dayan/model_policy.py
 codex-dayan/receipt.py
 codex-dayan/role.py
+codex-dayan/triggers.py
 dayan-release.json
 docs/assets/dayan.svg
 dsh-anywhere/SKILL.md

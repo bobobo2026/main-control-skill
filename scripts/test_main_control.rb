@@ -1039,6 +1039,22 @@ assert(tpl_ref_txt.include?("ops/ceo/truth-board.md") &&
          "Safe non-~/.dsh read_file path guidance verified in #{rel}")
 end
 
+# Real events release idle turns. Business schedules require separate evidence.
+%w[dsh/SKILL.md dsh-anywhere/SKILL.md dsh/references/executive-ceo-rsi.md
+   dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md
+   claude-code/SKILL.md claude-code/MAIN_CONTROL.template.md t3-code/GLOBAL_AGENTS.template.md
+   t3-code/PROJECT_AGENTS_GATE.template.md t3-code/OPENING_PROMPT.template.md
+   README.md AGENTS.md codex-dayan/SKILL.md].each do |rel|
+  text = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
+  assert(%w[无独立工作即结束本轮 真实回执 独立业务定时 查重 时区 下次时间 启用状态 代理代等 只认领一次 有界前台].all? { |word| text.include?(word) },
+         "Event release and verified scheduling boundary in #{rel}")
+end
+%w[AGENTS.fragment.md EXECUTION.md].each do |rel|
+  text = File.read(File.join(REPO_ROOT, "codex-dayan", rel), encoding: Encoding::UTF_8)
+  assert(%w[无独立工作即结束本轮 真实回执 独立 持续模式].all? { |word| text.include?(word) },
+         "No idle keepalive in Codex entry #{rel}")
+end
+
 # 20m. Release immediately, including for conditional handoffs.
 %w[dsh/SKILL.md dsh-anywhere/SKILL.md dsh/references/executive-ceo-rsi.md
    dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md

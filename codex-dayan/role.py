@@ -38,7 +38,7 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "handoff.py", "receipt.py", "app_server.py"):
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "triggers.py", "handoff.py", "receipt.py", "app_server.py"):
         if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
             raise ValueError("inconsistent " + filename)
     version = hashes["version"]
@@ -149,7 +149,7 @@ def main():
     role = "main_control" if p["main"] == tid else "execution" if tid in p["threads"] else "unconfigured"
     if role == "execution":
         release = json.loads((HERE / "release.json").read_text())
-        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "handoff.py", "model_policy.py"):
+        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "triggers.py", "handoff.py", "model_policy.py"):
             if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
                 raise ValueError("inconsistent " + name)
         info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
@@ -186,7 +186,11 @@ def main():
     if args.pending or args.close is not None:
         if role != "main_control":
             sys.exit("not current main")
-        print(json.dumps({k:v for k,v in info.items() if k.startswith("pendingReceipts")},ensure_ascii=False))
+        answer = {k:v for k,v in info.items() if k.startswith("pendingReceipts")}
+        if args.close is not None:
+            answer.update(action="release", wait=False, scheduleConfirmed=False,
+                          notice="核对本次待报后立即结束本轮。收尾不代表定时成功，只有独立定时核验结果可作依据。")
+        print(json.dumps(answer,ensure_ascii=False))
         return
     if args.section:
         if role != "main_control":

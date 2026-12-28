@@ -12,6 +12,7 @@ import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+TRIGGERS = runpy.run_path(str(Path(__file__).with_name("triggers.py")))
 BROWSER = runpy.run_path(str(Path(__file__).with_name("browser.py")))
 ACCESS = runpy.run_path(str(Path(__file__).with_name("access.py")))
 POLICY = runpy.run_path(str(Path(__file__).with_name("model_policy.py")))
@@ -1009,10 +1010,57 @@ def browser_check(data):
     return BROWSER["decide"](data, active and running and BROWSER["clear_since"](actor, turn, host_events))
 
 
+def time_source(ref):
+    return BROWSER["original"](ref, host_events)
+
+
+def timing_action(data):
+    """No tool calls. Only the responsible worker reconciles the scheduler, never the controller."""
+    action, route, turn = data["action"], data["route"], data["sourceTurn"]
+    worker = action == "scheduleCheck"
+    project = validate(route, worker=worker)
+    unknown = dict(TRIGGERS["UNCONFIRMED"], claimed=False)
+    spec = route.get("timing")
+    if (not spec or data.get("timePermissionVerified") is not True or data.get("revoked") is not False
+            or data.get("hostAllowed") is not True or data.get("timeDenied") is not False):
+        return unknown
+    ref = dict(threadId=route["main"], turnId=spec["turnId"], userMessageId=spec["userMessageId"])
+    if TRIGGERS["digest"](time_source(ref)) != spec["origin"]:
+        return unknown
+    if route.get("authorizationKind") == "standing":
+        grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
+        if "dispatch" not in grant["status"](route["projectId"])["operations"]:
+            return unknown
+    scope = request_id(route)
+    if worker:
+        evidence = proof(route, turn)
+        check = verify_turn(route, turn)
+        if (check["status"] != "matched" or not check["accessMatched"]
+                or check["permissions"]["sandbox"] == "read-only"
+                or check["permissions"]["sandbox"] != "danger-full-access" and not route["access"]["ledgerVerified"]):
+            return unknown
+    with (read_ledger(project) if action == "scheduleStatus" else ledger(project)) as db:
+        if worker:
+            bind_evidence(db, route, turn, evidence)
+        if not db or not db.execute("SELECT 1 FROM assignments WHERE route=? AND turn=?",
+                                    (canonical(route), turn)).fetchone():
+            return unknown
+        if worker:
+            return TRIGGERS["check_schedule"](db, scope, spec, data)
+        if action == "scheduleStatus":
+            return TRIGGERS["status"](db,scope,spec)
+        return TRIGGERS["claim"](db,scope,spec,data)
+
+
 def handle(data):
     action = data["action"]
     if action == "lookup":
         return lookup(data)
+    if action in ("scheduleCheck", "scheduleStatus", "claimTrigger"):
+        try:
+            return timing_action(data)
+        except ERRORS:
+            return dict(TRIGGERS["UNCONFIRMED"], claimed=False)
     if action == "browserCheck":
         try:
             return browser_check(data)
@@ -1047,7 +1095,8 @@ def handle(data):
                        (route["taskId"],route["mainTurn"],route["source"]))
             db.execute("UPDATE assignments SET turn=?,recorded=1 WHERE route=?", (turn, key))
             observed = ACCESS["observe"](session_file, route["source"], turn)
-            result = dict(recorded=True, sourceTurn=turn, taskId=route["taskId"], channel=route["channel"],
+            result = dict(recorded=True, action="release", wait=False, scheduleConfirmed=False,
+                          sourceTurn=turn, taskId=route["taskId"], channel=route["channel"],
                           permissions=observed)
             if observed["turn"] and not ACCESS["fits_current_turn"](route, observed):
                 result["notice"] = "已签收，但执行轮权限不匹配。核实原单和影响，不提权、不重复投递。"

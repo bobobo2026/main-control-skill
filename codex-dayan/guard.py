@@ -38,7 +38,7 @@ def coordination(command):
                 "handoff.py <<'JSON'", "dispatch.py --start-local <<'JSON'")):
             data = json.loads(lines[1])
             return isinstance(data, dict) and (not lines[0].startswith("handoff.py")
-                    or data.get("action") in ("record", "lookup", "reported"))
+                    or data.get("action") in ("record", "lookup", "reported", "scheduleStatus", "claimTrigger"))
     return False
 
 
@@ -113,12 +113,19 @@ def guard(event):
         matches = [p for p in entries if p.get("main") == tid or tid in p.get("threads", {})]
     except (OSError, ValueError, TypeError, AttributeError):
         return {}  # Unknown identity: never impose controller restrictions on others.
-    if len(matches) != 1 or matches[0]["main"] != tid:
+    if len(matches) != 1:
         return {}
+    controller = matches[0]["main"] == tid
     try:
+        triggers = runpy.run_path(str(HERE / "triggers.py"))
+        if triggers["idle_tool"](event):
+            return {"hookSpecificOutput": dict(DENY["hookSpecificOutput"],
+                                              permissionDecisionReason=triggers["NO_WAIT"])}
+        if not controller:
+            return {}
         return {} if allowed(event, matches[0]) else DENY
     except (OSError, KeyError, ValueError, AttributeError, IndexError, TypeError, sqlite3.Error):
-        return DENY
+        return DENY if controller else {}
 
 
 if __name__ == "__main__":

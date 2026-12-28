@@ -76,6 +76,25 @@ with tempfile.TemporaryDirectory() as tmp:
     for context in ("followup","compaction","failed","noLine"):
         assert blocked("Bash",dict(command="cat fake.wav"),context=context)
 
+    # Synthetic hook inputs only. Never call a clock or scheduler.
+    for tool,args in [
+            ("clock.sleep",dict(duration_ms=3002000)),("clock__sleep",{}),
+            ("wait_threads",{}),("mcp__codex_app__wait_threads",{}),
+            ("Bash",dict(command="sleep 3002")),("exec_command",dict(cmd="while true; do sleep 30; done")),
+            ("functions.exec",dict(code="await clock.sleep({duration_ms:3002000})"))]:
+        assert blocked(tool,args) and blocked(tool,args,LINE)
+        assert not blocked(tool,args,OTHER) and not blocked(tool,args,LINE,agent_id=OTHER)
+    assert blocked(APP+"update_up_next",dict(status="waiting"))
+    assert blocked(APP+"automation_update",dict(mode="create"))
+    for cmd in ("ruby tests.rb", "python3 -m unittest", "rg sleep example.txt",
+                "python3 worker.py --timeout 45", "echo 'sleep 3002'"):
+        assert not blocked("exec_command",dict(cmd=cmd,yield_time_ms=60000),LINE)
+    assert not blocked("write_stdin",dict(session_id=4,chars="",yield_time_ms=30000),LINE)
+    assert not blocked("Bash",dict(command=controls+"dispatch.py --start-local <<'JSON'\n{}\nJSON"))
+    for action in ("scheduleStatus","claimTrigger","scheduleCheck"):
+        args = dict(command=controls+"handoff.py <<'JSON'\n"+json.dumps(dict(action=action))+"\nJSON")
+        assert blocked("Bash",args) == (action=="scheduleCheck")
+
     catalog = [dict(slug=s, visibility="list", supported_reasoning_levels=[dict(effort=l) for l in LEVELS],
                     input_modalities=["text","audio","image"]) for s in LOWER+[ASTRA]]
     (home/"models_cache.json").write_text(json.dumps(dict(models=catalog)))
@@ -89,6 +108,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 access=dict(mode="read",requiredTools=[]), taskProfile=simple, lines=[line])
     def plan(**kw):
         return run("dispatch.py",data=dict(base,**kw))
+
+    for n,change in enumerate([dict(goal="替主控等到明早再发"),dict(goal="请持续轮询执行进展"),
+            dict(scope="先 sleep 3002"),dict(goal="调用clock.sleep"),dict(waitForReceipt=True),
+            dict(keepAlive=True),dict(goal="设置定时日报"),dict(promiseAt="tomorrow"),
+            dict(access=dict(mode="read",requiredTools=["wait_threads"]))]):
+        assert "call" not in plan(taskId="proxy-"+str(n),**change)
+    safe = plan(taskId="review",goal="检查等待相关文案",scope="不得用 clock.sleep 或轮询")
+    assert safe["ready"] and safe["afterReceipt"]=="release" and "禁止休眠" in safe["prompt"]
+    assert not safe["scheduleConfirmed"]
 
     for label, profile, effort in [
         ("轻量验收", simple, "medium"),

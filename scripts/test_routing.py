@@ -718,6 +718,127 @@ with tempfile.TemporaryDirectory() as tmp:
     personal.unlink()
     print("Conditional Chrome routing: personal scope, handoff, live checks, retry, veto, revocation OK")
 
+    # No real scheduler. Use the installed endpoints and an isolated synthetic host.
+    from concurrent.futures import ThreadPoolExecutor
+    quote = "请在明天 10:40 安排一次演示报表提醒"
+    signed_user(main,600,601,quote)
+    spec = dict(turnId=uid(600),userMessageId=uid(601),mode="setup",job="demo",
+                target=main,zone="Asia/Shanghai",nextAt="2099-08-08T10:40:00+08:00",frequency="once")
+    signed_user(main,602,603,"请每天 10:40 定时生成演示报表")
+    timed = dict(lines=[dict(line,canSend=True,hostAllowed=True)],mainTurn=uid(600),
+                 timing=spec,timePermissionVerified=True,timeDenied=False,timeQuote=quote)
+    def prepare(task,**kw):
+        return plan(task,**dict(timed,**kw))
+    for n,bad in enumerate([dict(timePermissionVerified=False),dict(timeDenied=True),
+             dict(timeQuote="未出现在原文的时间"),dict(timing=dict(spec,target=uid(99))),
+             dict(timing=dict(spec,userMessageId=user)),dict(timing=dict(spec,frequency="daily")),
+             dict(timing=dict(spec,zone="UTC")),dict(timing=dict(spec,nextAt="2001-01-01T10:40:00+08:00")),
+             dict(timing=dict(spec,nextAt="2099-08-08T10:40:00")),dict(timing=dict(spec,zone="Bad/Zone"))]):
+        assert not prepare("reject-time-"+str(n),**bad)["ready"], bad
+    assert not prepare("wrong-clock",timing=dict(spec,nextAt="2099-08-08T11:10:00+08:00"))["ready"]
+    unscheduled = plan("no-clock",mainTurn=uid(600),lines=timed["lines"])
+    start(uid(699),uid(600))
+    assert record(unscheduled["route"],uid(699))["recorded"]
+    assert notify(unscheduled["route"],uid(699),brief="我会明早 10:40 给你发日报")["reason"]=="schedule_unconfirmed"
+    packet = prepare("demo-report")
+    sr = packet["route"]
+    assert "scheduleCheck" in packet["prompt"] and packet["afterReceipt"]=="release"
+    start(uid(604),uid(600))
+    delegate(packet,uid(604))
+    accepted = record(sr,uid(604))
+    assert accepted["recorded"] and accepted["action"]=="release" and not accepted["wait"]
+    assert not accepted["scheduleConfirmed"]
+    append(main,"event_msg",type="task_started",turn_id=uid(605))
+    closed = call("role",None,main,"--close",uid(605))
+    assert closed["action"]=="release" and not closed["wait"] and not closed["scheduleConfirmed"]
+    query = dict(route=sr,sourceTurn=uid(604),timePermissionVerified=True,revoked=False,
+                 hostAllowed=True,timeDenied=False)
+    def schedule(actor=worker, **kw):
+        return call("handoff",dict(dict(query,action="scheduleCheck",stage="inventory",
+                    complete=True,matches=[],createAllowed=True),**kw),actor)
+    example = dict(id="scheduled-example",active=True,independent=True,verified=True,
+                   **{k:spec[k] for k in ("target","job","zone","frequency","nextAt")})
+    assert not schedule(main,action="scheduleStatus")["confirmed"]
+    assert notify(sr,uid(604))["reason"]=="schedule_unconfirmed"
+    for bad in [dict(complete=False),dict(matches=None),dict(matches=[example,example]),
+                dict(matches=[dict(example,active=False)]),dict(matches=[dict(example,verified=False)]),
+                dict(matches=[dict(example,id="")]),dict(matches=[dict(example,target=worker)]),
+                dict(matches=[dict(example,independent=False)]),dict(matches=[dict(example,zone="UTC")]),
+                dict(matches=[dict(example,frequency="daily")]),dict(matches=[dict(example,nextAt="wrong")]),
+                dict(matches=[dict(example,job="other")]),dict(hostAllowed=False),dict(revoked=True),
+                dict(timeDenied=True),dict(createAllowed=False),dict(sourceTurn=uid(611))]:
+        res = schedule(**bad)
+        assert not res["confirmed"] and res["action"]=="release",res
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(lambda _:schedule()["action"],range(2)))==["create_once","release"]
+    assert not schedule(stage="readback",createdId="wrong",observed=example)["confirmed"]
+    assert not schedule(stage="readback",createdId=example["id"],observed={})["confirmed"]
+    assert schedule()["action"]=="release"
+    confirmed = schedule(stage="readback",createdId=example["id"],observed=example)
+    assert confirmed["confirmed"] and confirmed["method"]=="created"
+    assert schedule(main,action="scheduleStatus")["scheduleId"]==example["id"]
+    assert not schedule(main,action="scheduleStatus",revoked=True)["confirmed"]
+    assert notify(sr,uid(604))["reserved"] and not notify(sr,uid(604))["reserved"]
+    assert reported(next(x for x in pending() if x["route"]==sr))
+    cycle = dict(spec,frequency="daily",turnId=uid(602),userMessageId=uid(603))
+    periodic = prepare("cycle",timing=cycle,repeatVerified=True,mainTurn=uid(602),timeQuote="每天 10:40")
+    start(uid(606),uid(602))
+    assert record(periodic["route"],uid(606))["recorded"]
+    reuse = schedule(route=periodic["route"],sourceTurn=uid(606),matches=[dict(example,frequency="daily")])
+    assert reuse["confirmed"] and reuse["method"]=="reuse"
+
+    # Fake the date only in the isolated process. The live CLI cannot override its clock.
+    def due(d):
+        program = """
+from datetime import datetime as Actual
+import json,runpy,sys
+class Future(Actual):
+    @classmethod
+    def now(cls, tz=None):
+        return Actual(2099,8,9,tzinfo=tz)
+h = runpy.run_path(sys.argv[1])
+h["TRIGGERS"]["stamp"].__globals__["datetime"] = Future
+print(json.dumps(h["handle"](json.load(sys.stdin))))
+"""
+        raw = subprocess.check_output(["python3","-c",program,str(folder/"handoff.py")],
+                   input=json.dumps(d).encode(),cwd=tmp,env=dict(env,CODEX_THREAD_ID=main))
+        return json.loads(raw)["claimed"]
+    for index,mode in enumerate(["time","either","both","both"]):
+        n = 620+index
+        details = dict(spec,mode=mode,job=str(n))
+        ready_event = {}
+        if index==3:
+            details["dependencyId"] = "source-ready"
+            ready_event = dict(event="dependency",trigger="dependency",eventId="source-ready")
+        objective = prepare("trigger-"+str(n),timing=details)
+        assignment = objective["route"]
+        start(uid(n),uid(600))
+        assert record(assignment,uid(n))["recorded"]
+        args = dict(query,route=assignment,sourceTurn=uid(n))
+        assert schedule(**args,matches=[dict(example,job=str(n),id=str(n))])["confirmed"]
+        result = notify(assignment,uid(n),**ready_event)
+        assert result["reserved"]
+        submission = dict(action="submitted",route=assignment,sourceTurn=uid(n),key=result["key"],
+                          isError=False,receipt=dict(threadId=main,turnId=uid(700+n)))
+        assert call("receipt",submission,worker)["submitted"]
+        tick = dict(args,action="claimTrigger",eventVerified=True,kind="time",target=main,
+                    scheduleId=str(n),scheduledAt=spec["nextAt"])
+        done = dict(args,action="claimTrigger",eventVerified=True,kind="result",key=result["key"])
+        assert not call("handoff",tick)["claimed"]  # too early
+        assert not due(dict(tick,scheduleId="other")) and not due(dict(done,key="other"))
+        assert not due(dict(tick,revoked=True)) and not due(dict(done,eventVerified=False))
+        if mode=="both":
+            first_event,second_event = (done,tick) if index==2 else (tick,done)
+            assert not due(first_event) and due(second_event)
+        elif mode=="time":
+            assert not due(done) and due(tick)
+        else:
+            with ThreadPoolExecutor(2) as pool:
+                assert sum(pool.map(due,[tick,done]))==1
+        assert not due(tick) and not due(done)
+        assert reported(next(x for x in pending() if x["route"]==assignment))
+    print("Release and independent schedules: reuse, failure, concurrency, either/both and dedup OK")
+
     # A later task attached to an existing worker turn needs sender evidence for that specific parent.
     start(uid(51),uid(50))
     extra = plan("extra",mainTurn=uid(52))

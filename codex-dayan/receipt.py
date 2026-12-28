@@ -180,6 +180,11 @@ def reserve(data):
     with HANDOFF["ledger"](project) as db:
         if not permitted(route) or HANDOFF["reported"](db,scope,event,token,correction):
             return None
+        spec = route.get("timing")
+        triggers = HANDOFF["TRIGGERS"]
+        if (event == "summary" and ((spec and spec["mode"] == "setup") or triggers["promises_time"](brief))
+                and (not spec or not triggers["status"](db,scope,spec)["confirmed"])):
+            return dict(reserved=False, reason="schedule_unconfirmed")
         if data.get("action") == "deliver":
             return release_at_delivery(db, data, route, turn, key, token, brief, evidence)
         if not correction and db.execute(
