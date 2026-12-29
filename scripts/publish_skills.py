@@ -59,6 +59,7 @@ scripts/sync_codex.py
 scripts/sync_gemini.py
 scripts/sync_skills.sh
 scripts/test_app_server.py
+scripts/test_nullable_main.py
 scripts/test_codex.py
 scripts/test_controller.py
 scripts/test_speed.py

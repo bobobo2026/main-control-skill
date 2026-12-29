@@ -1,5 +1,12 @@
 """Project-scoped observations, not grants. Never start tools or write to a session."""
+from contextlib import closing
+from datetime import datetime
 import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from uuid import UUID
 
 
 def observe(session_file, source, turn=None):
@@ -108,7 +115,6 @@ def local_reference(data, spec, main, host_events):
 
 def specific_consent(ref, host_events):
     """Reject non-user sources, generic grants and explicit prohibitions. Not a semantic grant."""
-    import re
     named = r"(?:本地|本机|我的)(?:已登录的?)?浏览器|Chrome|Safari|Edge"
     denied = r"(?:不得|别|禁|拒绝|不要|不可|不许|不能|不准|不允许|不同意|暂不|不再).{0,28}(?:"+named+r"|浏览器)"
     positive = r"(?:允许|同意|授权|可以|请|使用|打开).{0,24}(?:"+named+r")"
@@ -135,7 +141,6 @@ def specific_consent(ref, host_events):
 
 def completed(session_file, project_root, project, tid, turn, *, answer=None, parent=None):
     """Corroborate a fresh host read with the last local lifecycle, never a title or preview."""
-    from pathlib import Path
     try:
         with session_file(tid).open("rb") as stream:
             header = json.loads(stream.readline())
@@ -173,13 +178,150 @@ def completed(session_file, project_root, project, tid, turn, *, answer=None, pa
         return False
 
 
-def local_project(project, *, child=None, since_ms=None, empty_since=None, protocol=False):
-    """Read only this controller's native membership. Never infer an id from a directory."""
-    from contextlib import closing
-    import os
-    from pathlib import Path
-    import sqlite3
+def _require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
 
+
+def _owned(path):
+    stat = path.stat()
+    return (path.resolve() == path and path.is_file() and stat.st_uid == os.getuid()
+            and stat.st_nlink == 1 and not stat.st_mode & 0o022)
+
+
+# Positive evidence must be the entire, directly authored request. Never strip
+# quotes, pasted role instructions or an arbitrary "My request" prefix.
+_PROJECT = r"(?:(?:本|该|这个)?项目的?)?"
+_BIND = re.compile(rf"请?(?:你(?:是|来|来做|担任){_PROJECT}(?:大衍|主控|执行CEO全权负责)"
+                   rf"|(?:[将把]?当前会话绑定为|绑定当前会话为){_PROJECT}主控)[。！!]?")
+_ROLE_CHANGE = re.compile(r"解绑|撤销|收回|取消绑定|解除绑定|重新绑定|改绑|重绑|--unbind|不再由你"
+                          r"|(?:换|转交|别|取消|停用|不再|不是|不当|解除|接任|担任|交给|绑定|改为|改成|代替).{0,48}(?:主控|大衍)"
+                          r"|(?:主控|大衍).{0,48}(?:换|改由|交给|转移|移交|切到|取消|停用|解除|不再|改成|改为|撤掉)")
+
+
+def _binding(home, main, stream):
+    """Compare native composer events with the host's independently indexed user items."""
+    indexes = [p for p in home.glob("thread_history_*.sqlite") if p.stem.removeprefix("thread_history_").isdigit()]
+    _require(len(indexes) == 1 and _owned(indexes[0]), "缺少唯一可信的原生会话投影")
+    with closing(sqlite3.connect(indexes[0].as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        items = iter(db.execute("""SELECT i.rollout_ordinal,i.turn_id,i.item_id,i.item_json,
+                     t.rollout_ordinal,t.first_user_item_id,t.status,t.root_turn_id
+              FROM thread_items i LEFT JOIN thread_turns t USING(thread_id, turn_id)
+              WHERE i.thread_id=? AND i.item_type='userMessage' ORDER BY i.rollout_ordinal""",
+                                (main,)).fetchall())
+    binding_turn = active = None
+    completed = False
+    seen = set()
+    for ordinal, line in enumerate(stream, 1):
+        _require(line.endswith(b"\n"), "主控历史写入未完成")
+        if not any(key in line for key in (b'UserMessage', b'task_started', b'task_complete',
+                                          b'turn_aborted', b'thread_rolled_back', b'session_meta')):
+            continue
+        row = json.loads(line)
+        _require(row["type"] != "session_meta", "主控历史来源不唯一")
+        if row["type"] != "event_msg":
+            continue
+        ev = row["payload"]
+        kind, turn = ev["type"], ev.get("turn_id")
+        if kind == "task_started":
+            _require(not binding_turn or completed, "主控绑定轮未结束")
+            active, start, attr = turn, ordinal, ev.get("turn_attribution") or {}
+        elif kind in ("task_complete", "turn_aborted"):
+            if binding_turn and binding_turn == turn:
+                _require(not completed and active == turn and kind == "task_complete", "主控绑定轮未正常完成")
+                completed = True
+            active = None
+        elif kind == "thread_rolled_back":
+            raise ValueError("原生会话已回滚，须重新核验绑定")
+        elif kind == "item_completed" and ev["item"]["type"] == "UserMessage":
+            item = ev["item"]
+            mid = item["id"]
+            _require(turn and turn == active and ev["thread_id"] == main and mid not in seen
+                     and str(UUID(mid)) == mid and str(UUID(turn)) == turn, "原生用户事件归属冲突")
+            seen.add(mid)
+            index, tid, uid, raw, begin, first, status, root = next(items, (None,) * 8)
+            _require((index, tid, uid, begin) == (ordinal, turn, mid, start), "原生用户事件缺证或错轮")
+            projected = json.loads(raw)
+            _require(projected.get("type") == "userMessage" and projected.get("id") == mid
+                     and projected.get("clientId") == item.get("client_id")
+                     and projected.get("content") == item["content"], "原生用户消息与投影不一致")
+            parts = item["content"]
+            text = "".join(c["text"] for c in parts if c.get("type") == "text").strip()
+            if _BIND.fullmatch(text):
+                _require(not binding_turn and len(parts) == 1 and not parts[0].get("text_elements")
+                         and first == mid and root == turn and status == "completed"
+                         and attr.get("turn_trigger") == "composer" and attr.get("turn_id") == turn
+                         and attr.get("root_turn_id") == turn and attr.get("parent_turn_id") is None
+                         and attr.get("initiating_agent_path") is None, "缺少本人独立明确绑定或存在重绑")
+                binding_turn = turn
+            elif binding_turn and _ROLE_CHANGE.search("".join(text.split())):
+                raise ValueError("绑定后出现角色变更或歧义")
+    _require(completed and next(items, None) is None, "缺少可交叉核验的本人主控绑定")
+
+
+def _nullable_main(db, home, project, pid, root, views):
+    """Narrow exception for the current, registered Desktop controller only."""
+    main = project["main"]
+    registry = Path(__file__).with_name("projects.json")
+    _require(str(UUID(main)) == main == os.getenv("CODEX_THREAD_ID") == os.getenv("CODEX_SESSION_ID")
+             and Path.cwd().resolve() == root and _owned(registry), "不是当前本机主控环境")
+    original = registry.read_bytes()
+    registrations = json.loads(original)
+    entries = [p for p in registrations
+               if main == p["main"] or main in p["threads"] or p["project_id"] in (project["project_id"], pid)
+               or Path(p["root"]).resolve() == root]
+    _require(entries == [project] and project["project_id"] and main in project["threads"],
+             "主控登记缺失、已更换或归属不唯一")
+    _require([key for key, path in db.execute("SELECT project_id,path FROM project_roots")
+              if Path(path).resolve() == root] == [pid], "本机根目录有多个项目归属")
+    record = db.execute("""SELECT creator_user_id, creator_account_id, rollout_path, created_at_ms, originator
+            FROM threads WHERE id=? AND source='vscode' AND archived_at IS NULL AND agent_path IS NULL
+            AND agent_role IS NULL AND agent_nickname IS NULL AND NOT EXISTS
+            (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""", (main, main)).fetchone()
+    _require(record and all(isinstance(value, str) and value.strip() for value in (record[0],record[1],record[4])),
+             "缺少独立主控或账号证据")
+    user, account, path, created, originator = record
+    files = list((home / "sessions").glob("*/*/*/rollout-*-" + main + ".jsonl"))
+    _require(len(files) == 1 and str(files[0]) == path and _owned(files[0]), "缺少唯一可信的持久会话")
+    with files[0].open("rb") as stream:
+        header = json.loads(stream.readline())
+        meta = header["payload"]
+        stamp = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00"))
+        _require(header["type"] == "session_meta" and meta["id"] == meta["session_id"] == main
+                 and meta["source"] == "vscode" and "thread_source" in meta and meta["thread_source"] is None
+                 and meta["account_scoped"] is True and meta["creator_user_id"] == user
+                 and meta["creator_account_id"] == account and meta["cwd"] == str(root)
+                 and meta["runtime_workspace_roots"] == [str(root)] and originator == meta["originator"]
+                 and ("host_id" not in meta or meta["host_id"] == "local")
+                 and ("project_id" not in meta or meta["project_id"] == pid)
+                 and stamp.tzinfo and round(stamp.timestamp()*1000) == created
+                 and meta.get("ephemeral", False) is False and meta.get("archived", False) is False
+                 and all(meta.get(k) is None for k in
+                 ("forked_from_id", "forked_from", "parent_thread_id", "attached_to_thread_id", "attached_thread_parent_id",
+                  "agent_path", "agent_role", "agent_nickname")), "持久主控来源、账号或独立性不一致")
+        for v in views:
+            _require(v.get("id") == v.get("sessionId") == main and v.get("projectId") == pid
+                     and v.get("source") == "vscode" and v.get("cwd") == str(root)
+                     and v.get("path") == path and v.get("createdAt") == created // 1000
+                     and v.get("ephemeral") is False and v.get("archived", False) is False
+                     and ("hostId" not in v or v["hostId"] == "local")
+                     # An unloaded state-only view can have no input capability value.
+                     # No input is being sent to the controller during these reads.
+                     and (v.get("canAcceptDirectInput") is None or v["canAcceptDirectInput"] is True)
+                     and ("creatorUserId" not in v or v["creatorUserId"] == user)
+                     and ("creatorAccountId" not in v or v["creatorAccountId"] == account)
+                     and ("originator" not in v or v["originator"] == originator)
+                     and all(v.get(k) is None for k in ("parentThreadId", "attachedToThreadId", "forkedFromId",
+                                                         "agentRole", "agentNickname", "agentPath")),
+                     "协议与独立主控元数据不一致")
+        _binding(home, main, stream)
+    _require(_owned(registry) and registry.read_bytes() == original, "主控登记在核验期间发生变更")
+
+
+def local_project(project, *, child=None, since_ms=None, empty_since=None, protocol=False, views=()):
+    """Read only this controller's native membership. Never infer an id from a directory."""
     home = Path.home() / ".codex"
     if (Path(os.environ.get("CODEX_HOME", home)).resolve() != home.resolve()
             or Path(os.environ.get("CODEX_SQLITE_HOME", home)).resolve() != home.resolve()):
@@ -197,17 +339,29 @@ def local_project(project, *, child=None, since_ms=None, empty_since=None, proto
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
-        member = """SELECT t.project_id,t.cwd,t.created_at_ms
+        member = """SELECT t.project_id,t.cwd,t.created_at_ms,t.thread_source
                     FROM threads t JOIN projects p ON p.id=t.project_id
                     WHERE t.id=? AND t.archived=0
                       AND t.attached_thread_parent_id IS NULL"""
-        row = db.execute(member+" AND t.thread_source='user'", (project["main"],)).fetchone()
+        row = db.execute(member, (project["main"],)).fetchone()
         if not row or not row[0] or not Path(row[1]).is_absolute() or Path(row[1]).resolve() != root:
             raise ValueError("本机主控未关联有效原生项目或目录不一致")
         pid = row[0]
         roots = db.execute("SELECT path FROM project_roots WHERE project_id=?", (pid,)).fetchall()
         if len(roots) != 1 or not Path(roots[0][0]).is_absolute() or Path(roots[0][0]).resolve() != root:
             raise ValueError("本机项目根目录缺失、冲突或不唯一")
+        classification = row[3]
+        if views:
+            # A legacy user list may be ID-only. For NULL both native views must say null.
+            member_view, listed = views
+            _require("threadSource" in member_view and member_view["threadSource"] == classification
+                     and (listed["threadSource"] == classification if "threadSource" in listed
+                          else classification == "user"), "协议与本机主控来源冲突或缺失")
+        if classification is None:
+            _require(_owned(path), "本机主控来源索引不可信")
+            _nullable_main(db, home, project, pid, root, views)
+        elif classification != "user":
+            raise ValueError("本机主控来源无效")
         if empty_since is not None and db.execute("""SELECT 1 FROM threads
                 WHERE (project_id=? OR cwd=?) AND (created_at_ms IS NULL OR created_at_ms>=?)
                 LIMIT 1""", (pid, str(root), empty_since)).fetchone():

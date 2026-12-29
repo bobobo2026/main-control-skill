@@ -101,9 +101,12 @@ def check_host(client, project, args, permissions):
     visible = client.request("thread/list",cwd=root,projectId=pid,includeAttachedThreads=False,
                              includedThreadIds=[main],currentAccountOnly=True,useStateDbOnly=True)["data"]
     require(member["id"] == main and member.get("projectId") == native["id"] == pid
-            and member["cwd"] == root and member.get("threadSource") == "user"
+            and member["cwd"] == root
             and [r["path"] for r in native["roots"]] == [root]
             and [v["id"] for v in visible] == [main], "本机账号、主控或项目根目录不一致")
+    access = runpy.run_path(str(Path(__file__).with_name("access.py")))
+    local = access["local_project"](project, views=(member, visible[0]))
+    require(local and local["projectId"] == pid, "协议与本机项目索引不一致")
     config = client.request("config/read",cwd=root,includeLayers=False)["config"]
     require(config.get("sandbox_mode") == permissions["sandbox"] == "danger-full-access"
             and config.get("approval_policy") == permissions["approval"] != "unknown",

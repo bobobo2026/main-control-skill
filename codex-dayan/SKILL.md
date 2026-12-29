@@ -91,6 +91,7 @@ role.py 返回 standingGrant。每次按 source.threadId、turnId、userMessageI
 ### 新建一条本机专线
 
 1. 核对用户本人委托、当前授权、工具许可和同项目归属。用 `role.py --native-project` 或 `--list` 核 nativeProject，再核桌面 `list_projects` 与主控元数据。前者证明本机项目归属，桌面只接受其目录列出的目标。目录只有 ChatGPT 项目时 localProjectIds=[]。不得猜测、混用侧栏分组或迁移号。归属冲突时停止新建。
+   当前登记主控的来源分类为明确空值时，仅在本机同账号、唯一独立持久会话、本人直接绑定事件及历史投影相互印证时兼容。协议读取与当前账号列表需一致。字段缺失、转述、冲突或撤销均停止，不补写宿主记录。该核验只证明归属，不授予新建或发信权限。
 2. 仅新建时，按上方完整派前参数传 lines=[]。create 中传 title、localProjectIds、localMain（本机主控的 id、kind、hostId、cwd、projectId，可为 null）。createAllowed、creationConditionsMet、hostAllowed、supportsSelection 均须核实为 true。确认 initializationOnly=true。紧邻创建核 grant.py 的 create。初始化只核角色，不派业务、不回投。
 3. **桌面目录有唯一同项目目标**。只按返回的 create_thread 调用一次。保存原始结果，按 threadId 用 read_thread(includeTurns=false) 核本机、目录、标题和状态。收到初始化完成事件后用 dispatch.py --verify 传 {projectId,call,receipt}，projectId 用登记号，call 和 receipt 原样传入。工具只返 threadId 时还须核唯一首轮的精确输入。未完成保留原单，不等待、不轮询。
 4. **已尝试桌面创建**。必须先用 dispatch.py --verify 传 {projectId,call,checkFailure:true}。仅当原始主控轮唯一的本机创建调用明确返回对应项目的 Unknown projectId，且从预检起本机无可能的新线，才可凭 not_delivered 和 replaces 转入下一步。沿用 taskId，使用当前 mainTurn，taskProfile.failures 累加，原样传 create.replaces。换轮不能重置次数。工具拒绝授权、审批中、超时、投递不明、回执冲突或已有新线一律保留原单，不能换入口重建。
