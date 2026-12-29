@@ -38,7 +38,7 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "triggers.py", "handoff.py", "receipt.py", "app_server.py"):
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "speed.py", "triggers.py", "handoff.py", "receipt.py", "app_server.py"):
         if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
             raise ValueError("inconsistent " + filename)
     version = hashes["version"]
@@ -149,7 +149,7 @@ def main():
     role = "main_control" if p["main"] == tid else "execution" if tid in p["threads"] else "unconfigured"
     if role == "execution":
         release = json.loads((HERE / "release.json").read_text())
-        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "triggers.py", "handoff.py", "model_policy.py"):
+        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "speed.py", "triggers.py", "handoff.py", "model_policy.py"):
             if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
                 raise ValueError("inconsistent " + name)
         info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
@@ -158,6 +158,8 @@ def main():
         release = json.loads((HERE / "release.json").read_text())
         if hashlib.sha256(grant.read_bytes()).hexdigest() != release["grant.py"]:
             raise ValueError("inconsistent grant.py")
+        h = runpy.run_path(str(HERE / "handoff.py"))
+        info["delegationSpeed"] = h["SPEED"]["preference"](h)
         info["standingGrant"] = runpy.run_path(str(grant))["status"](p.get("project_id"))
     if args.native_project:
         if (role == "unconfigured" or not p["main"]

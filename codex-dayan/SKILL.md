@@ -35,6 +35,14 @@ description: "Codex 本地大衍。适用于已登记的项目主控、用户明
 - 任务写明唯一任务号、项目 ID、来源主控 threadId 与当前真实 turnId、目标、上下文、路径和写入范围、依赖、验收证据与阻塞条件。相同写域串行，繁忙线程不打断。关键交付独立复核。具体交互可直达 codex://threads/<线程ID>。内部步骤静默，结果和介入按下述规则通知。除非用户明确要求，不设定时、不主动催问、不恢复原运行任务。
 - 历史中的 ~/.t3/userdata/attachments/ 附件已逐字节复制，需看附件时派专线从 ~/.codex/t3-import/attachments/ 读取同名文件。长对话的早期原文可通过 read_thread 翻页查阅。不得把历史中声称的现状当成当前实测状态。
 
+### 委派速度与本人偏好
+
+- 每次先看 role.py 的 delegationSpeed。本人明确指定的本机派单偏好对所有登记项目持续生效。standard 只允许 Standard，禁用 Fast、UltraFast、priority 及其他加速。inherit 不传速度也不调速。unverified 停止派发并报缺口。不动主控、直聊、在途任务或账号。回执不调速。
+- 仅本人明确修改时，用 handoff.py 单行 JSON 传 action=speedPreference、projectId、kind=userMessage、当前真实 turnId、userMessageId、verified=true、mode。支持「派发任务统一用标准速度」对应 standard、「派发任务恢复默认速度」对应 inherit。核本人原文、核返回值及角色输出。偏好存于本机独立文件，调度许可、安装和升级均不授予调速许可。
+- standard 时逐线实核本机工具。仅能设置且能核实回执时给 lines 候选填 hostId=local、supportsSpeed=true。复用、换线、重试、唤醒和探针每次均须先预检，即使该线已是标准。speedOnly=true 时只有 speedCall，复核目标仍空闲且归属正确后，原样单次调用 set_thread_speed。须同一 threadId、hostId=local、speed=standard、serviceTier=null 且成功。将原预检输入仅增加返回的 speedTicket 立即再交 dispatch.py。脚本核本轮新增原生回执并绑定本单，不接受口述或旧设置。仅第二次输出的 call 可投递。send_message_to_thread 无 speed 字段。
+- 新建时仅桌面支持 create_thread 从首轮指定 speed，或本机协议已核 thread/start 和 turn/start 都能显式传 serviceTier 时，才给 create 填 supportsSpeed=true。桌面用 speed=standard。本机协议两次均显式指定 default，新线返回的 serviceTier 必须为 default 才发首轮，缺失和 null 均不推断。登记后再按复用流程派单。
+- 速度与模型、推理档位分开核实。setting_verified 仅说明设置成功。--verify 和专线 verifyTurn 要核实际轮次的 actualSpeed。未投递且无法确认就排除该目标、换合规路径，无路则说明。已投递或结果不明先保留签收，绝不补发。禁止把设置成功、旧轮或全局默认值当成当轮实测。
+
 ### 工具限制与实际选型
 
 业务动作没有只读例外。禁止主控用 Shell、代码工具、应用或网页自行查业务资料。角色管理仅用单行 python3 ~/.codex/skills/codex-dayan/role.py（可带 --close 当前真实主控轮ID、--pending、--list、--native-project、--bind、--unbind 或 --confirm-title 后接单引号安全转义的标题）。派单与授权仅用同目录 dispatch.py、grant.py 或 handoff.py，格式如下。不要组合命令、重定向文件或追加其他脚本。

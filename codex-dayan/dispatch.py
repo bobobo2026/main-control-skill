@@ -8,6 +8,7 @@ import sys
 from uuid import UUID
 
 HANDOFF = runpy.run_path(str(Path(__file__).with_name("handoff.py")))
+SPEED = HANDOFF["SPEED"]
 ACCESS = HANDOFF["ACCESS"]
 TRIGGERS = HANDOFF["TRIGGERS"]
 POLICY = runpy.run_path(str(Path(__file__).with_name("model_policy.py")))
@@ -164,6 +165,15 @@ def preflight(data):
     options = list(POLICY["candidates"](data["taskProfile"], previous))
     if not options:
         return dict(ready=False, reason=POLICY["UNAVAILABLE"])
+    speed = SPEED["preference"](HANDOFF)
+    if speed == "unverified":
+        raise ValueError("本机派单速度偏好无法核实，停止派单")
+    standard = speed == "standard"
+    for entry in [data, data["taskProfile"], *data["lines"], data.get("create") or {}]:
+        if any(key in entry for key in ("speed", "serviceTier", "service_tier", "fastMode")):
+            raise ValueError("不接受派单速度覆盖")
+    if not standard and "speedTicket" in data:
+        raise ValueError("派单速度偏好已变更")
     spec = ACCESS["requirements"](data)
     HANDOFF["BROWSER"]["plan"](data, spec, main, HANDOFF["host_events"])
     browser = None if spec.get("chromeFallback") else ACCESS["local_reference"](data, spec, main, HANDOFF["host_events"])
@@ -251,6 +261,10 @@ def preflight(data):
                 code, why = "unknown_status", "缺少可信的空闲状态"
             excluded.append(unavailable(line, observed, code, why))
             continue
+        if standard and (line.get("supportsSpeed") is not True or line.get("hostId") != "local"
+                         or not SPEED["eligible"](HANDOFF,project,tid,prior or observed["turn"])):
+            excluded.append(unavailable(line, observed, "speed_unavailable", SPEED["STOP"]))
+            continue
         if not cold and line.get("canExecute") is not True:
             excluded.append(unavailable(line, observed, "execution_unverified", "执行能力未核实"))
             continue
@@ -291,10 +305,19 @@ def preflight(data):
                     model=plan["model"], thinking=plan["thinking"])
         call = dict(tool="send_message_to_thread", arguments=args)
         check_parameters(data, call)
+        if standard:
+            stage = SPEED["stage"](HANDOFF,project,data,tid,prior)
+            if stage:
+                return stage
+            plan = dict(plan,speed="standard",speedStatus="setting_verified")
         HANDOFF["remember_plan"](project, data, call, prior=prior)
         return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed,
                     notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
     if not choices:
+        if "speedTicket" in data:
+            raise ValueError(SPEED["STOP"])
+        if standard and new and new.get("supportsSpeed") is not True:
+            return dict(ready=False, reason=SPEED["STOP"], excluded=excluded)
         plan = POLICY["choose"](options, new)
         if (native_id and (local or not any(a[0] == "create" for a in attempts)) and plan
                 and data.get("authorizationKind") in ("standing", "userMessage")
@@ -304,6 +327,9 @@ def preflight(data):
                 and grant["permitted"](pid, "create", mid, standing)):
             args = dict(target=dict(type="project", projectId=native_id, environment=dict(type="local")),
                         model=plan["model"], thinking=plan["thinking"], prompt=POLICY["create_prompt"](data))
+            if standard:
+                args["speed"] = "standard"
+                plan = dict(plan,speed="standard",speedStatus="requested")
             if local and not (standing and allowed and spec["requireReturn"] and not data["lines"]
                               and new.get("protocolAllowed") is True and new.get("title")
                               and new.get("userRequestVerified") is True
@@ -327,6 +353,8 @@ def preflight(data):
                    "check_model_selection": POLICY["UNAVAILABLE"],
                    "preserve_active_work": "候选会话都在执行或待审批"}
         why = reasons.get(advice["action"], "无可用的已核权专线")
+        if any(e["code"]=="speed_unavailable" for e in excluded):
+            why += "。" + SPEED["STOP"]
         if failed:
             why += "。已有明确未投递记录，须另选合规目标"
         if project_missing:
@@ -345,6 +373,8 @@ def preflight(data):
     if spec.get("chromeFallback") and HANDOFF["BROWSER"]["restricted"](selected):
         spec.pop("chromeFallback")
         spec.pop("browserStart")
+    if standard:
+        route["speed"] = "standard"
     route["access"] = dict(spec, ledgerVerified=selected.get("canWriteReceipts") is True)
     route["requestId"] = HANDOFF["request_id"](route)
     if "continueFrom" in data:
@@ -391,6 +421,11 @@ def preflight(data):
     args = dict(threadId=source, prompt=prompt, model=plan["model"], thinking=plan["thinking"])
     call = dict(tool="send_message_to_thread", arguments=args)
     check_parameters(data, call)
+    if standard:
+        stage = SPEED["stage"](HANDOFF,project,data,source,prior or observed["turn"])
+        if stage:
+            return stage
+        plan = dict(plan,speed="standard",speedStatus="setting_verified")
     HANDOFF["remember_plan"](project, data, call, route, fresh[1] if fresh else prior)
     notice = {"explicit": "", "conditional": "已核长期许可，新专线须核本轮回传工具与权限。签收后再凭回执核对送达，无需重复授权。", "record": NOTICE}
     return dict(ready=True, afterReceipt="release", scheduleConfirmed=False, wakeAndDispatch=bool(prior), route=route, prompt=prompt, notice=notice[mode],
@@ -444,8 +479,12 @@ def verify(data):
         receipt = data["receipt"]
         if data["call"]["tool"] == "send_message_to_thread" and receipt["threadId"] not in project["threads"]:
             return dict(status="unverified")
-        local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"],
-                                              data["call"]["arguments"])
+        request = dict(call["arguments"])
+        with HANDOFF["read_ledger"](project) as db:
+            if db.execute("SELECT 1 FROM speed_bindings WHERE call_hash=?",
+                           (HANDOFF["sha"](HANDOFF["canonical"](call)),)).fetchone():
+                request["speed"] = "standard"
+        local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"], request)
         if probe and local["status"] == "matched":
             if not HANDOFF["settle"](project, call, receipt):
                 return dict(status="unverified", recovery="keep_owner")

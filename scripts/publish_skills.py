@@ -35,6 +35,7 @@ codex-dayan/handoff.py
 codex-dayan/model_policy.py
 codex-dayan/receipt.py
 codex-dayan/role.py
+codex-dayan/speed.py
 codex-dayan/triggers.py
 dayan-release.json
 docs/assets/dayan.svg
@@ -60,6 +61,7 @@ scripts/sync_skills.sh
 scripts/test_app_server.py
 scripts/test_codex.py
 scripts/test_controller.py
+scripts/test_speed.py
 scripts/test_grant.py
 scripts/test_handoff.py
 scripts/test_main_control.rb

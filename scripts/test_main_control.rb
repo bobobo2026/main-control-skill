@@ -632,6 +632,7 @@ end
 
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_publication.py")), "Isolated maintainer publication, retries and redaction")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_reporting.py")), "Evidence and decision examples")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_speed.py")), "Delegation speed and evidence")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_controller.py")), "Controller tool scope and model routing")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_routing.py")), "Receipt channels, pending results and native recovery")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_handoff.py")), "Dispatch proof, fast follow-up and correction")

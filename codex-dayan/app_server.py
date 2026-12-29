@@ -156,7 +156,12 @@ def start(h, data):
             "本机创建参数与预检不符")
     grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
 
+    # Explicit default, never omit the field or infer Standard from an absent/null response.
+    tier = {"serviceTier":"default"} if args.get("speed") == "standard" else {}
+
     def authorized():
+        require(h["SPEED"]["preference"](h) == ("standard" if tier else "inherit"),
+                "本机速度偏好已变更，停止本次创建或初始化")
         require(all(grant["permitted"](pid,op,mid,True) for op in ("create","dispatch","return")),
                 "本机创建、派单或回传权限已失效")
         return active_parent(h,project,parent)
@@ -169,7 +174,7 @@ def start(h, data):
         require(h["claim_call"](project, call, parent), "本单已使用或创建前归属、授权变化")
         # No permission, account, source, history, custom instructions or tool overrides.
         opened = client.request("thread/start",cwd=scope["cwd"],projectId=scope["projectId"],
-                                ephemeral=False,model=scope["model"],allowProviderModelFallback=False)
+                                ephemeral=False,model=scope["model"],allowProviderModelFallback=False,**tier)
         thread = opened["thread"]
         tid = thread["id"]
         require(h["uuid"](tid) and tid != project["main"] and standalone(thread,scope)
@@ -181,6 +186,8 @@ def start(h, data):
             since, = db.execute("SELECT planned_ms FROM creations WHERE call_hash=?", (key,)).fetchone()
             require(thread["createdAt"] >= since // 1000, "返回了既有会话")
             db.execute("UPDATE app_starts SET thread_id=? WHERE call_hash=?", (tid,key))
+        require(not tier or opened.get("serviceTier") == "default",
+                "新线未确认 Standard，保留该线，不启动首轮")
         require(opened["cwd"] == scope["cwd"] and opened["model"] == scope["model"]
                 and opened["approvalPolicy"] == permissions["approval"]
                 and opened["sandbox"]["type"] == "dangerFullAccess",
@@ -188,7 +195,7 @@ def start(h, data):
         authorized()
         result = client.request("turn/start",threadId=tid,model=args["model"],effort=args["thinking"],
                                 input=[dict(type="text",text=args["prompt"])],
-                                parentTurnId=parent,rootTurnId=parent_root)["turn"]
+                                parentTurnId=parent,rootTurnId=parent_root,**tier)["turn"]
         turn = result["id"]
         require(h["uuid"](turn) and not result.get("error"), "首轮启动回执缺失")
         with h["ledger"](project) as db:

@@ -65,7 +65,7 @@ class Fixture:
     def __init__(self, fault=None):
         self.operations = []
         self.fault = fault
-        self.tid = str(UUID(int=17)) if fault=="aborted" else child
+        self.tid = {"aborted":str(UUID(int=17)), "fastTier":str(UUID(int=19)), "missingTier":str(UUID(int=20))}.get(fault, child)
         self.thread = dict(projectId=native,id=self.tid,source="appServer",threadSource=None,cwd=root,
                            turns=[],ephemeral=False,createdAt=int(time.time()))
 
@@ -95,12 +95,14 @@ class Fixture:
         if method=="model/list":
             return dict(data=[dict(model=model,supportedReasoningEfforts=[dict(reasoningEffort="max")])])
         if method=="thread/start":
-            assert params==dict(projectId=native,cwd=root,ephemeral=False,model=model,allowProviderModelFallback=False)
+            assert params==dict(projectId=native,cwd=root,ephemeral=False,model=model,allowProviderModelFallback=False,
+                                **({"serviceTier":"default"} if standard else {}))
             if self.fault=="lost":
                 raise TimeoutError("missing response")
             return dict(model=model,thread=self.thread,cwd=root,sandbox=dict(type="dangerFullAccess"),
-                        approvalPolicy="never")
+                        approvalPolicy="never",serviceTier={"missingTier":None,"fastTier":"priority"}.get(self.fault,"default"))
         if method=="turn/start":
+            assert (params.get("serviceTier")=="default" if standard else "serviceTier" not in params)
             assert params["threadId"]==self.tid and params["parentTurnId"]==next_turn
             assert params["model"]==model and params["effort"]=="max"
             self.text, = params["input"]
@@ -120,6 +122,8 @@ class Fixture:
                    (child,native,root,time.time_ns()//1_000_000))
         db.commit()
         write_events(log(child),dict(type="session_meta",payload=dict(id=child,cwd=root)),
+                     *([dict(type="event_msg",payload=dict(type="thread_settings_applied",thread_id=child,
+                             thread_settings=dict(service_tier="default")))] if standard else []),
                      start_event(first,next_turn),context(first),
                      dict(type="event_msg",payload=dict(type="user_message",message=self.text["text"])),
                      dict(type="event_msg",payload=dict(type="task_complete",turn_id=first,last_agent_message="READY")))
@@ -139,7 +143,8 @@ def isolated():
                 os.chdir(here)
 
 
-with isolated() as root:
+for standard in (False, True):
+  with isolated() as root:
     home = Path(root)/".codex"
     subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",root],check=True,stdout=subprocess.DEVNULL)
     folder = home/"skills/codex-dayan"
@@ -171,7 +176,15 @@ with isolated() as root:
                 noNotify=False,otherChannel=False,sourceVerified=True,access=dict(mode="read",requiredTools=[],requireReturn=True))
     desktop = dict(localProjectIds=[native],title=title,createAllowed=True,creationConditionsMet=True,hostAllowed=True,
                    supportsSelection=True,localMain=dict(id=main,cwd=root,projectId=None,kind="codex",hostId="local"))
+    if standard:
+        desktop.update(supportsSpeed=True)
+        write_events(log(main),dict(type="event_msg",payload=dict(type="item_completed",turn_id=parent,
+                     thread_id=main,item=dict(type="UserMessage",id=msg,
+                     content=[dict(type="text",text="派发任务统一用标准速度")]))))
+        assert h["handle"](dict(action="speedPreference",projectId="p",turnId=parent,userMessageId=msg,
+                       kind="userMessage",verified=True,mode="standard"))["changed"]
     original = d["preflight"](dict(base,create=desktop))["call"]
+    assert (original["arguments"].get("speed")=="standard" if standard else "speed" not in original["arguments"])
     failure = dict(call=original,projectId="p",checkFailure=True)
     detail = f"Unknown projectId: {native}. Call list_projects to find available projects."
     item = dict(type="McpToolCall",server="codex_app",environmentId="local",pluginId="codex-app-tools@openai-bundled",
@@ -245,12 +258,14 @@ with isolated() as root:
         denied(lambda:a["start"](h,request))
         assert "thread/start" not in fake.operations
     # Exercise an independent fresh request with a lost response. No second RPC is allowed.
-    for fault in ("lost","aborted"):
+    for fault in (("lost","aborted","fastTier","missingTier") if standard else ("lost","aborted")):
         fresh=plan(taskId=fault,create=local)["call"]
         req=dict(request,call=fresh)
         fake=Fixture(fault)
         denied(lambda:a["start"](h,req))
         denied(lambda:a["start"](h,req))
+        if fault in ("fastTier","missingTier"):
+            assert "turn/start" not in fake.operations
         assert fake.operations.count("thread/start")==1 and "call" not in plan(taskId=fault,create=local,mainTurn=first)
 
     fake=Fixture()
@@ -262,6 +277,8 @@ with isolated() as root:
     with patch.object(runpy,"run_path",module):
         launch=d["start_local"](request)
         assert launch["status"]=="matched" and launch["transport"]=="app-server",launch
+        if standard:
+            assert launch["actualSpeed"]=="standard"
         receipt=launch["receipt"]
     denied(lambda:a["start"](h,request))
     assert fake.operations.count("thread/start")==fake.operations.count("turn/start")==1
@@ -284,7 +301,18 @@ with isolated() as root:
     target=dict(threadId=child,kind="persistent",supportsSelection=True,status=dict(type="idle"),
                 canExecute=True,canSend=None,hostAllowed=None)
     assert "call" not in plan()
-    ready=plan(create={},lines=[target])
+    if standard:
+        assert "call" not in plan(create={},lines=[target])
+        target.update(hostId="local",supportsSpeed=True)
+        probe=plan(create={},lines=[target])
+        args=probe["speedCall"]["arguments"]
+        write_events(log(main),dict(type="event_msg",payload=dict(type="item_completed",thread_id=main,
+                     turn_id=next_turn,item=dict(tool="set_thread_speed",type="McpToolCall",id="set",
+                     server="codex_app",environmentId="local",arguments=args,status="completed",
+                     result=dict(isError=False,content=[dict(type="text",text=json.dumps(dict(args,serviceTier=None)))])))))
+        ready=plan(create={},lines=[target],speedTicket=probe["speedTicket"])
+    else:
+        ready=plan(create={},lines=[target])
     assert ready["ready"] and ready["route"]["source"]==child and ready["route"]["channel"]=="conditional",ready
     assert h["handle"](dict(action="record",route=ready["route"],isError=False,
                             receipt=dict(threadId=child,turnId=msg)))["recorded"]

@@ -12,6 +12,7 @@ import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+SPEED = runpy.run_path(str(Path(__file__).with_name("speed.py")))
 TRIGGERS = runpy.run_path(str(Path(__file__).with_name("triggers.py")))
 BROWSER = runpy.run_path(str(Path(__file__).with_name("browser.py")))
 ACCESS = runpy.run_path(str(Path(__file__).with_name("access.py")))
@@ -129,6 +130,7 @@ def ledger(project):
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            SPEED["schema"](db)
             db.execute("""CREATE TABLE IF NOT EXISTS assignments(
                 task TEXT, parent TEXT, worker TEXT, route TEXT UNIQUE, prompt_hash TEXT,
                 turn TEXT, recorded INTEGER DEFAULT 0, UNIQUE(task,parent,worker))""")
@@ -265,6 +267,7 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None):
             raise ValueError("该专线已有未决派单，先核原单")
         if prior and not completed(project,worker,prior):
             raise ValueError("最近执行轮已变化，重新核对")
+        SPEED["bind"](globals(),db,project,data,key,worker)
         if kind == "create":
             reserve_creation(db,project,data,call,identity,key)
         db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,NULL)",
@@ -304,6 +307,8 @@ def claim_call(project, call, parent):
         row = db.execute("""SELECT kind,worker,prior,mid,standing,parent FROM attempts
                           WHERE call_hash=? AND state='planned'""", (key,)).fetchone()
         if not row or parent != row[5]:
+            return False
+        if not SPEED["before_send"](globals(),db,project,call,key,parent):
             return False
         kind, worker, prior, mid, standing, _ = row
         ops = ["dispatch"]
@@ -635,7 +640,8 @@ def local_observation(project, source, turn, request):
     if len(actual) != 1:
         return dict(status="unverified")
     model, effort = actual.pop()
-    return POLICY["compare"](request, model, effort)
+    match = POLICY["compare"](request, model, effort)
+    return SPEED["check_result"](match,path,source,turn,request.get("speed") == "standard")
 
 
 def native(route, turn, expected_hash, *, history=False, parent_verified=False):
@@ -1054,6 +1060,8 @@ def timing_action(data):
 
 def handle(data):
     action = data["action"]
+    if action == "speedPreference":
+        return SPEED["change"](globals(),project_for(data["projectId"]),data)
     if action == "lookup":
         return lookup(data)
     if action in ("scheduleCheck", "scheduleStatus", "claimTrigger"):

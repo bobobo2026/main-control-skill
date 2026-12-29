@@ -38,7 +38,7 @@ def coordination(command):
                 "handoff.py <<'JSON'", "dispatch.py --start-local <<'JSON'")):
             data = json.loads(lines[1])
             return isinstance(data, dict) and (not lines[0].startswith("handoff.py")
-                    or data.get("action") in ("record", "lookup", "reported", "scheduleStatus", "claimTrigger"))
+                    or data.get("action") in ("record", "lookup", "reported", "scheduleStatus", "claimTrigger", "speedPreference"))
     return False
 
 
@@ -48,6 +48,10 @@ def allowed(event, project):
     if tool in ("Bash", "exec_command"):
         return coordination(args.get("command", args.get("cmd", "")))
     prefix = "mcp__codex_app__"
+    if tool == prefix + "set_thread_speed":
+        handoff = runpy.run_path(str(HERE / "handoff.py"))
+        grant = runpy.run_path(str(HERE / "grant.py"))
+        return handoff["SPEED"]["allow_set"](handoff, project, args, event.get("turn_id"), grant)
     if not tool.startswith(prefix) or args.get("hostId"):
         return False
     action = tool[len(prefix):]
