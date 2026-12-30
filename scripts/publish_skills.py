@@ -37,6 +37,7 @@ codex-dayan/receipt.py
 codex-dayan/role.py
 codex-dayan/speed.py
 codex-dayan/triggers.py
+codex-dayan/unsent.py
 dayan-release.json
 docs/assets/dayan.svg
 dsh-anywhere/SKILL.md
@@ -63,6 +64,7 @@ scripts/test_nullable_main.py
 scripts/test_codex.py
 scripts/test_controller.py
 scripts/test_speed.py
+scripts/test_unsent.py
 scripts/test_grant.py
 scripts/test_handoff.py
 scripts/test_main_control.rb

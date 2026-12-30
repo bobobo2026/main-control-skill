@@ -637,6 +637,7 @@ assert(system("python3", File.join(REPO_ROOT, "scripts/test_controller.py")), "C
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_routing.py")), "Receipt channels, pending results and native recovery")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_handoff.py")), "Dispatch proof, fast follow-up and correction")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_nullable_main.py")), "Nullable Desktop controller provenance and creation checks")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_unsent.py")), "Pre-claim continuity and guarded recovery")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_app_server.py")), "Local project transport, creation evidence and deduplication")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_grant.py")), "Standing consent isolation and revocation")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_codex.py")), "Codex passive upgrades and shared project handoff")

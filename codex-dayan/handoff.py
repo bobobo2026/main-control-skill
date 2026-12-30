@@ -7,12 +7,14 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import sqlite3
 import sys
 import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+UNSENT = runpy.run_path(str(Path(__file__).with_name("unsent.py")))
 SPEED = runpy.run_path(str(Path(__file__).with_name("speed.py")))
 TRIGGERS = runpy.run_path(str(Path(__file__).with_name("triggers.py")))
 BROWSER = runpy.run_path(str(Path(__file__).with_name("browser.py")))
@@ -132,6 +134,9 @@ def ledger(project):
         with db:
             db.execute("BEGIN IMMEDIATE")
             SPEED["schema"](db)
+            db.execute("""CREATE TABLE IF NOT EXISTS unsent_resumes(
+                task TEXT PRIMARY KEY, original TEXT UNIQUE, parent TEXT, seal TEXT,
+                ticket TEXT UNIQUE, replacement TEXT UNIQUE)""")
             db.execute("""CREATE TABLE IF NOT EXISTS assignments(
                 task TEXT, parent TEXT, worker TEXT, route TEXT UNIQUE, prompt_hash TEXT,
                 turn TEXT, recorded INTEGER DEFAULT 0, UNIQUE(task,parent,worker))""")
@@ -235,7 +240,350 @@ def rejected_desktop(project, key, parent, native_id, since):
             and result.get("content") == [dict(type="text",text=message)])
 
 
-def reserve_creation(db, project, data, call, identity, key):
+def _closed_origin(history, main, parent, attr, first, begin, end, found, key):
+    """Stronger evidence for ignoring a *different* pending plan. No message text is saved."""
+    turn, = history.execute("""SELECT root_turn_id,first_user_item_id,rollout_end_ordinal,status,error_json
+        FROM thread_turns WHERE thread_id=? AND turn_id=?""", (main,parent))
+    root, message, last, status, error = turn
+    (pos, item), = first
+    source = attr["turn_trigger"]
+    if (status != "completed" or error is not None or not uuid(root)
+            or attr["turn_id"] != parent or attr["root_turn_id"] != root
+            or attr.get("initiating_agent_path") is not None or last != end or not begin < pos < found[False][0]
+            or not message or message != item["id"]):
+        raise ValueError("主控轮次、结束记录或独立来源不一致")
+    view, = history.execute("""SELECT item_id,rollout_ordinal,item_type,json_extract(item_json,'$.id'),
+          json_extract(item_json,'$.type'),json_extract(item_json,'$.clientId'),
+          json_extract(item_json,'$.namespace'),json_extract(item_json,'$.name'),json_extract(item_json,'$.kind')
+          FROM thread_items WHERE thread_id=? AND turn_id=? AND item_type IN ('userMessage','functionCallOutput')""",
+                            (main,parent))
+    if source == "composer":
+        fields = ("userMessage",item.get("client_id"),None,None,None)
+        if (root != parent or attr.get("parent_turn_id") is not None or item["type"] != "UserMessage"
+                or not uuid(message) or not uuid(fields[1])):
+            raise ValueError("缺少独立的本人输入记录")
+    elif source == "app_tool_send_message":
+        fields = ("functionCallOutput",None,"codex_app","send_message_to_thread","delegation")
+        if (root == parent or attr.get("parent_turn_id") != root or item["type"] != "FunctionCallOutput"
+                or (item["namespace"],item["name"],item["kind"]) != fields[2:]
+                or not item["output"].startswith("<codex_delegation>")
+                or not re.search(r"(?<![\w.-])"+re.escape(found[False][2]["taskId"])+r"(?![\w.-])",item["output"])):
+            raise ValueError("缺少原生独立委托记录")
+    else:
+        raise ValueError("原始委托来源未核实")
+    if tuple(view) != (message,pos,fields[0],message,*fields):
+        raise ValueError("委托来源与投影不符")
+    check, _, request, result = found["verify"]
+    _, _, original, plan = found[False]
+    commands = [found[k] for k in (False,True,"verify")]
+    calls = [cmd[1] for cmd in commands]
+    if (len(set(calls)) != 3 or not found[True][0] < check < end
+            or request != dict(projectId=original["projectId"],call=plan["call"])
+            or result != dict(status="unverified",reason="新建回执缺失、冲突或目标已登记",
+                              controllerGuidance=found[True][3]["controllerGuidance"])
+            or history.execute("""SELECT 1 FROM thread_items WHERE thread_id=? AND turn_id=? AND
+               (json_extract(item_json,'$.tool')='create_thread' OR (item_type='commandExecution'
+                AND (instr(json_extract(item_json,'$.command'),'--start-local')>0
+                  OR instr(json_extract(item_json,'$.command'),'--verify')>0
+                  OR instr(json_extract(item_json,'$.command'),'dispatch.py <<')>0)
+                AND item_id NOT IN (?,?,?)))""", (main,parent,*calls)).fetchone()):
+        raise ValueError("同轮创建、复核或回执记录存在冲突")
+    # Compare fingerprints only. A different number alone cannot distinguish a replay.
+    labels = [original[k] for k in ("goal","scope","evidence")] + [plan["call"]["arguments"]["title"]]
+    args, selection = plan["call"]["arguments"], plan["selection"]
+    if (not all(selection[k] == args[k] for k in ("model","thinking","speed"))
+            or selection["speedStatus"] != "requested" or plan["nativeProject"]["projectId"] != original["projectId"]
+            or original.get("continueFrom") or original.get("revoked") is not False
+            or any(original.get(k) is not True for k in ("dispatchAllowed","dispatchHostAllowed","sourceVerified"))
+            or any(original["create"].get(k) is not True for k in
+                   ("createAllowed","creationConditionsMet","hostAllowed","protocolAllowed","userRequestVerified"))):
+        raise ValueError("原计划选择、来源或授权证据不符")
+    return dict(parent=parent,root=root,source=source,message=message,begin=begin,end=end,
+                calls=calls,key=key,task=original["taskId"],proof=sha(canonical(commands)),
+                labels=[sha("".join(s.split()).casefold()) for s in labels])
+
+
+def _local_failure(project, parent, key, origins=None):
+    """Only a native, indexed 4.23 preflight followed by its exact pre-claim failure.
+
+    No caller-provided error text, command IDs or absence of a receipt are evidence.
+    """
+    main, root = project["main"], Path(project["root"]).resolve()
+    index, = [p for p in HOME.glob("thread_history_*.sqlite") if p.stem[15:].isdigit()]
+    if not ACCESS["_owned"](index):
+        raise ValueError("缺少可信命令投影")
+    prefix = "python3 ~/.codex/skills/codex-dayan/dispatch.py"
+    starts, done, first = [], [], []
+    found = {}
+    with closing(sqlite3.connect(index.as_uri()+"?mode=ro",uri=True,timeout=0.5)) as history:
+        history.execute("PRAGMA query_only=ON")
+        history.execute("PRAGMA trusted_schema=OFF")
+        history.execute("BEGIN")
+        begin, = history.execute("""SELECT rollout_ordinal FROM thread_turns
+                     WHERE thread_id=? AND turn_id=? AND status='completed'""", (main,parent))
+        projected = history.execute("""SELECT rollout_ordinal,item_id FROM thread_items
+             WHERE thread_id=? AND turn_id=? AND item_type='commandExecution'
+             AND instr(item_json,'--start-local')>0 AND instr(json_extract(item_json,'$.command'),'--start-local')>0""",
+                                    (main,parent)).fetchall()
+        with session_file(main).open("rb") as stream:
+            for raw in stream:
+                if parent.encode() not in raw and key.encode() not in raw:
+                    continue
+                row = json.loads(raw)
+                if row["type"] != "event_msg":
+                    continue
+                ev = row["payload"]
+                kind = ev.get("type")
+                ordinal = row["ordinal"]
+                if ev.get("turn_id") != parent:
+                    if kind == "item_completed" and "--start-local" in str(ev.get("item",{}).get("command","")):
+                        raise ValueError("另有相关启动记录")
+                    continue
+                if kind == "task_started":
+                    starts.append(ordinal)
+                    attr = ev.get("turn_attribution") or {}
+                if kind == "task_complete":
+                    done.append(ordinal)
+                if kind == "turn_aborted":
+                    raise ValueError("原创建轮已中止")
+                if kind != "item_completed":
+                    continue
+                item = ev["item"]
+                if origins is not None and item["type"] in ("UserMessage","FunctionCallOutput"):
+                    if ev.get("thread_id") != main:
+                        raise ValueError("原始输入会话不符")
+                    first.append((ordinal,item))
+                if item["type"] == "McpToolCall" and item.get("tool") == "create_thread":
+                    raise ValueError("同轮另有创建调用")
+                if item["type"] != "CommandExecution":
+                    continue
+                argv = item["command"]
+                cmd = argv[-1]
+                verify = origins is not None and "--verify" in cmd
+                if origins is not None and any(k in cmd for k in ("thread/start","turn/start","--enroll")):
+                    raise ValueError("同轮另有创建或登记操作")
+                if not verify and "--start-local" not in cmd and not cmd.startswith(prefix+" <<"):
+                    continue
+                lines = cmd.splitlines()
+                if (len(lines) != 3 or lines[-1] != "JSON" or lines[0] not in
+                        (prefix+" <<'JSON'", prefix+" --start-local <<'JSON'",prefix+" --verify <<'JSON'")):
+                    raise ValueError("原命令格式不唯一")
+                data = json.loads(lines[1])
+                result = json.loads(item["aggregated_output"])
+                flag = "verify" if lines[0] == prefix+" --verify <<'JSON'" else "--start-local" in lines[0]
+                if not flag and sha(canonical(result.get("call"))) != key:
+                    if origins is not None:
+                        raise ValueError("同轮另有预检，不能排除冲突")
+                    continue
+                if (ev.get("thread_id") != main or argv[:-1] not in (["/bin/zsh","-lc"],["/bin/zsh","-c"])
+                        or item["source"] != "unified_exec_startup" or item["status"] != "completed"
+                        or type(item["exit_code"]) is not int or item["exit_code"] != 0
+                        or item["cwd"] not in (str(root),root.as_uri()) or flag in found):
+                    raise ValueError("创建调用来源、数量或状态不符")
+                raw_view, = history.execute("""SELECT item_json FROM thread_items WHERE thread_id=?
+                      AND turn_id=? AND item_id=? AND rollout_ordinal=? AND item_type='commandExecution'""",
+                      (main,parent,item["id"],ordinal))
+                view = json.loads(raw_view[0])
+                if (view["id"] != item["id"] or view["type"] != "commandExecution"
+                        or view["source"] != "unifiedExecStartup" or view["cwd"] != str(root)
+                        or shlex.split(view["command"]) != argv or view["status"] != "completed"
+                        or type(view["exitCode"]) is not int or view["exitCode"] != 0
+                        or view["aggregatedOutput"] != item["aggregated_output"]):
+                    raise ValueError("原生创建记录和命令投影不一致")
+                found[flag] = (ordinal,item["id"],data,result)
+        if origins is not None and len(starts) == len(done) == 1:
+            origins.append(_closed_origin(history,main,parent,attr,first,starts[0],done[0],found,key))
+    before, _, original, plan = found[False]
+    at, start_id, launch, failure = found[True]
+    call = plan["call"]
+    if (starts != [begin[0]] or len(done) != 1 or not begin[0] < before < at < done[0]
+            or projected != [(at,start_id)] or plan.get("initializationOnly") is not True
+            or plan.get("ready") is not False or call["tool"] != "app_server_start"
+            or canonical(launch) != canonical(dict(projectId=project["project_id"],call=call,sourceVerified=True,
+                                                   hostAllowed=True,creationConditionsMet=True))
+            or failure != dict(status="unverified",recovery="keep_owner",reason="协议与本机主控来源冲突或缺失",
+                               controllerGuidance="结果未核实，查原单和真实签收，不重发、不重建。"
+                               "内部故障不改变分工，不向用户索要主控直办许可或口令。只有确需本人处理的审批才报告具体请求和入口。")):
+        raise ValueError("无法核实唯一的创建前来源拒绝")
+    return original, call["arguments"]
+
+
+def _retry_scope(data, origins):
+    scope = review_scope(data)
+    return scope + ":" + sha(canonical([scope,origins])) if origins else scope
+
+
+def unsent_local(db, project, previous, *, replacement=None, origins=None):
+    """Prove the prior failure independently of whether a new attempt is safe."""
+    current = replacement or previous
+    old, = db.execute("""SELECT a.task,a.parent,a.mid,m.thinking,m.failures,s.original_ms,c.planned_ms,m.modes
+        FROM attempts a JOIN model_plans m USING(call_hash)
+        JOIN app_starts s ON s.task=a.task JOIN creations c ON c.call_hash=s.call_hash
+        WHERE a.call_hash=? AND a.kind='create' AND a.standing=1 AND a.state=? AND a.target IS NULL
+        AND a.worker IS NULL AND a.prior IS NULL AND m.task=a.task AND m.parent=a.parent
+        AND s.call_hash=? AND s.replaces IS ?
+        AND c.task=a.task AND c.origin='app-server' AND c.native_id=? AND c.target IS NULL AND c.first_turn IS NULL
+        AND s.thread_id IS NULL AND s.turn_id IS NULL AND s.completed=0""",
+        (previous, "superseded" if replacement else "planned", current,
+         previous if replacement else None, project["project_id"]))
+    task, parent, mid, effort, failures, since, planned, modes = old
+    if (not since or (not replacement and since != planned) or not uuid(parent) or not uuid(mid)
+            or db.execute("SELECT 1 FROM assignments WHERE task=?", (task,)).fetchone()
+            or db.execute("SELECT 1 FROM app_starts WHERE replaces=? AND call_hash!=?",
+                          (previous,current)).fetchone()
+            or db.execute("SELECT 1 FROM attempts WHERE call_hash NOT IN (?,?) AND task=?",
+                          (current,previous,task)).fetchone()
+            or db.execute("SELECT 1 FROM model_plans WHERE task=? AND call_hash NOT IN (?,?)",
+                          (task, current,previous)).fetchone()):
+        raise ValueError("存在其他计划、在途或签收，保留原单")
+    member = ACCESS["local_project"](project,desktop_user=True)
+    original, args = _local_failure(project, parent, previous, origins)
+    if origins is not None:
+        origins[-1]["original_ms"] = since
+        if (modes != canonical(original["taskProfile"]["modalities"])
+                or POLICY["EFFORT"].index(effort) < POLICY["minimum"](original["taskProfile"],[])):
+            raise ValueError("原计划模型或推理档位不符")
+    if (not member or member["projectId"] != project["project_id"] or original["projectId"] != member["projectId"]
+            or original["taskId"] != task or original["mainTurn"] != parent or original["userMessageId"] != mid
+            or original["authorizationKind"] != "standing" or original["taskProfile"]["failures"] != failures
+            or original["create"]["transport"] != "app-server" or original["create"]["title"] != args["title"]
+            or original["create"].get("replaces") or not original["lines"]
+            or args["target"] != dict(type="project", projectId=member["projectId"],environment=dict(type="local"))
+            or args["prompt"] != POLICY["create_prompt"](original) or args["thinking"] != effort
+            or not POLICY["compliant"](args["model"],effort) or args.get("speed") != "standard"
+            or set(l["threadId"] for l in original["lines"]) != set(project["threads"])-{project["main"]}):
+        raise ValueError("原始委托或建线范围不一致")
+    if replacement:
+        actual, = db.execute("""SELECT a.parent, r.scope FROM attempts a
+            JOIN model_plans m USING(call_hash) JOIN candidate_reviews r ON r.task=a.task AND r.parent=a.parent
+            WHERE a.task=? AND a.call_hash=? AND a.state='planned' AND a.kind='create'
+            AND a.mid=? AND a.standing=1 AND a.target IS NULL AND a.parent!=? AND m.task=a.task
+            AND m.parent=a.parent AND m.failures=?""", (task,replacement,mid,parent,failures+1))
+        expected = dict(original, mainTurn=actual[0],taskProfile=dict(original["taskProfile"],failures=failures+1))
+        if actual[1] != _retry_scope(expected,origins):
+            raise ValueError("原定接续范围已变更")
+    else:
+        review = db.execute("SELECT issued,completed_turns FROM candidate_reviews WHERE task=? AND parent=? AND scope=?",
+                            (task,parent,review_scope(original))).fetchone()
+        if not review:
+            raise ValueError("缺少原候选核验记录")
+        if origins is not None:
+            turns = json.loads(review[1])
+            if (not 0 < review[0]*1000 < since+1 or set(turns) != set(project["threads"])-{project["main"]}
+                    or any(not uuid(turns[line["threadId"]]) or
+                           (line.get("lastTurn") or {}).get("id",turns[line["threadId"]]) != turns[line["threadId"]]
+                           for line in original["lines"])):
+                raise ValueError("原候选核验时序或末轮冲突")
+    return original, args, since
+
+
+def _independent_origins(origins):
+    """Closed, non-overlapping native commissions, never two names for one request."""
+    for i, a in enumerate(origins):
+        for b in origins[:i]:
+            if (not (a["end"] < b["begin"] or b["end"] < a["begin"])
+                    or {a["root"],a["parent"]} & {b["root"],b["parent"]}
+                    or a["message"] == b["message"] or a["task"] == b["task"]
+                    or set(a["calls"]) & set(b["calls"])
+                    or any(x == y for x,y in zip(a["labels"],b["labels"]))):
+                raise ValueError("原始请求、轮次或创建意图不独立")
+    if origins and any(other["source"] == origins[-1]["source"] for other in origins[:-1]):
+        raise ValueError("同类来源可能为原单续办，保留原单")
+
+
+def _local_retry_proof(db, project, previous, *, replacement=None, data=None):
+    current = replacement or previous
+    # No global settlement. Rebuild the entire conflict set on each check under
+    # the caller's snapshot (BEGIN IMMEDIATE when reserving or claiming).
+    peers = db.execute("""SELECT a.call_hash,a.kind,a.state FROM attempts a
+        LEFT JOIN app_starts s USING(call_hash) WHERE a.call_hash IS NULL OR (a.call_hash NOT IN (?,?)
+        AND (a.state IN ('planned','sending') OR a.state IS NULL OR s.completed=0
+             OR (a.kind='create' AND a.state NOT IN ('verified','superseded','failed'))))
+        ORDER BY a.call_hash""",(current,previous)).fetchall()
+    if db.execute("""SELECT 1 FROM app_starts s LEFT JOIN attempts a USING(call_hash)
+                     WHERE s.completed=0 AND a.call_hash IS NULL""").fetchone():
+        raise ValueError("存在未关联的本机创建记录")
+    origins = [] if peers else None
+    earliest = []
+    for key,kind,state in peers:
+        if kind != "create" or state != "planned":
+            raise ValueError("另有并发或投递不明，保留原单")
+        _, _, stamp = unsent_local(db,project,key,origins=origins)
+        earliest.append(stamp)
+    original, args, since = unsent_local(db,project,previous,replacement=replacement,origins=origins)
+    if peers:
+        _independent_origins(origins)
+        since = min(since,*earliest)
+    member = ACCESS["local_project"](project,empty_since=since)
+    if (not member or member["projectId"] != project["project_id"]
+            or SPEED["preference"](globals()) != "standard"):
+        raise ValueError("另有未决计划或项目发生变化，保留原单")
+    grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
+    if any(not grant["permitted"](project["project_id"], op, original["userMessageId"], True)
+           for op in ("dispatch","create","return")):
+        raise ValueError("原授权已变化，保留原单")
+    if data is not None:
+        failures = original["taskProfile"]["failures"]
+        expected = dict(original,mainTurn=data["mainTurn"],
+                        taskProfile=dict(original["taskProfile"],failures=failures+1))
+        if (original["mainTurn"] == data["mainTurn"] or review_scope(expected) != review_scope(data)
+                or data["create"].get("title") != args["title"]):
+            raise ValueError("须新轮同单同范围，重核全部候选并上调一档")
+        current_parent = runpy.run_path(str(Path(__file__).with_name("app_server.py")))["active_parent"]
+        current_parent(globals(),project,data["mainTurn"])
+        access = ACCESS["observe"](session_file,project["main"],data["mainTurn"])
+        if access["sandbox"] != "danger-full-access" or access["approval"] == "unknown":
+            raise ValueError("缺少当前主控轮权限证据")
+    return original["taskId"], origins
+
+
+def clear_local_retry(db, project, previous, *, replacement=None, data=None):
+    task, _ = _local_retry_proof(db,project,previous,replacement=replacement,data=data)
+    return task
+
+
+def recovered_line(db, project, task, parent, *, data=None, worker=None):
+    """A recovered initialization is valid for just its verified commission and child."""
+    if not db.execute("""SELECT 1 FROM attempts WHERE task=? AND kind='create'
+                         AND state='superseded'""",(task,)).fetchone():
+        return None
+    # Bind the initial business dispatch before any speed request, again under
+    # the planner lock, and finally at transport claim. No plaintext is stored.
+    (target, first, since, native, scope, mid), = db.execute("""
+        SELECT s.thread_id,s.turn_id,c.planned_ms,c.native_id,r.scope,a.mid
+        FROM attempts a JOIN app_starts s USING(task,call_hash)
+        JOIN attempts old ON old.task=a.task AND old.call_hash=s.replaces
+        JOIN creations c ON c.call_hash=s.call_hash AND c.task=s.task
+        JOIN candidate_reviews r ON r.task=a.task AND r.parent=a.parent
+        WHERE a.task=? AND a.parent=? AND a.kind='create' AND a.state='verified'
+          AND a.standing=1 AND old.state='superseded' AND old.kind='create'
+          AND old.mid=a.mid AND c.origin='app-server' AND s.completed=1
+          AND c.target=a.target AND s.thread_id=c.target AND s.turn_id=c.first_turn""",
+        (task,parent)).fetchall()
+    if (target not in project["threads"] or worker not in (None,target)
+            or not completed(project,target,first,answer="READY")
+            or not uuid(first) or not uuid(target)
+            or ACCESS["local_project"](project,child=target,since_ms=since,protocol=True)["projectId"] != native
+            or SPEED["preference"](globals()) != "standard"):
+        raise ValueError("接续新线、初始化或速度证据已变，保留原单")
+    if data is not None:
+        request = {k:v for k,v in data.items() if k != "speedTicket"}
+        if (data.get("create") or scope.partition(":")[0] != review_scope(request)
+                or len(data["lines"]) != 1 or data["lines"][0]["threadId"] != target
+                or data["lines"][0].get("probeAllowed")
+                or (data["lines"][0].get("lastTurn") or {}).get("id",first) != first
+                or db.execute("SELECT 1 FROM assignments WHERE task=?", (task,)).fetchone()
+                or db.execute("SELECT 1 FROM attempts WHERE task=? AND kind!='create'", (task,)).fetchone()):
+            raise ValueError("登记后仅限本轮按原委托向新线正式投递一次")
+    grant = runpy.run_path(str(Path(__file__).with_name("grant.py")))
+    if any(not grant["permitted"](project["project_id"], op, mid, True) for op in ("dispatch","return")):
+        raise ValueError("原单授权已失效")
+    server = runpy.run_path(str(Path(__file__).with_name("app_server.py")))
+    server["active_parent"](globals(),project,parent)
+    return target
+
+
+def reserve_creation(db, project, data, call, identity, key, retry_review=None):
     task = data["taskId"]
     old = db.execute("""SELECT a.call_hash,a.parent,a.state,c.planned_ms,c.target,a.mid,a.standing,m.failures
         FROM attempts a LEFT JOIN creations c ON a.call_hash=c.call_hash
@@ -244,6 +592,22 @@ def reserve_creation(db, project, data, call, identity, key):
     replaces = data["create"].get("replaces")
     now = time.time_ns() // 1_000_000
     pid = identity["projectId"]
+    if retry_review:
+        checked, origins = _local_retry_proof(db,project,replaces,data=data)
+        if not local or call["arguments"].get("speed") != "standard" or not replaces or checked != task:
+            raise ValueError("缺少当前创建接续凭据")
+        db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)", retry_review)
+        check_review(db,project,task,data["mainTurn"],data=data)
+        # Bind only this replacement to the exact set of closed evidence.
+        if origins:
+            db.execute("UPDATE candidate_reviews SET scope=? WHERE task=?", (_retry_scope(data,origins),task))
+        # Transfer the one unused slot atomically. The old plan is never callable again.
+        if not db.execute("""UPDATE attempts SET state='superseded'
+                             WHERE call_hash=? AND task=? AND state='planned'""",(replaces,task)).rowcount:
+            raise ValueError("原计划已使用")
+        db.execute("UPDATE creations SET call_hash=?,planned_ms=? WHERE call_hash=?", (key,now,replaces))
+        db.execute("UPDATE app_starts SET call_hash=?,replaces=? WHERE call_hash=?", (key,replaces,replaces))
+        return
     if local:
         check_review(db,project,task,data["mainTurn"],data=data)
     if (db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='business'",(task,)).fetchone()
@@ -270,7 +634,7 @@ def reserve_creation(db, project, data, call, identity, key):
                    (key,task,replaces,since))
 
 
-def remember_plan(project, data, call, route=None, prior=None, identity=None):
+def remember_plan(project, data, call, route=None, prior=None, identity=None, *, retry_review=None):
     """Commit the exact tool arguments as a digest, never the business prompt."""
     profile = data["taskProfile"]
     task = data["taskId"]
@@ -281,17 +645,24 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None):
             raise ValueError("同单推理档位已上调，需重新核验")
         key = sha(canonical(call))
         parent = data["mainTurn"]
+        resuming = "resumeUnsent" in data
+        if resuming:
+            UNSENT["transfer"](globals(),db,project,data,route,key,call["arguments"]["threadId"])
         worker = call["arguments"].get("threadId")
         kind = "business" if route else "wake" if worker else "create"
-        if pending_attempt(db, task, parent):
+        if pending_attempt(db, task, parent) and not (kind == "create" and retry_review):
             if kind != "create" and (data.get("prompt") == call["arguments"]["prompt"] or data.get("call") == call) and db.execute(
                     "SELECT 1 FROM attempts WHERE call_hash=? AND state='planned'", (key,)).fetchone():
+                if db.execute("SELECT 1 FROM unsent_resumes WHERE replacement=?", (key,)).fetchone():
+                    raise ValueError("接续已有预检或在途调用，保留原单")
                 return
             raise ValueError("同单已预检、签收或投递未明，先核原单，禁止重复投递")
         if db.execute("""SELECT 1 FROM assignments WHERE task=? AND parent=? AND turn IS NOT NULL""",
                       (task,parent)).fetchone():
             raise ValueError("原单已有签收，禁止换线重发")
-        if kind == "business" and db.execute("SELECT 1 FROM app_starts WHERE task=?",(task,)).fetchone():
+        if kind in ("business","wake"):
+            recovered_line(db,project,task,parent,data=data,worker=worker)
+        if kind == "business" and not resuming and db.execute("SELECT 1 FROM app_starts WHERE task=?",(task,)).fetchone():
             bound = db.execute("SELECT target FROM creations WHERE task=?", (task,)).fetchone()
             if not bound or bound[0] != worker:
                 raise ValueError("只可向本单已核实的新线派发")
@@ -305,7 +676,7 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None):
             raise ValueError("最近执行轮已变化，重新核对")
         SPEED["bind"](globals(),db,project,data,key,worker)
         if kind == "create":
-            reserve_creation(db,project,data,call,identity,key)
+            reserve_creation(db,project,data,call,identity,key,retry_review)
         db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                    (key, task, parent, worker, kind, prior, data.get("userMessageId"),
                     data.get("authorizationKind") == "standing", "planned"))
@@ -344,11 +715,19 @@ def claim_call(project, call, parent):
                           WHERE call_hash=? AND state='planned'""", (key,)).fetchone()
         if not row or parent != row[5]:
             return False
+        if row[0] == "create" and db.execute("SELECT 1 FROM unsent_resumes WHERE original=?", (key,)).fetchone():
+            return False
         if row[0] == "business" and TRIGGERS["takeover_prompt"](call["arguments"]["prompt"]):
             return False
         if not SPEED["before_send"](globals(),db,project,call,key,parent):
             return False
         kind, worker, prior, mid, standing, _ = row
+        if kind == "business":
+            task, = db.execute("SELECT task FROM attempts WHERE call_hash=?", (key,)).fetchone()
+            recovered_line(db,project,task,parent,worker=worker)
+        resume = db.execute("SELECT ticket FROM unsent_resumes WHERE replacement=?", (key,)).fetchone()
+        if resume and not UNSENT["recheck"](globals(),db,project,resume[0],parent,worker,key):
+            return False
         ops = ["dispatch"]
         if kind == "create":
             ops.append("create")
@@ -361,9 +740,13 @@ def claim_call(project, call, parent):
                 previous, since = db.execute("SELECT replaces,original_ms FROM app_starts WHERE call_hash=?",
                                               (key,)).fetchone()
                 if previous:
-                    first, = db.execute("SELECT parent FROM attempts WHERE call_hash=? AND state='failed'",
-                                        (previous,)).fetchone()
-                    if not rejected_desktop(project, previous, first, call["arguments"]["target"]["projectId"], since):
+                    first, state = db.execute("SELECT parent,state FROM attempts WHERE call_hash=? AND task=?",
+                                              (previous,task)).fetchone()
+                    if state == "superseded":
+                        if clear_local_retry(db,project,previous,replacement=key) != task:
+                            return False
+                    elif state != "failed" or not rejected_desktop(
+                            project, previous, first, call["arguments"]["target"]["projectId"], since):
                         return False
             elif not db.execute("""SELECT 1 FROM creations WHERE call_hash=?
                                      AND origin IN ('catalog+main','catalog+index')""", (key,)).fetchone():
@@ -374,6 +757,11 @@ def claim_call(project, call, parent):
             return False
         if prior and not completed(project, worker, prior):
             return False
+        if kind == "create" and call["tool"] == "app_server_start":
+            # Recheck inside the writer transaction, even if a caller entered
+            # check_host before its parent ended. No peer ticket is consumed.
+            server = runpy.run_path(str(Path(__file__).with_name("app_server.py")))
+            server["active_parent"](globals(),project,parent)
         db.execute("UPDATE attempts SET state='sending' WHERE call_hash=?", (key,))
         return True
 

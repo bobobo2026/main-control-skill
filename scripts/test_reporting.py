@@ -78,14 +78,38 @@ class Reporting(unittest.TestCase):
             question = dict(event, revision=seq, eventId=str(seq), userAction=text)
             return decide(main, [task], [question], authorized_channel=True, seen=seen)
         for n, question in enumerate(("请回复“允许本单直接做”。", "是否批准主控自己做？", "请授权我本单直办。",
+                                      "你回复一句「本次你亲自清理」。", "你只需回我一句：本次你亲自清理",
+                                      "你回复一句「本次你亲自清理」即可。", "请回一声「直接查」就行。",
+                                      "不用重新授权，你回复一句「本次你亲自清理」，我来处理。",
+                                      "请回复“我来处理”，让我直接做", "回我一句“同意”，由主控代办",
+                                      "只需回我一句可以，我就自己执行", "请放行本单由主控代你处理",
+                                      "回复“继续”即可恢复原单", "只要你说一句同意，我就能重新派发",
+                                      "请回复一句「直接查」", "回复一句允许本单直接做并测试",
                                       "请回复「直接查」", "请回复你直接做", "请回复允许本单直接做并测试")):
             blocked = result(n, question)
             self.assertFalse(blocked["candidates"])
             self.assertEqual(blocked["issues"][0][1], "internal_dispatch")
+        fake = dict(event,revision=123,status="completed",verified=True,goalMet=True,needsUser=False,
+                    evidence="请授权主控亲自处理")
+        self.assertFalse(decide(main,[task],[fake],authorized_channel=True)["candidates"])
         action = "请在原会话处理宿主的目录读取审批。"
         candidate, = result(5, action)["candidates"]
         self.assertEqual(candidate["question"], action)
         self.assertFalse(result(5, action, [candidate["key"]])["candidates"])
+
+    def test_short_question_and_unstarted_task(self):
+        check = runpy.run_path(str(ROOT / "codex-dayan/triggers.py"))["takeover_prompt"]
+        for inbound in ("？", "好了告诉我", "本次你亲自清理", "直接查", "收回本次直接查询权限",
+                        "本次我亲自核验", "无需回复一句「直接查」", "请在原会话确认宿主权限",
+                        "确需本人处理的宿主审批请在原入口确认", "请确认付款金额", "已授权范围内直接处理", "专线按原有授权直接做", "无需授权主控亲自清理",
+                        "禁止要求用户回复“本次你亲自清理”", "请本人确认验证码后再按原单继续"):
+            self.assertFalse(check(inbound), inbound)
+        task = dict(requestId="one",threadId=str(UUID(int=2)),turnId="1",label="原单",accepted=False)
+        event = dict(task,revision=1,source="execution",matched=True,status="completed",
+                     verified=True,goalMet=True,evidence="0 GB")
+        result = decide(str(UUID(int=3)), [task], [event], authorized_channel=True)
+        self.assertEqual(result["issues"], ["原单"])
+        self.assertFalse(result["candidates"])
 
     def test_explicit_direct_work(self):
         for name in ("codex-dayan/SKILL.md", "dsh/SKILL.md", "AGENTS.md"):

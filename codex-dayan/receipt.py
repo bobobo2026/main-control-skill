@@ -166,10 +166,11 @@ def reserve(data):
     brief = data.get("brief","")
     if not isinstance(brief,str):
         return None
-    brief = " ".join(brief.split())[:320]
+    brief = " ".join(brief.split())
     if HANDOFF["TRIGGERS"]["takeover_prompt"](brief):
         return dict(reserved=False, reason="internal_dispatch",
                     notice="仅报告实际断点与核验依据，保留原单，不向用户请求主控接手。")
+    brief = brief[:320]
     if busy and not brief:
         return dict(reserved=False, reason="missing_brief")
     if re.search(r"(?i)bearer\s+|(?:token|password|api[_-]?key|密码)\s*[:=]",brief):

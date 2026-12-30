@@ -25,15 +25,28 @@ def takeover_prompt(question):
     """Classify outbound requests only. Never treat an inbound instruction as consent."""
     if not isinstance(question, str):
         return False
-    text = re.sub(r"[\s“”‘’「」『』\x22\x27\x60：:]+", "", question)
-    request = r"(?:回复|说一句|口令|同意|允许|授权|批准|确认|是否让|请说|只需说|需要你说)"
-    action = r"(?:直接(?:查|做|执行|处理|打包|测试)|直办|自己做|亲自做|接手执行)"
-    for clause in re.split(r"[。！？；\n]", text):
-        if re.search(r"(?:禁止|不得|不再|不要|不应|无需|不用|不必|不让).{0,14}" + request, clause):
-            continue
-        if re.search(request + r"(?:(?:授权|允许|同意|让|由|本单|本次|这单|你|我|主控|大衍|来)){0,6}"
-                     + action + r"(?:并测试|一下)?(?:[，、,!?]|$)", clause):
-            return True
+    text = re.sub(r"[\s“”‘’「」『』\x22\x27\x60：:*]+", "", question)
+    request = (r"(?:回复(?:我)?(?:一句话?|一声)?|回(?:我)?(?:一句话?|一声|个)|回我|说一句|口令|同意|允许|"
+               r"授权|批准|放行|确认|是否让|请说|只需说|只要说|需要你说|给我一句|请说句|发一句|改口)")
+    action = (r"(?:直接(?:查|做|执行|处理|打包|测试|清理|操作|接手)|直办|代办|代你(?:做|处理|执行)|"
+              r"(?:自己|亲自)(?:做|清理|执行|处理|查|操作)|接手执行|主控(?:接管|接手|来做)|改变分工)")
+    negative = r"(?:禁止|不得|不再|不要|不应|无需|不用|不必|不让|不需要|不要求|不索要|未要求|没有要求)"
+    for sentence in re.split(r"[。！？；!?;]", text):
+        # Preserve a comma between a suggested reply and a promised takeover.
+        # A preceding prohibition cannot suppress a later positive solicitation.
+        for match in re.finditer(request, sentence):
+            prefix = re.split(r"[，,]",sentence[max(0,match.start()-24):match.start()])[-1]
+            if (re.search(negative + r".{0,16}$",prefix)
+                    or re.search(r"(?:已有|已获|已|现有|原有|长期|当前|此前|本人已明确|已明确)$",prefix)
+                    or sentence[match.end():].startswith(("范围内","内直接","范围，","后按原单"))):
+                continue
+            tail = sentence[match.end():match.end()+42]
+            if re.search(r"^.{0,25}?" + action,tail) and not re.search(negative+r".{0,10}"+action,tail):
+                return True
+            if (re.match(r"(?:继续|可以|同意|确认|好|恢复|重试|接着办|继续原单|继续派发原单|允许|接管)"
+                         r"(?:即可|就行|，|,|后|我|才|再|就|才能|$)",tail)
+                    and re.search(r"(?:恢复原单|继续派发|重新派发|转派|重派|改分工|接手|换线|继续派单|重新开工)",sentence)):
+                return True
     return False
 
 

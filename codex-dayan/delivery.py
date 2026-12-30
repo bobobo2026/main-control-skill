@@ -66,6 +66,11 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
             trigger = event.get("trigger")
             action = event.get("userAction")
             correction = event.get("correctionVerified") is True and bool(event.get("evidence"))
+            if any(takeover_prompt(event.get(k)) for k in ("userAction","question","evidence","brief")):
+                complete = False
+                issues.append([routes[key], "internal_dispatch"])
+                record_only.append(routes[key])
+                continue
             if closed and not correction:
                 continue
             if event.get("needsUser") is True or correction:
@@ -88,10 +93,6 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
             if status in ("running", "queued", "timeout") and not event.get("needsUser") and not correction:
                 continue
             event_id = event.get("eventId")
-            if takeover_prompt(action or event.get("question")):
-                issues.append([routes[key], "internal_dispatch"])
-                record_only.append(routes[key])
-                continue
             if not event_id or (event.get("needsUser") and not action):
                 record_only.append(routes[key])
                 continue

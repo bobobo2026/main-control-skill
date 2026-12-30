@@ -24,6 +24,8 @@ description: "Codex 本地大衍。适用于已登记的项目主控、用户明
 
 **派单受阻**　派单故障由主控先查原单、核签收并去重，明确未投递才在授权内自主恢复。投递不明不重发、不重建。确认没有合规路径且确未启动时，一次说明未启动和具体原因，不承诺后台续办。追问沿用原单，不索要直办许可、指定口令或要求用户改分工。只有用户本人主动明确指定本单直办时才按授权范围例外，截图灰字不作授权，“好了告诉我”只要求结果通知。确需本人处理的宿主审批仍及时说明具体请求、影响和入口。
 
+用户问进展时先查原单。单独的问号只查状态，不能把未启动解释成零成果或宣告结案。没有新授权不妨碍原有授权内的自主排障。不得教用户回复一句指定的话、切换分工、点开旧会话或同意主控代办。用户自主明确指定和真实的宿主审批、本人验证仍按各自边界处理。
+
 **主控只派活**　仅登记主控受限。只准理解、决策、拆分、核角色与授权、查会话、派单、核对会话中的交付凭据及简报。业务首步也派给持久专线，包括查文件或录音、读库、搜索、浏览器、写作、试跑和验收执行。短追问、压缩恢复、无可用线或派发失败都不代做。执行角色直接承办，不递归派单。常规操作静默核权，派单、换线和重试在同一委托内沿用本人已给的明确许可，主控和执行端不重复请示。本机浏览器仍须符合用户专门偏好，按任务分标签、优先 AI 专窗、后台免抢焦点。禁令、撤销和宿主限制优先，调度权不含资金、本人验证、重大风险或外发。
 
 **派单模型下限**　所有项目的主控派单最低 GPT-6.3 Astra medium。按复杂度、风险、不确定性、专业及模态要求、失败代价取最高档。常规和轻量验收用 medium，专业、跨模块或图像与音频任务至少 high，疑难、高风险至少 xhigh。能力不足逐级上调，失败重试只升不降。新建、复用、换线、重试与拆分各单逐轮核实模型和推理力度。禁止 Sol、Luna、Terra、旧版 Astra、低推理、未核实默认值及推定等价。宿主按其真实能力选型，缺合规档先换可用路径，全都受限就停止派单并说明。请求与实际轮次都达标且一致才能确认。
@@ -78,7 +80,16 @@ role.py 返回 standingGrant。每次按 source.threadId、turnId、userMessageI
 3. **自主新建和登记**。仅在本人已有明确委托且宿主允许时办理，创建、登记和正式派单分开核对，按下节执行。登记号只用于授权及记账。本机协议与桌面目录分别核验。不能从侧栏分组或迁移号猜测。不得用 fork_thread 继承旧对话、开启无项目会话、挪动旧线或借子代理冒充新建。
 4. **失败与防重**。预检占用原单，每次只投递一次。缺回执、超时、错轮或重复时先查原单与原生记录，禁止重复唤醒、新建或开工。明确未送达时用 dispatch.py --verify 输入原 call、登记 projectId、checkFailure=true。仅本机原生记录明确未送达且返回 not_delivered，才排除失败目标、重核并自主换合规线。失败重试档位只升不降。审批、禁令和撤销不可绕过。无合规路径说明确切缺口、影响与可接续入口，仅本人必办才给最小动作。recovery 只诊断，不授权。
 
-仅新派单先运行 `python3 ~/.codex/skills/codex-dayan/dispatch.py`，stdin JSON。先用 role.py --list、read_thread 和实际工具回执核对。临时子代理即使能反复 send_input、有 submission_id 或 completed，也不等于登记专线或能唤醒已结束主控。不得用它替代回执责任线。隐式完成、工具存在和用户许可分别核实，不假定原生事件可达。
+#### 认领前的旧初始化被拒
+
+仅针对同项目原单仍为 planned、没有目标或签收，且本机协议在认领前明确报错轮的旧单。主控在原轮遇到拒绝就查证，条件齐全直接接续。原轮已结束时，只有与该委托明确相关的真实新事件才核接续，不主动唤醒、不要求用户补一句话。sending、已有目标、审批、超时或效果不明均保留原单，走原调用核对。
+
+1. 运行 dispatch.py --verify，单行 JSON 传 projectId、checkFailure=true、当前 mainTurn 及原创建 call。预览缺失时用原 taskId 和 originalMainTurn 替代 call。只读核对登记、原生用户消息、首次预检及认领前拒绝。not_delivered 仅说明创建未发出。缺 resumeUnsent 只报告已核事实和证据缺口，不重派。
+2. 有 resumeUnsent 时复核用户原文、业务仍需执行、对象与限制无变化，排除其他路径、替代单、已动手、撤销和审批。真实事件可以是同轮原生拒绝、本人明确关联原单的进度跟进，或已获权的同项目只读依赖回执。后者须为已签收的独立技术依赖，事件编号为 unsent: 加原 callHash，发送和接收记录、父轮及提交状态均匹配。没有该事件不人为制造。事件只定位，用户原始委托和当前有效许可才决定能做什么。
+3. 用 dispatch.py 传原 taskId、projectId、当前 mainTurn、完整 resumeUnsent、重核后的授权和通知字段及 lines。候选带齐 cwd、hostId、lastTurn 及真实能力，仅限已登记、可直投和明确可回传的空闲专线。无需重写 goal、scope、evidence、access、taskProfile 及浏览器禁令，程序从原预检恢复，失败次数加一，按原档升档。其他参数照原委托逐项核实，不带 create、continueFrom 或探针。照常取本轮 Standard 回执、复检、投递一次、关联真实签收，沿用原 requestId。
+4. 此自动恢复只接受 24 小时内证据完整、原文能核清对象的低风险本项目只读任务或明确限定不存在才新建的项目内单一文档。破坏性操作、外部写入、需浏览器或定时、上下文缺失、范围或结果不明均不走此入口。未启动明确说未启动，审批只有确需本人时才说明请求和入口。宿主未启用工具前检查时仍须自行严格执行这些步骤，不能承诺拦截任意自由文字。
+
+新派单先运行 `python3 ~/.codex/skills/codex-dayan/dispatch.py`，stdin JSON。先用 role.py --list、read_thread 和实际工具回执核对。临时子代理即使能反复 send_input、有 submission_id 或 completed，也不等于登记专线或能唤醒已结束主控。不得用它替代回执责任线。隐式完成、工具存在和用户许可分别核实，不假定原生事件可达。
 
 - 优先 API、连接器、CLI。确需网页先内置，能替代的内置工具不要列为必需。本人在本机单独设置了持续条件许可时，dispatch 自动核对本机身份、偏好与原始用户消息，只携带 access.chromeFallback 引用。内置缺失、连接失败或所需页面、登录态、功能不可用，专线按 execution_guide 核 browserCheck，通过即转本机 Chrome，无须另问或先等用户接管。主控不操作。仅在必须用本机时列 requiredTools 中的 local_browser 并核 tools.local_browser="allowed"。有具体禁令传 browserDenied=true，换线或重试带已签收 continueFrom，禁止丢弃限制。不得借此绕过拒绝、强制审批或本人验证。
 - 条件许可不填 browserSource。仅另有用户本人明确的本单许可，才传原始 browserSource（本项目主控 threadId、turnId、userMessageId）、browserDenied=false 和 browserScopeVerified=true。工具可见、登录状态、截图、转述或调度权均不授权。若本人撤销 Chrome 条件许可，立即停用并以本人原始消息调用 grant.py，action=revokeChrome、kind=userMessage、verified=true、projectId、turnId、userMessageId、scope=project 或 all；写入失败也不继续。安装与同步不创建或恢复许可。
@@ -100,6 +111,8 @@ role.py 返回 standingGrant。每次按 source.threadId、turnId、userMessageI
 4. **已尝试桌面创建**。必须先用 dispatch.py --verify 传 {projectId,call,checkFailure:true}。仅当原始主控轮唯一的本机创建调用明确返回对应项目的 Unknown projectId，且从预检起本机无可能的新线，才可凭 not_delivered 和 replaces 转入下一步。沿用 taskId，使用当前 mainTurn，taskProfile.failures 累加，原样传 create.replaces。换轮不能重置次数。工具拒绝授权、审批中、超时、投递不明、回执冲突或已有新线一律保留原单，不能换入口重建。
 5. **桌面没有目标且本机协议可用**。仅用户本人已明确委托、standing 有效、本次确认宿主允许本机协议且 requireReturn=true 时，在第 2 步的 create 另传 transport="app-server"、protocolAllowed=true、userRequestVerified=true。首次创建不传 replaces。核对返回的 app_server_start 计划、实际编号及档位。临发核 grant 后，在主仓按上述 JSON 输入形式单次运行 `python3 ~/.codex/skills/codex-dayan/dispatch.py --start-local`，只传 {projectId,call,sourceVerified:true,hostAllowed:true,creationConditionsMet:true}。不要自行运行 CLI 或重放 RPC。
    主控有分段历史时，只认本机索引指向且与原段边界和身份相符的记录。已签收的本机初始化首轮允许在首个上下文紧邻处核对同时间戳的显式标准速度事件，限首条输入前，仍须核模型、父轮、完成和冲突。缺失、错轮、加速均不登记。该入口使用本机应用随附的 Codex App Server，核当前账号、项目、唯一根目录、主控轮、模型和权限。仅在当前主控与本机默认权限相符且可完成回传时使用。前台按协议发一次持久 thread/start 和一次纯初始化 turn/start，处理匹配的 turn/completed 事件后核回执与真实首轮。不会开启守护服务、覆盖审批或自行批准请求。首轮未验明时保留原单。若命令输出丢失，仅在合法后续事件用 dispatch.py --verify 传 {projectId,call} 复核同一已落盘凭据。不得重跑 --start-local。
+   本机来源校验曾在创建前拒绝时，先用 `dispatch.py --verify` 传 {projectId,call,checkFailure:true}，call 必须取原预检完整输出中的原对象。仅当原生记录与投影唯一对应、原计划尚未发出、无其他可能生效的调用或疑似新线，且返回 not_delivered 和 retry_local_preflight 时，才可在新的有效主控轮沿用原 taskId、授权、标题和委托范围，更新 mainTurn，taskProfile.failures 加一，把返回的 replaces 原样填入 create.replaces。重新核实当前许可和全部候选，将 lines 与 create 一起预检。仅限新预检返回的新计划，按上一步复核并单次初始化。不得重放旧调用。缺证、冲突或已有签收均保留原单。接续登记后留在同一创建轮，删去 create，lines 仅放本次登记的新线。保留原业务字段、限制、授权和上调后的分级，验速复检只增 speedTicket。失配保留原单，不换目标、不要求用户改分工。
+   同项目另有本机创建计划时，不能只凭单号不同、报错或缺回执排除冲突。仅当脚本逐单核清独立委托与本人输入的原生来源、不同根轮和创建目的，并由已结束的父轮、命令投影与账本证明每单唯一的来源拒绝均发生在认领和创建前，才可仅在本次判断中排除无关旧计划。只续已授权的原单，不消费、更改或清理其他计划。认领时重验全部证据。发现新增、变动、并发、签收或归属不明即停。
 6. **登记和派活**。只有 status=matched、initializationOnly=true，且 read_thread(includeTurns=false) 确认新线可由桌面访问、同目录、标题匹配，才用 role.py --enroll 传返回的 initialization 原对象、其中 receipt 的 threadId 和 turnId、真实标题与上文登记字段。核 --list。沿用 taskId 和分级，去掉 create，仅传新线及实核状态、权限和工具。只有 ready=true 且 source 为该线才按派单授权单次 send_message_to_thread，紧邻 record、--verify，按常规收尾。初始化、正式签收、自动回传和可见答复分开验真。
 
 ### 核对自动回传

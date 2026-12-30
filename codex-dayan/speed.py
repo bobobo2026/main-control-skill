@@ -334,6 +334,7 @@ def stage(h, project, data, worker, prior):
                          AND attempts.state IN ('planned','sending')""", (worker,)).fetchone():
             raise ValueError("该线尚有未决标准速度派单，保留原单")
         ticket = str(uuid4())
+        h["UNSENT"]["reserve_speed"](h,db,project,data,worker,ticket)
         marker = stat.st_size
         db.execute("INSERT OR REPLACE INTO speed_checks VALUES(?,?,?,?,?,?,?,?,?,?)",
                    (worker,parent,ticket,fingerprint,marker,data.get("userMessageId"),
@@ -347,10 +348,11 @@ def allow_set(h, project, args, parent, grant):
     if args != setter(worker)["arguments"] or preference(h) != "standard":
         return False
     with h["ledger"](project) as db:
-        row = db.execute("""SELECT issued,mid,standing,last_turn,fingerprint FROM speed_checks
+        row = db.execute("""SELECT issued,mid,standing,last_turn,fingerprint,ticket FROM speed_checks
             WHERE worker=? AND parent=? AND state='requested'""",(worker,parent)).fetchone()
         path = h["session_file"](project["main"])
         if (not fresh(row) or not current(h,project,worker,row[3])
+                or not h["UNSENT"]["recheck"](h,db,project,row[5],parent,worker)
                 or not row[4].endswith(":" + stream_id(path, path.stat()))
                 or not grant["permitted"](project["project_id"],"dispatch",row[1],row[2])):
             return False

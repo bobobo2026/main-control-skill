@@ -362,7 +362,7 @@ def _nullable_main(db, home, project, pid, root, views):
     _controller_evidence(db, home, registry, project, pid, root, views)
 
 
-def _controller_evidence(db, home, registry, project, pid, root, views):
+def _controller_evidence(db, home, registry, project, pid, root, views, *, listed_user=False):
     """Read-only provenance checks. The runtime caller separately enforces actor identity."""
     main = project["main"]
     _require(_owned(registry), "主控登记文件不可信")
@@ -376,10 +376,11 @@ def _controller_evidence(db, home, registry, project, pid, root, views):
     _require([key for key, path in db.execute("SELECT project_id,path FROM project_roots")
               if Path(path).resolve() == root] == [pid], "本机根目录有多个项目归属")
     record = db.execute("""SELECT creator_user_id, creator_account_id, rollout_path, created_at_ms, originator
-            FROM threads WHERE id=? AND project_id=? AND thread_source IS NULL AND source='vscode'
+            FROM threads WHERE id=? AND project_id=? AND thread_source IS ? AND source='vscode'
             AND archived=0 AND archived_at IS NULL AND attached_thread_parent_id IS NULL AND agent_path IS NULL
             AND agent_role IS NULL AND agent_nickname IS NULL AND NOT EXISTS
-            (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""", (main, pid, main)).fetchone()
+            (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""",
+            (main, pid, "user" if listed_user else None, main)).fetchone()
     _require(record and all(isinstance(value, str) and value.strip() for value in (record[0],record[1],record[4])),
              "缺少独立主控或账号证据")
     user, account, path, created, originator = record
@@ -389,15 +390,20 @@ def _controller_evidence(db, home, registry, project, pid, root, views):
         header = json.loads(stream.readline())
         meta = header["payload"]
         stamp = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00"))
-        # Older Desktop paginated headers omit this optional analytics key.
-        # SQLite must still hold SQL NULL, and both live protocol views must
-        # explicitly agree. Missing header metadata requires an extra proof.
+        # A list-only null with three explicit user sources is separate from
+        # old nullable sessions, which still require direct binding evidence.
         omitted = "thread_source" not in meta
-        if omitted:
+        if listed_user:
+            _require(project["project_id"] == pid and originator == "Codex Desktop"
+                     and meta.get("history_mode") == "paginated" and meta.get("thread_source") == "user"
+                     and meta.get("history_base") is None
+                     and all(v.get("originator") == originator for v in views),
+                     "列表缺分类时须有同一桌面主控的原生 user 证据")
+        elif omitted:
             _require(originator == "Codex Desktop" and meta.get("history_mode") == "paginated",
                      "未核实省略来源分类的旧版会话格式")
         _require(header["type"] == "session_meta" and meta["id"] == meta["session_id"] == main
-                 and meta["source"] == "vscode" and (omitted or meta["thread_source"] is None)
+                 and meta["source"] == "vscode" and (listed_user or omitted or meta["thread_source"] is None)
                  and meta["account_scoped"] is True and meta["creator_user_id"] == user
                  and meta["creator_account_id"] == account and meta["cwd"] == str(root)
                  and meta["runtime_workspace_roots"] == [str(root)] and originator == meta["originator"]
@@ -423,11 +429,13 @@ def _controller_evidence(db, home, registry, project, pid, root, views):
                      and all(v.get(k) is None for k in ("parentThreadId", "attachedToThreadId", "forkedFromId",
                                                          "agentRole", "agentNickname", "agentPath")),
                      "协议与独立主控元数据不一致")
-        _binding(home, project, pid, stream, omitted=omitted)
+        if not listed_user:
+            _binding(home, project, pid, stream, omitted=omitted)
     _require(_owned(registry) and registry.read_bytes() == original, "主控登记在核验期间发生变更")
 
 
-def local_project(project, *, child=None, since_ms=None, empty_since=None, protocol=False, views=()):
+def local_project(project, *, child=None, since_ms=None, empty_since=None, protocol=False, views=(),
+                  desktop_user=False):
     """Read only this controller's native membership. Never infer an id from a directory."""
     home = Path.home() / ".codex"
     if (Path(os.environ.get("CODEX_HOME", home)).resolve() != home.resolve()
@@ -459,12 +467,22 @@ def local_project(project, *, child=None, since_ms=None, empty_since=None, proto
             raise ValueError("本机项目根目录缺失、冲突或不唯一")
         classification = row[3]
         if views:
-            # A legacy user list may be ID-only. For NULL both native views must say null.
+            # Only the account-filtered list may lose the analytics field. The
+            # detail, index and independent Desktop header must all say user.
             member_view, listed = views
-            _require("threadSource" in member_view and member_view["threadSource"] == classification
-                     and (listed["threadSource"] == classification if "threadSource" in listed
-                          else classification == "user"), "协议与本机主控来源冲突或缺失")
-        if classification is None:
+            _require("threadSource" in member_view and member_view["threadSource"] == classification,
+                     "协议与本机主控来源冲突或缺失")
+            if classification == "user" and "threadSource" in listed and listed["threadSource"] is None:
+                desktop_user = True
+            else:
+                _require(listed["threadSource"] == classification if "threadSource" in listed
+                         else classification == "user" and listed == {"id": project["main"]},
+                         "协议与本机主控来源冲突或缺失")
+        if desktop_user:
+            _require(classification == "user" and _owned(path), "未核实桌面主控来源索引")
+            _controller_evidence(db, home, home / "skills/codex-dayan/projects.json", project, pid,
+                                 root, views, listed_user=True)
+        elif classification is None:
             _require(_owned(path), "本机主控来源索引不可信")
             _nullable_main(db, home, project, pid, root, views)
         elif classification != "user":

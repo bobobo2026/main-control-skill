@@ -126,7 +126,7 @@ def return_consent(data, standing):
         return False
 
 
-def save_review(project, data, excluded):
+def save_review(project, data, excluded, *, defer=False):
     """Record only a complete pass of unavailable, inactive lines. Never store the brief."""
     workers = set(project["threads"]) - {project["main"]}
     if not workers or len(data["lines"]) != len(workers) or len(excluded) != len(workers):
@@ -148,12 +148,14 @@ def save_review(project, data, excluded):
         turns[tid] = turn
     if set(turns) != workers:
         return False
+    row = (data["taskId"],data["mainTurn"],HANDOFF["review_scope"](data),time.time(),json.dumps(turns))
+    if defer:
+        # Keep the original review intact until the one unused slot is transferred.
+        return row
     with HANDOFF["ledger"](project) as db:
         if HANDOFF["pending_attempt"](db,data["taskId"],data["mainTurn"]):
             return False
-        db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)",
-                   (data["taskId"],data["mainTurn"],HANDOFF["review_scope"](data),
-                    time.time(),json.dumps(turns)))
+        db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)", row)
     return True
 
 
@@ -168,6 +170,15 @@ def preflight(data):
     if (main != project["main"] or data["projectId"] != project["project_id"]
             or Path(project["root"]).resolve() != role["project_root"](Path.cwd())):
         raise ValueError("project mismatch")
+    if "resumeUnsent" in data:
+        data = HANDOFF["UNSENT"]["restore"](HANDOFF,project,data)
+        for line in data["lines"]:
+            if (line.get("threadId") in project["threads"] and
+                    any("waitingOnApproval" in (part.get("activeFlags") or [])
+                        or part.get("status") == "waitingOnApproval" or part.get("type") == "waitingOnApproval"
+                        for part in (line.get("status") or {},line.get("lastTurn") or {}))):
+                return dict(ready=False,activeThread=line["threadId"],reason="候选正在等待宿主审批，核对原请求，不打断、不重发",
+                            recovery=recovery([],active=True))
     for field in ("projectId", "taskId", "mainTurn", "goal", "evidence", "scope"):
         if not isinstance(data[field], str) or not data[field].strip():
             raise ValueError("missing " + field)
@@ -191,14 +202,30 @@ def preflight(data):
         return dict(ready=False,reason="派单含要求用户授权主控接手的指令，去掉内部转办请求后核原单")
     TRIGGERS["check_dispatch"](data)
     timing = TRIGGERS["intent"](data, main, HANDOFF["time_source"])
+    retry = False
     with HANDOFF["ledger"](project) as db:
         previous = HANDOFF["prior_efforts"](db, data["taskId"])
         pending = HANDOFF["pending_attempt"](db, data["taskId"], data["mainTurn"])
-        if pending and "prompt" not in data and "call" not in data:
+        new = data.get("create") or {}
+        if (pending and pending[0] == "create" and pending[2] == "planned" and standing and allowed
+                and data["lines"] and new.get("transport") == "app-server" and new.get("replaces")):
+            try:
+                retry = HANDOFF["clear_local_retry"](db,project,new["replaces"],data=data) == data["taskId"]
+            except HANDOFF["ERRORS"]:
+                return dict(ready=False,reason="未确认唯一原单或当前接续条件，保留原单",recovery="keep_owner")
+        if "resumeUnsent" in data:
+            if not (pending and allowed and standing and pending == ("create",None,"planned")):
+                return dict(ready=False,reason="原单状态或通知条件不支持接续")
+            HANDOFF["UNSENT"]["preflight"](HANDOFF,db,project,data)
+        elif pending and not retry and (pending[0] == "create" or ("prompt" not in data and "call" not in data)):
             return dict(ready=False, activeThread=pending[1], stage=pending[0], state=pending[2],
                         reason="同单已预检、签收或投递未明，先核原单，禁止重复投递",
                         recovery=recovery([], active=True))
-        if data["lines"] and not pending:
+        try:
+            recovered = HANDOFF["recovered_line"](db,project,data["taskId"],data["mainTurn"],data=data)
+        except HANDOFF["ERRORS"]:
+            return dict(ready=False,reason="接续仅可在原创建轮按原委托向已核实的新线派发，先核原单、签收与权限。",recovery="keep_owner")
+        if data["lines"] and not pending and not recovered:
             db.execute("DELETE FROM candidate_reviews WHERE task=?", (data["taskId"],))
         attempts = db.execute("SELECT kind,worker,state,target FROM attempts WHERE task=? AND (parent=? OR kind='create')",
                               (data["taskId"], data["mainTurn"])).fetchall()
@@ -337,6 +364,9 @@ def preflight(data):
             continue
         writable = ACCESS["receipt_access"](observed, line)
         mode = channel(line, allowed and writable, standing)
+        if "resumeUnsent" in data and mode != "explicit":
+            excluded.append(unavailable(line, observed, "return_unverified", "接续需明确可核回传"))
+            continue
         if spec["requireReturn"] and mode == "record":
             excluded.append(unavailable(line, observed, "return_unverified", "不能核实回传所需权限或记账能力"))
             continue
@@ -349,6 +379,8 @@ def preflight(data):
             choices.append((mode, tid, plan, observed, line, prior))
         else:
             excluded.append(unavailable(line, observed, "model_unavailable", POLICY["UNAVAILABLE"]))
+    if retry and (choices or probes):
+        return dict(ready=False,reason="原候选可用性有变，保留原单，不新建或唤醒",recovery="keep_owner")
     if not choices and probes:
         tid, plan, prior, observed = probes[0]
         args = dict(threadId=tid, prompt=POLICY["wake_prompt"](data,tid),
@@ -363,11 +395,13 @@ def preflight(data):
         HANDOFF["remember_plan"](project, data, call, prior=prior)
         return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed,
                     notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
+    if not choices and (recovered or "resumeUnsent" in data):
+        return dict(ready=False, reason="未核到合规专线，保留原计划。", excluded=excluded)
     if not choices:
         if spec["requireReturn"] and not allowed and new:
             return dict(ready=False, reason="未核实本次回传许可、签收或唯一通道，停止新建",
                         excluded=excluded, recovery=recovery(excluded,project_missing=project_missing))
-        reviewed = bool(data["lines"] and standing and allowed and save_review(project,data,excluded))
+        reviewed = data["lines"] and standing and allowed and save_review(project,data,excluded,defer=retry)
         if new and any(row["code"] in ("waiting_approval","in_use","denied") for row in excluded):
             return dict(ready=False,reason="存在在途、审批或拒绝，保留原单，不以新建绕过",
                         excluded=excluded,recovery=recovery(excluded,active=True))
@@ -404,7 +438,8 @@ def preflight(data):
                     raise ValueError("请使用短的执行线标题")
                 args["title"] = title
             check_parameters(data, call)
-            HANDOFF["remember_plan"](project, data, call, identity=identity)
+            HANDOFF["remember_plan"](project, data, call, identity=identity,
+                                     retry_review=reviewed if retry else None)
             return dict(ready=False, initializationOnly=True, selection=plan, nativeProject=identity,
                         call=call)
         advice = recovery(excluded, project_missing=project_missing)
@@ -445,6 +480,14 @@ def preflight(data):
         route["speed"] = "standard"
     route["access"] = dict(spec, ledgerVerified=selected.get("canWriteReceipts") is True)
     route["requestId"] = HANDOFF["request_id"](route)
+    if "resumeUnsent" in data:
+        if mode != "explicit" or not standard:
+            return dict(ready=False,reason="原单接续需原单签收、标准速度和可核回传")
+        route["requestId"] = data["resumeUnsent"]["requestId"]
+        route["access"]["browserProhibited"] = True
+        for key in ("chromeFallback","browserStart"):
+            spec.pop(key,None)
+            route["access"].pop(key,None)
     if "continueFrom" in data:
         original = data["continueFrom"]
         if (original["taskId"] != route["taskId"] or HANDOFF["validate"](original) != project
@@ -500,12 +543,36 @@ def preflight(data):
                 observed=observed, excluded=excluded, selection=plan, call=call)
 
 
+def verify_local_failure(project, call):
+    """Read-only proof. Only a fresh, same-task preflight can use the digest."""
+    key = HANDOFF["sha"](HANDOFF["canonical"](call))
+    try:
+        with HANDOFF["read_ledger"](project) as db:
+            db.execute("BEGIN")
+            HANDOFF["clear_local_retry"](db,project,key)
+    except HANDOFF["ERRORS"]:
+        return dict(status="unverified",recovery="keep_owner")
+    return dict(status="not_delivered",recovery="retry_local_preflight",replaces=key)
+
+
 def verify(data):
+    # The plain three-field check belongs to the transport verifier. Reviewing
+    # a legacy wrong-turn refusal needs an independently checked active turn.
+    if data.get("checkFailure") is True and ("call" not in data or (
+            "mainTurn" in data and data["call"].get("tool") == "app_server_start")):
+        project = HANDOFF["project_for"](data["projectId"])
+        review = HANDOFF["UNSENT"]["review"](HANDOFF,project,data)
+        if review is not None:
+            return review
     call = data["call"]
     init = call["tool"] in ("create_thread", "app_server_start")
     probe = POLICY["is_probe"](call)
     if data.get("checkFailure") is True:
         project = HANDOFF["project_for"](data["projectId"])
+        if call["tool"] == "app_server_start":
+            if set(data) != {"projectId","call","checkFailure"}:
+                return dict(status="unverified",recovery="keep_owner")
+            return verify_local_failure(project,call)
         try:
             failed = HANDOFF["matches_plan"](project, call) and HANDOFF["settle"](project, call)
         except HANDOFF["ERRORS"]:
@@ -581,7 +648,13 @@ def explain_stop(result):
     if ("call" in result or result.get("speedOnly") or result.get("ready")
             or result.get("status") == "matched"):
         return result
-    if "activeThread" in result:
+    if result.get("resumeUnsent"):
+        step = "按原委托同号接续，核已登记专线并重新验速，无需用户再发指令。"
+    elif result.get("recovery") == "review_original":
+        step = "仅证实原创建未发出，当前不可派。保留原单，不要求用户提供口令。"
+    elif result.get("stage") == "create" and result.get("state") == "planned":
+        step = "核原创建拒绝原因。仅旧错轮用 --verify 加 checkFailure=true、当前 mainTurn 和原创建 call，预览缺失传 taskId、originalMainTurn。未启动不能按零成果结案。未核实前不重发、不重建。"
+    elif "activeThread" in result:
         step = "保留原单，核原会话。审批中的任务不打断、不重发。"
     elif result.get("status") in ("unverified", "mismatch") or result.get("recovery") == "keep_owner":
         step = "结果未核实，查原单和真实签收，不重发、不重建。"
