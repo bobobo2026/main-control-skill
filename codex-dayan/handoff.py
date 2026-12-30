@@ -1,5 +1,6 @@
 """Local dispatch evidence. No transport, business payloads, or grants."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -148,6 +149,8 @@ def ledger(project):
             db.execute("""CREATE TABLE IF NOT EXISTS app_starts(
                 call_hash TEXT PRIMARY KEY, task TEXT UNIQUE, replaces TEXT, original_ms INTEGER,
                 thread_id TEXT UNIQUE, turn_id TEXT UNIQUE, completed INTEGER DEFAULT 0)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS candidate_reviews(
+                task TEXT PRIMARY KEY, parent TEXT, scope TEXT, issued REAL, completed_turns TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task,state)")
             db.execute("CREATE INDEX IF NOT EXISTS model_task ON model_plans(task)")
             db.execute("""CREATE TABLE IF NOT EXISTS notifications(
@@ -171,6 +174,36 @@ def pending_attempt(db, task, parent):
     return db.execute("""SELECT kind,worker,state FROM attempts WHERE task=? AND
         (state IN ('planned','sending') OR (parent=? AND state='received')) LIMIT 1""",
         (task, parent)).fetchone()
+
+
+def review_scope(data):
+    # The follow-up adds a create target, never another commission or grant.
+    return sha(canonical({k:v for k,v in data.items() if k not in ("lines","create")}))
+
+
+def check_review(db, project, task, parent, *, data=None):
+    """Exclusions are not permissions. Recheck membership, lifecycle and outstanding work."""
+    current = project_for(project["project_id"])
+    workers = set(current["threads"]) - {current["main"]}
+    if current != project:
+        raise ValueError("登记已变更，重新核对原单")
+    if not workers:
+        return
+    row = db.execute("""SELECT issued,scope,completed_turns FROM candidate_reviews
+                        WHERE task=? AND parent=?""", (task,parent)).fetchone()
+    if not SPEED["fresh"](row) or (data is not None and row[1] != review_scope(data)):
+        raise ValueError("本轮缺少完整有效的候选核验，请主控将原候选和创建参数一起预检")
+    turns = json.loads(row[2])
+    registrations = json.loads(ROLE["REGISTRY"].read_text())
+    if workers != set(turns):
+        raise ValueError("本轮候选名单已变化")
+    for tid, turn in turns.items():
+        if (not uuid(tid) or not uuid(turn)
+                or sum(tid in p["threads"] or tid == p["main"] for p in registrations) != 1
+                or not completed(project, tid, turn)
+                or db.execute("SELECT 1 FROM attempts WHERE worker=? AND state IN ('planned','sending')",
+                              (tid,)).fetchone()):
+            raise ValueError("候选归属、末轮或在途状态变化，保留原单")
 
 
 def rejected_desktop(project, key, parent, native_id, since):
@@ -211,7 +244,10 @@ def reserve_creation(db, project, data, call, identity, key):
     replaces = data["create"].get("replaces")
     now = time.time_ns() // 1_000_000
     pid = identity["projectId"]
-    if db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='business'",(task,)).fetchone():
+    if local:
+        check_review(db,project,task,data["mainTurn"],data=data)
+    if (db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='business'",(task,)).fetchone()
+            or db.execute("SELECT 1 FROM assignments WHERE task=? AND turn IS NOT NULL",(task,)).fetchone()):
         raise ValueError("原单已有派单记录，禁止重新建线")
     if old or replaces:
         if not (local and replaces and len(old) == 1):
@@ -308,6 +344,8 @@ def claim_call(project, call, parent):
                           WHERE call_hash=? AND state='planned'""", (key,)).fetchone()
         if not row or parent != row[5]:
             return False
+        if row[0] == "business" and TRIGGERS["takeover_prompt"](call["arguments"]["prompt"]):
+            return False
         if not SPEED["before_send"](globals(),db,project,call,key,parent):
             return False
         kind, worker, prior, mid, standing, _ = row
@@ -318,6 +356,8 @@ def claim_call(project, call, parent):
                 return False
             if call["tool"] == "app_server_start":
                 ops.append("return")
+                task, = db.execute("SELECT task FROM attempts WHERE call_hash=?", (key,)).fetchone()
+                check_review(db,project,task,parent)
                 previous, since = db.execute("SELECT replaces,original_ms FROM app_starts WHERE call_hash=?",
                                               (key,)).fetchone()
                 if previous:
@@ -406,7 +446,8 @@ def creation_turn(project, call, receipt):
                 break
         else:
             raise ValueError("创建回执缺轮次及对应初始化证据")
-    return dict(threadId=tid,turnId=turn)
+    # This parent comes from the verified creation attempt, never a CLI override.
+    return dict(threadId=tid,turnId=turn), attempt[0] if protocol else None
 
 
 def created_here(project, tid):
@@ -556,7 +597,84 @@ def prepared(project, route, prompt):
         return False
 
 
-def session_file(source):
+@contextmanager
+def _history_index():
+    index, = [p for p in HOME.glob("state_*.sqlite") if p.stem[6:].isdigit()]
+    if (any(Path(os.getenv(k, HOME)).resolve() != HOME for k in ("CODEX_HOME", "CODEX_SQLITE_HOME"))
+            or not ACCESS["_owned"](index)):
+        raise ValueError("untrusted history index")
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        yield db
+
+
+def _page_boundary(source, base, page):
+    """Only a standalone, indexed Desktop controller may continue its own history."""
+    registry = ROLE["REGISTRY"]
+    if (not all(ACCESS["_owned"](p) for p in (registry, base, page))
+            or not re.fullmatch(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-" + source + r"_[a-f0-9-]{36}", page.stem)
+            or not uuid(page.stem.rsplit("_", 1)[1])):
+        raise ValueError("untrusted controller history")
+    projects = json.loads(registry.read_text())
+    project, = [p for p in projects if source == p["main"] or source in p["threads"]]
+    root, pid = str(Path(project["root"]).resolve()), project["project_id"]
+    if (source != project["main"] or source not in project["threads"] or not pid
+            or [p for p in projects if p["project_id"] == pid or str(Path(p["root"]).resolve()) == root] != [project]):
+        raise ValueError("ambiguous controller registration")
+    with _history_index() as db:
+        record, = db.execute("""SELECT creator_user_id, creator_account_id, created_at_ms
+            FROM threads WHERE id=? AND project_id=? AND cwd=? AND rollout_path=?
+            AND source='vscode' AND originator='Codex Desktop' AND thread_source='user'
+            AND archived=0 AND archived_at IS NULL AND attached_thread_parent_id IS NULL
+            AND agent_path IS NULL AND agent_role IS NULL AND agent_nickname IS NULL
+            AND EXISTS (SELECT 1 FROM projects WHERE id=?)
+            AND NOT EXISTS (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""",
+            (source, pid, root, str(page), pid, source))
+        roots = [(key, path) for key, path in db.execute("SELECT project_id,path FROM project_roots")
+                 if key == pid or str(Path(path).resolve()) == root]
+    user, account, created = record
+    if roots != [(pid, root)] or not all(isinstance(x, str) and x.strip() for x in (user, account)):
+        raise ValueError("missing project or account evidence")
+    for path in (base, page):
+        with path.open("rb") as stream:
+            raw = stream.readline()
+        head = json.loads(raw)
+        meta = head["payload"]
+        if not (raw.endswith(b"\n") and head["type"] == "session_meta"
+                and meta["id"] == meta["session_id"] == source and meta.get("project_id", pid) == pid
+                and meta["cwd"] == root and meta["runtime_workspace_roots"] == [root]
+                and meta["creator_user_id"] == user and meta["creator_account_id"] == account
+                and meta["account_scoped"] is True and meta["history_mode"] == "paginated"
+                and meta["source"] == "vscode" and meta["originator"] == "Codex Desktop"
+                and meta["thread_source"] == "user" and meta.get("host_id", "local") == "local"
+                and meta.get("ephemeral", False) is False and meta.get("archived", False) is False
+                and all(meta.get(k) is None for k in ("forked_from_id", "forked_from", "parent_thread_id",
+                    "attached_to_thread_id", "attached_thread_parent_id", "agent_path", "agent_role", "agent_nickname"))):
+            raise ValueError("controller page identity mismatch")
+        if path == base and (head["ordinal"] != 0 or meta.get("history_base") is not None):
+            raise ValueError("unsupported controller history chain")
+    stamp = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00"))
+    link = meta["history_base"]
+    end, ordinal = link["end_byte_offset"], link["end_ordinal_exclusive"]
+    if not (stamp.tzinfo and round(stamp.timestamp()*1000) == created and link["thread_id"] == source
+            and type(ordinal) is int and ordinal > 0 and head["ordinal"] == ordinal
+            and type(end) is int and 0 < end <= base.stat().st_size):
+        raise ValueError("invalid controller history boundary")
+    # Check the last complete record without parsing the discarded tail or the whole file.
+    with base.open("rb") as stream:
+        start = max(0, end - 1024*1024)
+        stream.seek(start)
+        tail = stream.read(end - start)
+    _, separator, last = tail[:-1].rpartition(b"\n")
+    if (not tail.endswith(b"\n") or (start and not separator)
+            or json.loads(last)["ordinal"] != ordinal - 1):
+        raise ValueError("controller history cut is not a record boundary")
+    return end
+
+
+def session_parts(source):
     if not uuid(source):
         raise ValueError("invalid session id")
     sessions = HOME / "sessions"
@@ -564,7 +682,26 @@ def session_file(source):
     if (sessions.is_symlink() or path.resolve() != sessions.resolve() / path.relative_to(sessions)
             or path.stat().st_uid != os.getuid() or not path.is_file()):
         raise ValueError("unsafe session file")
-    return path
+    pages = list(sessions.glob("*/*/*/rollout-*-" + source + "_*.jsonl"))
+    try:
+        if not pages:
+            # A missing indexed page must not silently resurrect the superseded tail.
+            with path.open("rb") as stream:
+                meta = json.loads(stream.readline())["payload"]
+            if meta.get("history_mode") == "paginated" and meta.get("thread_source") == "user":
+                with _history_index() as db:
+                    rows = db.execute("SELECT rollout_path FROM threads WHERE id=?", (source,)).fetchall()
+                if rows != [(str(path),)] or meta.get("history_base") is not None:
+                    raise ValueError("missing indexed controller history")
+            return [(path, None)]
+        page, = pages
+        return [(path, _page_boundary(source, path, page)), (page, None)]
+    except (sqlite3.Error, TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
+        raise ValueError("invalid paginated controller evidence") from exc
+
+
+def session_file(source):
+    return session_parts(source)[-1][0]
 
 
 def browser_current(project, route):
@@ -615,7 +752,7 @@ def verify_turn(route, turn):
     return dict(result, permissions=observed, accessMatched=consent and ACCESS["fits_current_turn"](route, observed))
 
 
-def local_observation(project, source, turn, request):
+def local_observation(project, source, turn, request, *, protocol_parent=None):
     """Read only the requested turn's model metadata from a project-local session."""
     if not uuid(turn) or source == project["main"]:
         raise ValueError("invalid execution turn")
@@ -641,7 +778,8 @@ def local_observation(project, source, turn, request):
         return dict(status="unverified")
     model, effort = actual.pop()
     match = POLICY["compare"](request, model, effort)
-    return SPEED["check_result"](match,path,source,turn,request.get("speed") == "standard")
+    return SPEED["check_result"](match,path,source,turn,request.get("speed") == "standard",
+                                 protocol_parent=protocol_parent)
 
 
 def native(route, turn, expected_hash, *, history=False, parent_verified=False):
@@ -704,13 +842,24 @@ def native(route, turn, expected_hash, *, history=False, parent_verified=False):
 
 
 def host_events(thread, tag):
-    path = session_file(thread)
+    for path, limit in session_parts(thread):
+        yield from _events(path, limit, thread, tag)
+
+
+def _events(path, limit, thread, tag):
     with path.open("rb") as stream:
         header = json.loads(stream.readline())
         if header["type"] != "session_meta" or header["payload"]["id"] != thread:
             raise ValueError("wrong session")
         tags = tag if isinstance(tag, tuple) else (tag,)
-        for line in stream:
+        pos = stream.tell()
+        while limit is None or pos < limit:
+            line = stream.readline(-1 if limit is None else limit - pos)
+            if not line:
+                if limit is not None:
+                    raise ValueError("truncated controller history")
+                break
+            pos += len(line)
             if not any(marker in line for marker in tags) or not line.endswith(b"\n"):
                 continue
             row = json.loads(line)

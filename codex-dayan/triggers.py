@@ -21,6 +21,22 @@ PROXY = re.compile(
     re.I)
 
 
+def takeover_prompt(question):
+    """Classify outbound requests only. Never treat an inbound instruction as consent."""
+    if not isinstance(question, str):
+        return False
+    text = re.sub(r"[\s“”‘’「」『』\x22\x27\x60：:]+", "", question)
+    request = r"(?:回复|说一句|口令|同意|允许|授权|批准|确认|是否让|请说|只需说|需要你说)"
+    action = r"(?:直接(?:查|做|执行|处理|打包|测试)|直办|自己做|亲自做|接手执行)"
+    for clause in re.split(r"[。！？；\n]", text):
+        if re.search(r"(?:禁止|不得|不再|不要|不应|无需|不用|不必|不让).{0,14}" + request, clause):
+            continue
+        if re.search(request + r"(?:(?:授权|允许|同意|让|由|本单|本次|这单|你|我|主控|大衍|来)){0,6}"
+                     + action + r"(?:并测试|一下)?(?:[，、,!?]|$)", clause):
+            return True
+    return False
+
+
 def promises_time(text):
     """Catch explicit future commitments, not dates in evidence or a reported limitation."""
     return bool(re.search(

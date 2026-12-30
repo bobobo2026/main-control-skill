@@ -93,7 +93,7 @@ class Fixture:
             return dict(config=dict(sandbox_mode="read-only" if self.fault=="limited" else "danger-full-access",
                                     approval_policy="never"))
         if method=="model/list":
-            return dict(data=[dict(model=model,supportedReasoningEfforts=[dict(reasoningEffort="max")])])
+            return dict(data=[dict(model=model,supportedReasoningEfforts=[dict(reasoningEffort=v) for v in levels])])
         if method=="thread/start":
             assert params==dict(projectId=native,cwd=root,ephemeral=False,model=model,allowProviderModelFallback=False,
                                 **({"serviceTier":"default"} if standard else {}))
@@ -104,7 +104,7 @@ class Fixture:
         if method=="turn/start":
             assert (params.get("serviceTier")=="default" if standard else "serviceTier" not in params)
             assert params["threadId"]==self.tid and params["parentTurnId"]==next_turn
-            assert params["model"]==model and params["effort"]=="max"
+            assert params["model"]==model and params["effort"]==effort
             self.text, = params["input"]
             assert self.text["text"].startswith(h["POLICY"]["CREATE_PROMPT"])
             return dict(turn=dict(id=first if not self.fault else str(UUID(int=18))))
@@ -121,6 +121,23 @@ class Fixture:
         db.execute("INSERT INTO threads VALUES(?,?,?,0,NULL,NULL,?,'u','a','appServer')",
                    (child,native,root,time.time_ns()//1_000_000))
         db.commit()
+        if migrated:
+            start = start_event(first,next_turn)
+            start["payload"]["root_turn_id"] = first
+            ctx = context(first)
+            ctx["payload"].update(root_turn_id=first,cwd=root,effort=effort)
+            applied = dict(thread_id=child,type="thread_settings_applied",thread_settings=dict(
+                model=model,cwd=root,reasoning_effort=effort,runtime_workspace_roots=[root],
+                model_provider_id="fixture",service_tier="default"))
+            rows = [dict(type="session_meta",payload=dict(id=child,session_id=child,cwd=root,
+                         history_mode="paginated",model_provider="fixture")),start,ctx,
+                    dict(type="event_msg",payload=applied),
+                    dict(type="event_msg",payload=dict(type="user_message",message=self.text["text"])),
+                    dict(type="event_msg",payload=dict(type="task_complete",turn_id=first,
+                                                      root_turn_id=first,last_agent_message="READY"))]
+            write_events(log(child),*(dict(row,ordinal=i,timestamp="2026-01-02T01:00:00Z")
+                                      for i,row in enumerate(rows)))
+            return
         write_events(log(child),dict(type="session_meta",payload=dict(id=child,cwd=root)),
                      *([dict(type="event_msg",payload=dict(type="thread_settings_applied",thread_id=child,
                              thread_settings=dict(service_tier="default")))] if standard else []),
@@ -143,8 +160,9 @@ def isolated():
                 os.chdir(here)
 
 
-for standard in (False, True):
+for standard, migrated in ((False,False),(True,False),(True,True)):
   with isolated() as root:
+    effort="max"
     home = Path(root)/".codex"
     subprocess.run(["python3",str(ROOT/"scripts/sync_codex.py"),"--apply",root],check=True,stdout=subprocess.DEVNULL)
     folder = home/"skills/codex-dayan"
@@ -268,6 +286,76 @@ for standard in (False, True):
             assert "turn/start" not in fake.operations
         assert fake.operations.count("thread/start")==1 and "call" not in plan(taskId=fault,create=local,mainTurn=first)
 
+    if migrated:
+        # Two preflights, one commission. No legacy permission records, no supplied
+        # explicitPermission flag, and no target visible in the desktop catalog.
+        effort="high"
+        levels=["high","xhigh","max","ultra"]
+        catalog=json.loads((home/"models_cache.json").read_text())
+        catalog["models"][0]["supported_reasoning_levels"].append(dict(effort=effort))
+        (home/"models_cache.json").write_text(json.dumps(catalog))
+        grant_id = str(UUID(int=70))
+        grant["source"].update(userMessageId=grant_id)
+        policy.write_text(json.dumps(grant))
+        order=dict(base,taskId="review",userMessageId=grant_id,mainTurn=next_turn,
+                   taskProfile=dict(profile,complexity=1,expertise=1,uncertainty=1),create=local)
+        del order["explicitPermission"]
+        old=[]
+        for n in range(4):
+            tid, last = str(UUID(int=80+n)),str(UUID(int=90+n))
+            project["threads"][tid]="import"
+            db.execute("INSERT INTO threads VALUES(?,?,?,0,'user',NULL,1,'u','a','vscode')",(tid,native,root))
+            write_events(log(tid),dict(type="session_meta",payload=dict(id=tid,cwd=root)),start_event(last),
+                         dict(type="event_msg",payload=dict(type="task_complete",turn_id=last)))
+            old.append(dict(threadId=tid,kind="persistent",cwd=root,hostId="local",wakeAllowed=True,
+                         status=dict(type="notLoaded"),lastTurn=dict(id=last,status="completed"),
+                         canExecute=True,canSend=None,hostAllowed=None,supportsSelection=True,supportsSpeed=True))
+        db.commit()
+        (folder/"projects.json").write_text(json.dumps([project]))
+        assert "call" not in plan(lines=old)
+        write_events(log(main),dict(type="event_msg",payload=dict(type="item_completed",turn_id=parent,
+                     thread_id=main,item=dict(type="UserMessage",id=grant_id,
+                     content=[dict(type="text",text="fixture")]))))
+        assert "call" not in plan()
+        for flags in (dict(explicitPermission=False),dict(noNotify=True),dict(otherChannel=True),
+                      dict(sourceVerified=False),dict(revoked=True),dict(canRecord=False),
+                      dict(userMessageId=msg),dict(projectId="other"),
+                      dict(create=dict(local,protocolAllowed=False)),dict(create=dict(local,hostAllowed=False))):
+            assert "call" not in plan(lines=old,**flags)
+        for status in (dict(type="active"),dict(type="active",activeFlags=["waitingOnApproval"])):
+            assert "call" not in plan(lines=[dict(old[0],status=status)]+old[1:])
+        for bad in (dict(activeTaskId="review"),dict(denied=True),dict(threadId=main)):
+            assert "call" not in plan(lines=[dict(old[0],**bad)]+old[1:])
+        assert "call" not in plan(lines=old[:-1])
+        for phrase in ("请回复‘直接查’。","请回复你直接做","请回复允许本单直接做并测试"):
+            assert "call" not in plan(lines=old,goal=phrase)
+        assert "call" not in plan(lines=old,scope="本轮禁止回传")
+        checked = plan(create={},lines=old)
+        assert checked["recovery"]["counts"]=={"execution_unverified":4}
+        assert not any(k in checked for k in ("speedCall","call","route"))
+        assert checked["recovery"]["action"]=="check_creation",checked
+        assert "call" not in plan(taskId="different") and "call" not in plan(mainTurn=first)
+        assert "call" not in plan(scope="another")
+        assert "call" not in plan(lines=[dict(old[0],activeTaskId="review")]+old[1:])
+        assert "call" not in plan()
+        plan(create={},lines=old)
+        with h["ledger"](project) as conn:
+            conn.execute("UPDATE candidate_reviews SET issued=0")
+        assert "call" not in plan()
+        plan(create={},lines=old)
+        packet=plan()
+        assert packet["initializationOnly"] and packet["call"]["tool"]=="app_server_start",packet
+        assert packet["call"]["arguments"]["target"]["projectId"]==native
+        assert packet["call"]["arguments"]["speed"]=="standard" and packet["selection"]["thinking"]==effort
+        request=dict(request,call=packet["call"])
+        assert "call" not in plan()
+        path=log(old[0]["threadId"])
+        original=path.read_bytes()
+        write_events(path,start_event(str(UUID(int=111))))
+        fake=Fixture()
+        denied(lambda:a["start"](h,request))
+        assert "thread/start" not in fake.operations
+        path.write_bytes(original)
     fake=Fixture()
     original_run=runpy.run_path
     def module(path,*args,**kw):
@@ -293,7 +381,8 @@ for standard in (False, True):
     assert not guard["allowed"](dict(tool_name="mcp__codex_app__read_thread",
                   tool_input=dict(threadId=child)),project)
     enroll=dict(projectId="p",threadId=child,turnId=first,title=title,kind="persistent",authorizationKind="standing",
-                userMessageId=msg,hostVerified=True,creationAllowed=True,sourceVerified=True,initialization=verified["initialization"])
+                userMessageId=order["userMessageId"],hostVerified=True,creationAllowed=True,sourceVerified=True,initialization=verified["initialization"])
+    assert "call" not in plan()
     subprocess.run(["python3",str(folder/"role.py"),"--enroll"],input=json.dumps(enroll),text=True,check=True,stdout=subprocess.DEVNULL)
     with patch.dict(os.environ,CODEX_THREAD_ID=child):
         info=subprocess.check_output(["python3",str(folder/"role.py"),"--native-project"])
@@ -314,10 +403,40 @@ for standard in (False, True):
     else:
         ready=plan(create={},lines=[target])
     assert ready["ready"] and ready["route"]["source"]==child and ready["route"]["channel"]=="conditional",ready
+    if migrated:
+        assert guard["allowed"](dict(tool_name="mcp__codex_app__send_message_to_thread",turn_id=next_turn,
+                                     tool_input=ready["call"]["arguments"]),json.loads((folder/"projects.json").read_text())[0])
     assert h["handle"](dict(action="record",route=ready["route"],isError=False,
                             receipt=dict(threadId=child,turnId=msg)))["recorded"]
     assert "call" not in plan(create={},lines=[target],mainTurn=first)
     assert "call" not in plan(mainTurn=first)
+    if migrated:
+        route=ready["route"]
+        start=start_event(msg,next_turn)
+        start["payload"]["turn_attribution"]["turn_trigger"]="app_tool_send_message"
+        xml=f"<codex_delegation>\n  <source_thread_id>{main}</source_thread_id>\n  <input>{ready['prompt']}</input>\n</codex_delegation>"
+        actual=context(msg)
+        actual["payload"]["effort"]=effort
+        write_events(log(child),dict(type="event_msg",payload=dict(type="thread_settings_applied",
+                     thread_id=child,thread_settings=dict(service_tier="default"))),start,actual,
+                     dict(type="event_msg",payload=dict(type="item_completed",thread_id=child,turn_id=msg,
+                          item=dict(type="FunctionCallOutput",kind="delegation",namespace="codex_app",
+                                    name="send_message_to_thread",output=xml))))
+        with patch.dict(os.environ,CODEX_THREAD_ID=child):
+            receipt_api=runpy.run_path(str(folder/"receipt.py"))
+            data=dict(route,route=route,sourceTurn=msg,latestMainTurn=next_turn,event="summary",trigger="summary",
+                      sourceKind="dispatch",sourceVerified=True,mainStatus="idle",turnStatus="completed",
+                      explicitPermission=True,matched=True,canSend=True,hostAllowed=True,soleChannel=True,
+                      goalMet=True,allVerified=True,needsUser=False,owner=child,finalAnswer=True,revoked=False,
+                      alreadyReported=False,noNotify=False,brief="fixture verified")
+            assert h["proof"](route,msg)=="receipt"
+            assert h["verify_turn"](route,msg)["actualSpeed"]=="standard"
+            assert receipt_api["reserve"](dict(data,brief="请回复允许本单直接做并测试"))["reason"]=="internal_dispatch"
+            event=receipt_api["reserve"](data)
+            assert event["reserved"] and not receipt_api["reserve"](data)
+            ack=dict(threadId=main,turnId=str(UUID(int=109)))
+            assert receipt_api["submitted"](dict(data,key=event["key"],receipt=ack,isError=False))["submitted"]
+        print("PASS: four imports, local creation, first context, enrollment, guarded send and one synthetic receipt")
     db.close()
 
     def stream(*messages):

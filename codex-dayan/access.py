@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 from uuid import UUID
 
@@ -84,6 +85,8 @@ def fits_current_turn(route, observed):
     """Recheck a new assignment against the worker's real, possibly changed sandbox."""
     scope = observed["sandbox"]
     spec = route.get("access")
+    if spec and spec.get("requireReturn") and "unknown" in (scope, observed["approval"]):
+        return False
     if spec and spec["mode"] != "read":
         if scope not in ("workspace-write", "danger-full-access"):
             return False
@@ -189,18 +192,90 @@ def _owned(path):
             and stat.st_nlink == 1 and not stat.st_mode & 0o022)
 
 
-# Positive evidence must be the entire, directly authored request. Never strip
-# quotes, pasted role instructions or an arbitrary "My request" prefix.
+# Only a direct whole request or a complete binding directive with a separately
+# corroborated same-turn registration. Never strip quotes or pasted prefixes.
 _PROJECT = r"(?:(?:本|该|这个)?项目的?)?"
 _BIND = re.compile(rf"请?(?:你(?:是|来|来做|担任){_PROJECT}(?:大衍|主控|执行CEO全权负责)"
                    rf"|(?:[将把]?当前会话绑定为|绑定当前会话为){_PROJECT}主控)[。！!]?")
 _ROLE_CHANGE = re.compile(r"解绑|撤销|收回|取消绑定|解除绑定|重新绑定|改绑|重绑|--unbind|不再由你"
-                          r"|(?:换|转交|别|取消|停用|不再|不是|不当|解除|接任|担任|交给|绑定|改为|改成|代替).{0,48}(?:主控|大衍)"
+                          r"|(?:换|转交|(?<!识)别|取消|停用|不再|不是|不当|解除|接任|担任|交给|绑定|改为|改成|代替).{0,48}(?:主控|大衍)"
                           r"|(?:主控|大衍).{0,48}(?:换|改由|交给|转移|移交|切到|取消|停用|解除|不再|改成|改为|撤掉)")
 
 
-def _binding(home, main, stream):
+# Role ownership and task routing are different. Strip only the transfer
+# verb of a task explicitly addressed to another named controller. Keep
+# language about who owns the role, or revokes/replaces it, fail-closed.
+_REVIEW_HANDOFF = re.compile(r"(?:请把|(?:本项目)?主控负责把)(?:比对|核对|核验|复核|验收)任务"
+                             r"转交给(?:独立)?(?:核验|质量|复核|验收|测试|质检)主控(?:处理)?[。！!]?")
+_TASK_TRANSFER = re.compile(r"((?:修复|工单|任务)(?:单独|单次)?|授权本次)转交给?"
+                            r"(?=[\w-]{1,40}主控(?:[。？！、，：；”」』\"\s]|$))")
+_DIRECT = re.compile(rf"请?你(?:是|担任){_PROJECT}主控，完成绑定并核验项目归属。"
+                     r"(?:你的(?:唯一|主要|核心|首要|工作|当前|首个|第一个|最终)?目标是([^。！？；：\n]{1,180})。)?")
+
+
+def _role_change(text):
+    text = "".join(text.split())
+    # Here 主控 may be the sender as well as the recipient. Require an
+    # unambiguous task object and no extra clause before excluding the sentence.
+    if _REVIEW_HANDOFF.fullmatch(text):
+        return False
+    if re.search(r"(?:主控|大衍)(?:权限|权|角色|职责|身份|绑定|归属)?[^。？！、，：；]{0,12}(?:转交|移交|让位)", text):
+        return True
+    if re.search(r"(?:修复|工单|任务)(?:单独|单次)?转交给", text):
+        text = _TASK_TRANSFER.sub(r"\1", text)
+    return bool(_ROLE_CHANGE.search(text))
+
+
+def _registration(index, project, pid, turn, ordinal, item):
+    """Corroboration only. A command or its rendered output cannot grant a role."""
+    argv = item["command"]
+    command = "python3 ~/.codex/skills/codex-dayan/role.py --bind"
+    root = Path(project["root"]).resolve()
+    _require(argv in (["/bin/zsh", "-lc", command], ["/bin/zsh", "-c", command])
+             and item["status"] == "completed" and type(item["exit_code"]) is int and item["exit_code"] == 0
+             and item["source"] == "unified_exec_startup"
+             and item["cwd"] in (str(root), root.as_uri()), "绑定操作不属于本机项目或未成功")
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        rows = db.execute("""SELECT item_json FROM thread_items WHERE thread_id=? AND turn_id=?
+                AND item_id=? AND rollout_ordinal=? AND item_type='commandExecution'""",
+                (project["main"], turn, item["id"], ordinal)).fetchall()
+    _require(len(rows) == 1, "缺少同轮唯一绑定操作投影")
+    view = json.loads(rows[0][0])
+    _require(view["id"] == item["id"] and view["type"] == "commandExecution"
+             and shlex.split(view["command"]) == argv and view["cwd"] == str(root)
+             and view["source"] == "unifiedExecStartup" and view["status"] == "completed"
+             and type(view["exitCode"]) is int and view["exitCode"] == 0
+             and view["aggregatedOutput"] == item["aggregated_output"],
+             "绑定操作与本机历史投影不一致")
+    result = json.loads(item["aggregated_output"])
+    # A first --bind can precede native project enrollment. Require today's
+    # registration to agree with the native project when the old ID was null.
+    original_id = result["project_id"]
+    consistent_id = (original_id == project["project_id"] if original_id is not None
+                     else project["project_id"] == pid)
+    _require(result["role"] == "main_control" and result["main"] == project["main"]
+             and result["root"] == str(root) and consistent_id, "绑定结果与当前登记不一致")
+
+
+def _same_content(raw, projected):
+    """Desktop encodes a local attachment differently in its history projection."""
+    if not isinstance(raw, list) or not isinstance(projected, list) or len(raw) != len(projected):
+        return False
+    for source, view in zip(raw, projected):
+        if source == view:
+            continue
+        if (set(source) != {"type", "path"} or source["type"] != "local_image"
+                or not isinstance(source["path"], str) or not source["path"]
+                or view != {"type": "localImage", "path": source["path"], "detail": None}):
+            return False
+    return True
+
+
+def _binding(home, project, pid, stream, *, omitted):
     """Compare native composer events with the host's independently indexed user items."""
+    main = project["main"]
     indexes = [p for p in home.glob("thread_history_*.sqlite") if p.stem.removeprefix("thread_history_").isdigit()]
     _require(len(indexes) == 1 and _owned(indexes[0]), "缺少唯一可信的原生会话投影")
     with closing(sqlite3.connect(indexes[0].as_uri() + "?mode=ro", uri=True, timeout=0.5)) as db:
@@ -212,12 +287,13 @@ def _binding(home, main, stream):
               WHERE i.thread_id=? AND i.item_type='userMessage' ORDER BY i.rollout_ordinal""",
                                 (main,)).fetchall())
     binding_turn = active = None
-    completed = False
+    require_action = omitted
+    completed = registered = False
     seen = set()
     for ordinal, line in enumerate(stream, 1):
         _require(line.endswith(b"\n"), "主控历史写入未完成")
         if not any(key in line for key in (b'UserMessage', b'task_started', b'task_complete',
-                                          b'turn_aborted', b'thread_rolled_back', b'session_meta')):
+                                          b'turn_aborted', b'thread_rolled_back', b'session_meta', b'--bind', b'--unbind')):
             continue
         row = json.loads(line)
         _require(row["type"] != "session_meta", "主控历史来源不唯一")
@@ -235,6 +311,14 @@ def _binding(home, main, stream):
             active = None
         elif kind == "thread_rolled_back":
             raise ValueError("原生会话已回滚，须重新核验绑定")
+        elif kind == "item_completed" and binding_turn and ev["item"]["type"] == "CommandExecution":
+            item = ev["item"]
+            argv = item["command"]
+            if any(re.search(r"role\.py\s+--(?:un)?bind(?:\s|$)", arg) for arg in argv):
+                _require(not registered and not completed and turn == active == binding_turn
+                         and ev["thread_id"] == main, "存在重复或后续绑定变更")
+                _registration(indexes[0], project, pid, turn, ordinal, item)
+                registered = True
         elif kind == "item_completed" and ev["item"]["type"] == "UserMessage":
             item = ev["item"]
             mid = item["id"]
@@ -246,19 +330,27 @@ def _binding(home, main, stream):
             projected = json.loads(raw)
             _require(projected.get("type") == "userMessage" and projected.get("id") == mid
                      and projected.get("clientId") == item.get("client_id")
-                     and projected.get("content") == item["content"], "原生用户消息与投影不一致")
+                     and _same_content(item["content"], projected.get("content")), "原生用户消息与投影不一致")
             parts = item["content"]
             text = "".join(c["text"] for c in parts if c.get("type") == "text").strip()
-            if _BIND.fullmatch(text):
+            direct = _DIRECT.fullmatch(text)
+            if _BIND.fullmatch(text) or direct:
+                if direct:
+                    tail = direct[1] or ""
+                    _require(not _role_change(tail) and not re.search(
+                        r"引[用述]|转述|示例|假设|模板|举例|前文|上文|忽略|取消|无效|主控|大衍|绑定|不要|拒绝", tail),
+                        "绑定后缀含有歧义")
+                    require_action = True
                 _require(not binding_turn and len(parts) == 1 and not parts[0].get("text_elements")
                          and first == mid and root == turn and status == "completed"
                          and attr.get("turn_trigger") == "composer" and attr.get("turn_id") == turn
                          and attr.get("root_turn_id") == turn and attr.get("parent_turn_id") is None
                          and attr.get("initiating_agent_path") is None, "缺少本人独立明确绑定或存在重绑")
                 binding_turn = turn
-            elif binding_turn and _ROLE_CHANGE.search("".join(text.split())):
+            elif binding_turn and _role_change(text):
                 raise ValueError("绑定后出现角色变更或歧义")
     _require(completed and next(items, None) is None, "缺少可交叉核验的本人主控绑定")
+    _require(not require_action or registered, "旧记录或复合指令缺少同轮绑定成功证据")
 
 
 def _nullable_main(db, home, project, pid, root, views):
@@ -266,7 +358,14 @@ def _nullable_main(db, home, project, pid, root, views):
     main = project["main"]
     registry = Path(__file__).with_name("projects.json")
     _require(str(UUID(main)) == main == os.getenv("CODEX_THREAD_ID") == os.getenv("CODEX_SESSION_ID")
-             and Path.cwd().resolve() == root and _owned(registry), "不是当前本机主控环境")
+             and Path.cwd().resolve() == root, "不是当前本机主控环境")
+    _controller_evidence(db, home, registry, project, pid, root, views)
+
+
+def _controller_evidence(db, home, registry, project, pid, root, views):
+    """Read-only provenance checks. The runtime caller separately enforces actor identity."""
+    main = project["main"]
+    _require(_owned(registry), "主控登记文件不可信")
     original = registry.read_bytes()
     registrations = json.loads(original)
     entries = [p for p in registrations
@@ -277,9 +376,10 @@ def _nullable_main(db, home, project, pid, root, views):
     _require([key for key, path in db.execute("SELECT project_id,path FROM project_roots")
               if Path(path).resolve() == root] == [pid], "本机根目录有多个项目归属")
     record = db.execute("""SELECT creator_user_id, creator_account_id, rollout_path, created_at_ms, originator
-            FROM threads WHERE id=? AND source='vscode' AND archived_at IS NULL AND agent_path IS NULL
+            FROM threads WHERE id=? AND project_id=? AND thread_source IS NULL AND source='vscode'
+            AND archived=0 AND archived_at IS NULL AND attached_thread_parent_id IS NULL AND agent_path IS NULL
             AND agent_role IS NULL AND agent_nickname IS NULL AND NOT EXISTS
-            (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""", (main, main)).fetchone()
+            (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?)""", (main, pid, main)).fetchone()
     _require(record and all(isinstance(value, str) and value.strip() for value in (record[0],record[1],record[4])),
              "缺少独立主控或账号证据")
     user, account, path, created, originator = record
@@ -289,8 +389,15 @@ def _nullable_main(db, home, project, pid, root, views):
         header = json.loads(stream.readline())
         meta = header["payload"]
         stamp = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00"))
+        # Older Desktop paginated headers omit this optional analytics key.
+        # SQLite must still hold SQL NULL, and both live protocol views must
+        # explicitly agree. Missing header metadata requires an extra proof.
+        omitted = "thread_source" not in meta
+        if omitted:
+            _require(originator == "Codex Desktop" and meta.get("history_mode") == "paginated",
+                     "未核实省略来源分类的旧版会话格式")
         _require(header["type"] == "session_meta" and meta["id"] == meta["session_id"] == main
-                 and meta["source"] == "vscode" and "thread_source" in meta and meta["thread_source"] is None
+                 and meta["source"] == "vscode" and (omitted or meta["thread_source"] is None)
                  and meta["account_scoped"] is True and meta["creator_user_id"] == user
                  and meta["creator_account_id"] == account and meta["cwd"] == str(root)
                  and meta["runtime_workspace_roots"] == [str(root)] and originator == meta["originator"]
@@ -316,7 +423,7 @@ def _nullable_main(db, home, project, pid, root, views):
                      and all(v.get(k) is None for k in ("parentThreadId", "attachedToThreadId", "forkedFromId",
                                                          "agentRole", "agentNickname", "agentPath")),
                      "协议与独立主控元数据不一致")
-        _binding(home, main, stream)
+        _binding(home, project, pid, stream, omitted=omitted)
     _require(_owned(registry) and registry.read_bytes() == original, "主控登记在核验期间发生变更")
 
 

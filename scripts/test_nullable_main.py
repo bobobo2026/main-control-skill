@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -73,7 +74,11 @@ class Host:
         raise AssertionError("unexpected host operation " + method)
 
 
-class Case(unittest.TestCase):
+class Layout:
+    """Independent temporary data for CLI and source-level membership checks."""
+    def prepare_adapter(self):
+        fixture(self.adapter)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -88,7 +93,7 @@ class Case(unittest.TestCase):
         self.addCleanup(env.stop)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.root)
-        fixture(self.adapter)
+        self.prepare_adapter()
         self.project = dict(project_id=PROJECT, project="fixture", root=self.root, main=MAIN,
                             threads={MAIN: "ordinary", WORKER: "🧭 fixture｜大衍4.20"})
         self.registry = self.adapter / "projects.json"
@@ -173,6 +178,7 @@ class Case(unittest.TestCase):
         with self.assertRaises((ValueError, OSError, sqlite3.Error)):
             self.access(self.project)
 
+class Case(Layout, unittest.TestCase):
     def baseline(self):
         self.assertIsNone(self.cli()["nativeProject"])
         with self.assertRaisesRegex(ValueError, "账号、主控或项目根目录不一致"):
@@ -223,6 +229,10 @@ class Case(unittest.TestCase):
         preflight = self.dispatch["preflight"]
         self.assertNotIn("call", preflight(dict(plan, revoked=True)))
         self.assertNotIn("call", preflight(dict(plan, create=dict(plan["create"], creationConditionsMet=False))))
+        with self.assertRaisesRegex(ValueError,"候选核验"):
+            preflight(plan)
+        self.project["threads"].pop(WORKER)
+        self.registry.write_text(json.dumps([self.project]))
         result = preflight(plan)
         self.assertTrue(result.get("initializationOnly"), result)
         self.assertFalse(result["ready"])
@@ -439,6 +449,530 @@ class Case(unittest.TestCase):
                 self.sql("DELETE FROM thread_turns WHERE turn_id=?", (NEXT,), True)
                 self.message(text, NEXT, OTHER)
                 self.rejected()
+
+
+
+class SourceLayout(Layout):
+    def prepare_adapter(self):
+        # Unit tests directly import the modules, with no role.py entrypoint or release.
+        self.adapter.mkdir(parents=True)
+        for source in (ROOT / "codex-dayan").glob("*.py"):
+            shutil.copyfile(source, self.adapter / source.name)
+
+
+class Segmented(SourceLayout, unittest.TestCase):
+    """Same user thread, new paginated file. No host or transport."""
+    def setUp(self):
+        super().setUp()
+        self.project["project_id"] = NATIVE
+        self.registry.write_text(json.dumps([self.project]))
+        self.meta.update(thread_source="user", timestamp="2026-01-01T00:00:00.123Z")
+        for n, row in enumerate(self.rows):
+            row["ordinal"] = n
+        self.save()
+        self.limit = self.path.stat().st_size
+        self.rows.append(dict(ordinal=4, type="event_msg", payload=dict(type="task_started", turn_id=OTHER)))
+        self.save()  # Superseded bytes beyond the native boundary.
+        self.segment = self.path.parent.parent / "03" / (self.path.stem + "_" + OTHER + ".jsonl")
+        self.segment.parent.mkdir()
+        self.link = dict(thread_id=MAIN, end_ordinal_exclusive=4, end_byte_offset=self.limit)
+        self.head = dict(self.meta, timestamp=STAMP, history_base=self.link)
+        self.sql("UPDATE threads SET thread_source='user',rollout_path=?", (str(self.segment),))
+        self.h = self.dispatch["HANDOFF"]
+        self.speed = self.h["SPEED"]
+        self.server = runpy.run_path(str(self.adapter / "app_server.py"))
+        self.receipts = runpy.run_path(str(self.adapter / "receipt.py"))
+        self.write_segment()
+
+    def write_segment(self, **changes):
+        rows = [dict(type="session_meta", ordinal=4, payload=dict(self.head, **changes)),
+                dict(type="event_msg", ordinal=5, payload=dict(type="task_started", turn_id=NEXT))]
+        self.segment.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.marker = self.segment.stat().st_size
+        self.fingerprint = "fixture:" + self.speed["stream_id"](self.segment, self.segment.stat())
+
+    def setter(self, turn=NEXT):
+        args = self.speed["setter"](WORKER)["arguments"]
+        text = json.dumps(dict(args, serviceTier=None))
+        item = dict(id=MESSAGE, type="McpToolCall", server="codex_app", tool="set_thread_speed",
+                    arguments=args, status="completed", environmentId="local",
+                    result=dict(isError=False, content=[dict(type="text", text=text)]))
+        event = dict(type="item_completed", thread_id=MAIN, turn_id=turn, item=item)
+        with self.segment.open("a") as stream:
+            print(json.dumps(dict(type="event_msg", ordinal=6, payload=event)), file=stream)
+
+    def proof(self):
+        return self.speed["receipt"](self.h, self.project, WORKER, NEXT, self.marker, self.fingerprint)
+
+    def test_speed(self):
+        self.assertIsNone(self.proof())
+        self.setter(TURN)
+        self.assertIsNone(self.proof())
+        self.write_segment()
+        self.setter()
+        self.assertTrue(self.proof())
+        self.setter()
+        self.assertIsNone(self.proof())
+
+    def test_page_ticket(self):
+        worker = self.path.with_name(self.path.name.replace(MAIN, WORKER))
+        worker.write_text("".join(json.dumps(row) + "\n" for row in (
+            dict(type="session_meta", payload=dict(id=WORKER)),
+            dict(type="event_msg", payload=dict(type="task_started", turn_id=TURN)),
+            dict(type="event_msg", payload=dict(type="task_complete", turn_id=TURN)))))
+        def stage(data):
+            return self.speed["stage"](self.h, self.project, data, WORKER, TURN)
+        request = dict(mainTurn=NEXT, taskId="one")
+        packet = stage(request)
+        check = dict(request, speedTicket=packet["speedTicket"])
+        with self.assertRaises(ValueError):
+            stage(check)
+        self.setter()
+        with self.assertRaises(ValueError):
+            stage(dict(check, taskId="two"))
+        self.assertIsNone(stage(check))
+        with self.h["ledger"](self.project) as db:
+            self.speed["bind"](self.h, db, self.project, check, "call", WORKER)
+        # A copy with the same name and bytes cannot reuse a live ticket.
+        self.write_segment()
+        check.update(speedTicket=stage(request)["speedTicket"])
+        self.setter()
+        self.assertIsNone(stage(check))
+        copy = self.segment.with_suffix(".copy")
+        shutil.copyfile(self.segment, copy)
+        copy.replace(self.segment)
+        with self.assertRaises(ValueError):
+            stage(check)
+
+    def test_create_parent(self):
+        self.assertEqual(self.server["active_parent"](self.h, self.project, NEXT), NEXT)
+        with self.assertRaises(ValueError):
+            self.server["active_parent"](self.h, self.project, TURN)
+
+    def test_close(self):
+        with self.h["ledger"](self.project):
+            pass
+        self.assertEqual(self.receipts["inbox"](self.project, closing_turn=NEXT), [])
+        with self.assertRaises(ValueError):
+            self.receipts["inbox"](self.project, closing_turn=OTHER)
+
+    def test_prefix_and_cut(self):
+        events = list(self.h["host_events"](MAIN, b"turn_id"))
+        self.assertEqual([ev["turn_id"] for ev in events], [TURN, TURN, TURN, NEXT])
+        self.assertEqual(events[1]["item"]["id"], MESSAGE)
+
+    def test_untrusted_history(self):
+        for change in (dict(id=OTHER), dict(creator_account_id="other"), dict(creator_user_id="other"),
+                       dict(project_id=OTHER), dict(thread_source=None), dict(cwd="/wrong"),
+                       dict(history_base=dict(self.link, thread_id=OTHER)),
+                       dict(history_base=dict(self.link, end_byte_offset=self.limit - 1)),
+                       dict(history_base=dict(self.link, end_ordinal_exclusive=3))):
+            with self.subTest(change=change):
+                self.write_segment(**change)
+                with self.assertRaises(ValueError):
+                    self.h["session_file"](MAIN)
+        self.write_segment()
+        for assignment in ("thread_source=NULL", "agent_role='child'", "rollout_path='other'",
+                           "creator_account_id='other'", "project_id='other'"):
+            self.sql("UPDATE threads SET " + assignment)
+            with self.assertRaises(ValueError):
+                self.h["session_file"](MAIN)
+            self.sql("UPDATE threads SET thread_source='user',agent_role=NULL,rollout_path=?,"
+                     "creator_account_id='fixture-account',project_id=?", (str(self.segment), NATIVE))
+        self.sql("INSERT INTO project_roots VALUES(?,?)", (OTHER, self.root))
+        with self.assertRaises(ValueError):
+            self.h["session_file"](MAIN)
+
+    def test_conflict_and_symlink(self):
+        duplicate = self.segment.with_name(self.path.stem + "_" + NEXT + ".jsonl")
+        shutil.copyfile(self.segment, duplicate)
+        with self.assertRaises(ValueError):
+            self.h["session_file"](MAIN)
+        duplicate.unlink()
+        target = self.segment.rename(self.home / "renamed")
+        with self.assertRaises(ValueError):
+            self.h["session_file"](MAIN)
+        self.segment.symlink_to(target)
+        with self.assertRaises(ValueError):
+            self.h["session_file"](MAIN)
+
+
+class Legacy(SourceLayout, unittest.TestCase):
+    """Source-level checks only. No installation, version changes or host writes."""
+    request = "你是这个项目的主控，完成绑定并核验项目归属。你的首要目标是整理计划。"
+
+    def setUp(self):
+        super().setUp()
+        self.project["project_id"] = NATIVE
+        self.registry.write_text(json.dumps([self.project]))
+        del self.meta["thread_source"]
+        self.host.member["canAcceptDirectInput"] = None
+        self.host.visible[0]["originator"] = self.meta["originator"]
+        self.seed()
+
+    def seed(self, request=None, *, action=True, trigger="composer", project_id=None):
+        self.rows = self.rows[:1]
+        self.sql("DELETE FROM thread_turns", history=True)
+        self.sql("DELETE FROM thread_items", history=True)
+        self.message(request or self.request, trigger=trigger)
+        if not action:
+            return
+        self.cmd = ["/bin/zsh", "-lc", "python3 ~/.codex/skills/codex-dayan/role.py --bind"]
+        self.output = dict(role="main_control", main=MAIN, root=self.root, project_id=project_id)
+        result = json.dumps(self.output)
+        key = str(UUID(int=121))
+        self.item = dict(type="CommandExecution", id=key, command=self.cmd, cwd=Path(self.root).as_uri(),
+                         status="completed", exit_code=0, source="unified_exec_startup", aggregated_output=result)
+        self.command = dict(type="item_completed", thread_id=MAIN, turn_id=TURN, item=self.item)
+        self.rows.insert(-1, dict(type="event_msg", payload=self.command))
+        self.projected = dict(type="commandExecution", id=key, command=shlex.join(self.cmd), cwd=self.root,
+                              status="completed", exitCode=0, source="unifiedExecStartup", aggregatedOutput=result)
+        self.sql("INSERT INTO thread_items VALUES (?,?,?,?,?,?)",
+                 (MAIN, TURN, key, 3, "commandExecution", json.dumps(self.projected)), True)
+        self.save()
+
+    def test_legacy_read_and_preflight(self):
+        self.message('大衍发现问题。是否授权把这项兼容修复单独转交给示例维护主控？"授权本次转交示例维护主控"', NEXT, OTHER)
+        self.message("授权本次将技术任务转交给示例项目主控，原负责人继续负责。", str(UUID(int=131)), str(UUID(int=132)))
+        before = {p:p.read_bytes() for p in (self.path, self.state, self.history, self.registry)}
+        self.assertEqual(self.access(self.project)["projectId"], NATIVE)
+        self.assertEqual(self.host_check()["projectId"], NATIVE)
+        owner = dict(id=MAIN, kind="codex", hostId="local", projectId=NATIVE, cwd=self.root)
+        target = self.dispatch["native_target"](self.project, dict(localMain=owner, transport="app-server"), [])
+        self.assertEqual(target["projectId"], NATIVE)
+        self.assertEqual(self.sql("SELECT thread_source FROM threads"), [(None,)])
+        self.assertNotIn("thread_source", self.meta)
+        self.assertEqual(before, {p:p.read_bytes() for p in before})
+        self.assertEqual(self.host.calls, ["initialize","thread/read","project/read","thread/list","config/read","model/list"])
+
+    def test_followup_attachment_and_question(self):
+        self.message("整理进度", NEXT, OTHER)
+        before = self.rows[-2]["payload"]["item"]
+        before["content"].append(dict(type="local_image", path="fixture.png"))
+        self.save()
+        msg = dict(before, type="userMessage", content=[before["content"][0],
+                   dict(type="localImage", path="fixture.png", detail=None)])
+        def project():
+            self.sql("UPDATE thread_items SET item_json=? WHERE item_id=?", (json.dumps(msg), OTHER), True)
+        project()
+        self.message("识别错误。委托大衍维护主控修复。", str(UUID(int=141)), str(UUID(int=142)))
+        self.assertEqual(self.access(self.project)["projectId"], NATIVE)
+        self.assertEqual(self.host_check()["projectId"], NATIVE)
+        for change in (dict(path="another.png"), dict(detail="high"), dict(type="image"),
+                       dict(unexpected=True)):
+            msg["content"][1] = dict(dict(type="localImage", path="fixture.png", detail=None), **change)
+            project()
+            self.rejected()
+        msg["content"] = msg["content"][:1]
+        project()
+        self.rejected()
+
+    def test_actual_denial_after_recognition_error(self):
+        for text in ("识别错误。别再当主控了", "别做主控", "识别错误，解除主控", "取消主控绑定"):
+            self.seed()
+            self.message(text, NEXT, OTHER)
+            self.rejected()
+
+    def test_bind_command_and_projection_required(self):
+        for request in [self.request, "你是主控"]:
+            self.seed(request, action=False)
+            self.rejected()
+        for key, value in [("status","failed"),("exit_code",1),("source","agent"),("cwd","file:///other"),
+                           ("command",["echo",self.cmd[-1]]),("aggregated_output","{}")]:
+            with self.subTest(key=key):
+                self.seed()
+                self.item[key] = value
+                self.save()
+                self.rejected()
+        for key, value in [("turn_id",OTHER),("thread_id",OTHER)]:
+            self.seed()
+            self.command[key] = value
+            self.save()
+            self.rejected()
+        for key, value in [("status","failed"),("exitCode",1),("command","echo --bind"),("cwd","/other"),
+                           ("source","agent"),("aggregatedOutput","{}")]:
+            self.seed()
+            self.sql("UPDATE thread_items SET item_json=? WHERE item_type='commandExecution'",
+                     (json.dumps(dict(self.projected, **{key:value})),), True)
+            self.rejected()
+        self.seed()
+        self.sql("DELETE FROM thread_items WHERE item_type='commandExecution'", history=True)
+        self.rejected()
+
+    def test_other_binding_and_ambiguous_ownership(self):
+        for key, value in [("role","execution"),("main",WORKER),("root",str(self.home)),("project_id",OTHER)]:
+            self.seed()
+            result = json.dumps(dict(self.output, **{key:value}))
+            self.item["aggregated_output"] = self.projected["aggregatedOutput"] = result
+            self.sql("UPDATE thread_items SET item_json=? WHERE item_type='commandExecution'",
+                     (json.dumps(self.projected),), True)
+            self.save()
+            self.rejected()
+        self.seed()
+        self.registry.write_text(json.dumps([self.project, dict(self.project,main=WORKER)]))
+        self.rejected()
+        self.registry.write_text(json.dumps([self.project]))
+        self.sql("INSERT INTO project_roots VALUES(?,?)",(OTHER, self.root))
+        self.rejected()
+
+    def test_actor_and_legacy_scope(self):
+        self.seed("你是主控", project_id=NATIVE)
+        self.assertEqual(self.access(self.project)["projectId"], NATIVE)
+        for key in ("CODEX_THREAD_ID", "CODEX_SESSION_ID"):
+            with patch.dict(os.environ, {key:WORKER}):
+                self.rejected()
+        for statement in ("UPDATE threads SET archived=1", "UPDATE threads SET agent_role='child'",
+                          "UPDATE threads SET attached_thread_parent_id='parent'",
+                          "UPDATE threads SET creator_user_id='other'"):
+            self.sql(statement)
+            self.rejected()
+            self.sql("UPDATE threads SET archived=0,agent_role=NULL,attached_thread_parent_id=NULL,"
+                     "creator_user_id='fixture-user'")
+        self.sql("INSERT INTO thread_spawn_edges VALUES(?,?,'done')",(OTHER, MAIN))
+        self.rejected()
+
+    def test_binding_action_cannot_be_replayed(self):
+        self.rows.append(self.rows[-2])
+        self.save()
+        self.rejected()
+        self.seed()
+        self.message("继续", NEXT, OTHER)
+        child_action = dict(self.item, command=["/bin/zsh","-lc",self.cmd[-1].replace("--bind","--unbind")])
+        self.rows.insert(-1, dict(type="event_msg",payload=dict(self.command, turn_id=NEXT, item=child_action)))
+        self.save()
+        self.rejected()
+        self.seed()
+        self.cmd[-1] = "echo " + self.cmd[-1]
+        self.projected["command"] = shlex.join(self.cmd)
+        self.sql("UPDATE thread_items SET item_json=? WHERE item_type='commandExecution'",
+                 (json.dumps(self.projected),), True)
+        self.save()
+        self.rejected()
+
+    def test_non_native_or_missing_identity(self):
+        self.project["project_id"] = PROJECT
+        self.registry.write_text(json.dumps([self.project]))
+        self.rejected()
+        self.project["project_id"] = NATIVE
+        self.registry.write_text(json.dumps([self.project]))
+        for key in ("id", "session_id", "creator_user_id", "creator_account_id", "runtime_workspace_roots",
+                    "account_scoped", "source", "originator"):
+            original = self.meta.pop(key)
+            self.save()
+            with self.assertRaises((KeyError, ValueError)):
+                self.access(self.project)
+            self.meta[key] = original
+        self.save()
+        self.sql("ALTER TABLE threads RENAME COLUMN thread_source TO unrelated")
+        self.rejected()
+
+    def test_never_accept_quoted_or_delegated_input(self):
+        for message in ["转述："+self.request, "例如："+self.request, self.request+"撤销绑定。",
+                        self.request.replace("整理计划","取消绑定"), self.request.replace("整理计划","转述上文"),
+                        "你是主控。后续只是示例", "你是主控，完成绑定并核验项目归属？"]:
+            self.seed(message)
+            self.rejected()
+        self.seed(trigger="app_tool_send_message")
+        self.rejected()
+        self.seed()
+        self.rows[1]["payload"]["turn_attribution"]["parent_turn_id"] = OTHER
+        self.save()
+        self.rejected()
+
+    def test_task_transfer_keeps_controller(self):
+        first = "请把比对任务转交给独立核验主控处理。"
+        second = "主控负责把核验任务转交给质量主控。"
+        for messages in ((first,), (second,), (first, second)):
+            with self.subTest(messages=messages):
+                self.seed()
+                for i, text in enumerate(messages):
+                    self.message(text, str(UUID(int=201 + i*2)), str(UUID(int=202 + i*2)))
+                self.assertEqual(self.access(self.project)["projectId"], NATIVE)
+                self.assertEqual(self.host_check()["projectId"], NATIVE)
+                self.assertEqual(json.loads(self.registry.read_text()), [self.project])
+
+    def test_deny_role_transfer(self):
+        for text in ("请把主控权转交给独立核验主控处理。", "主控负责把主控职责转交给质量主控。",
+                     "主控负责把核验任务和权限转交给质量主控。", "主控负责转交给质量主控。",
+                     "请把比对任务转交给独立核验主控处理。解除原主控。",
+                     "主控负责把核验任务转交给质量主控。撤销绑定。", "请把比对任务转交给主控处理。"):
+            with self.subTest(text=text):
+                self.seed()
+                self.message(text, NEXT, OTHER)
+                self.rejected()
+                with self.assertRaises(ValueError):
+                    self.host_check()
+
+    def test_role_transfer_still_denied(self):
+        for text in ["把主控权转交给另一个会话", "把项目主控转交给另一个会话", "授权本次转交主控权限",
+                     "授权本次转交示例主控职责", "把任务转交给示例项目主控，同时撤销你的绑定。",
+                     "新主控改由另一个会话负责。", "换个主控", "撤销授权", "解除主控", "你是主控"]:
+            with self.subTest(text=text):
+                self.seed()
+                self.message(text, NEXT, OTHER)
+                self.rejected()
+
+    def test_no_source_downgrade(self):
+        for key, value in [("thread_source","user"),("source","unknown"),("history_mode","other"),
+                           ("creator_user_id","other"),("creator_account_id","other"),("account_scoped",False),
+                           ("session_id",OTHER),("parent_thread_id",OTHER),("cwd","/other")]:
+            saved = self.meta.copy()
+            self.meta[key] = value
+            self.save()
+            self.rejected()
+            self.meta.clear()
+            self.meta.update(saved)
+        self.save()
+        for v in [self.host.member, self.host.visible[0]]:
+            for value in ("missing", "user", "agent"):
+                if value == "missing":
+                    v.pop("threadSource")
+                else:
+                    v["threadSource"] = value
+                with self.assertRaises(ValueError):
+                    self.host_check()
+                v["threadSource"] = None
+        self.host.visible = []
+        with self.assertRaises(ValueError):
+            self.host_check()
+        self.sql("UPDATE threads SET source='exec'")
+        self.rejected()
+
+    def test_old_user_and_worker(self):
+        self.sql("UPDATE threads SET thread_source='user'")
+        self.host.member["threadSource"] = "user"
+        self.host.visible = [dict(id=MAIN)]
+        self.history.unlink()
+        self.path.unlink()
+        self.assertEqual(self.host_check()["projectId"], NATIVE)
+        self.sql("INSERT INTO threads SELECT ?,project_id,cwd,0,'user',NULL,created_at_ms+1,creator_user_id,"
+                 "creator_account_id,source,NULL,NULL,NULL,NULL,NULL,originator FROM threads", (WORKER,))
+        self.assertEqual(self.access(self.project, child=WORKER, since_ms=MS)["projectId"], NATIVE)
+        for column in ["thread_source=NULL", "attached_thread_parent_id='parent'", "archived=1",
+                       "creator_account_id='other'"]:
+            self.sql("UPDATE threads SET " + column + " WHERE id=?", (WORKER,))
+            with self.assertRaises(ValueError):
+                self.access(self.project, child=WORKER, since_ms=MS)
+            self.sql("UPDATE threads SET thread_source='user',attached_thread_parent_id=NULL,archived=0 WHERE id=?",
+                     (WORKER,))
+
+
+class ProtocolFirst(Layout, unittest.TestCase):
+    """Verify a completed synthetic receipt. Never create, enroll or contact a thread."""
+    prepare_adapter = Legacy.prepare_adapter  # Source only. No release or runtime installation.
+
+    def setUp(self):
+        super().setUp()
+        self.project["threads"].pop(WORKER)
+        self.registry.write_text(json.dumps([self.project]))
+        self.sql("UPDATE threads SET thread_source='user'")
+        self.child = self.path.with_name(self.path.name.replace(MAIN, WORKER))
+        self.sql("INSERT INTO threads SELECT ?,project_id,cwd,0,NULL,NULL,created_at_ms+1,creator_user_id,"
+                 "creator_account_id,source,?,NULL,NULL,NULL,NULL,originator FROM threads", (WORKER, str(self.child)))
+        h = self.h = self.dispatch["HANDOFF"]
+        prompt = h["POLICY"]["create_prompt"](dict(taskId="init", mainTurn=TURN))
+        self.args = dict(model=MODEL, thinking="xhigh", speed="standard", target=dict(projectId=NATIVE),
+                         prompt=prompt, title="fixture")
+        call = dict(tool="app_server_start", arguments=self.args)
+        self.check = dict(projectId=PROJECT, call=call, receipt=dict(threadId=WORKER, turnId=NEXT))
+        key = h["sha"](h["canonical"](call))
+        with h["ledger"](self.project) as db:
+            db.execute("INSERT INTO model_plans VALUES(?,'init',?,'xhigh',0,'[]')", (key, TURN))
+            db.execute("INSERT INTO attempts VALUES(?,'init',?,NULL,'create',NULL,?,1,'sending',NULL)",
+                       (key, TURN, MESSAGE))
+            db.execute("INSERT INTO creations VALUES(?,'init',?,'app-server',?,NULL,NULL)", (key, NATIVE, MS))
+            db.execute("INSERT INTO app_starts VALUES(?,'init',NULL,?,?,?,1)", (key, MS, WORKER, NEXT))
+        meta = dict(self.meta, id=WORKER, session_id=WORKER, model_provider="fixture")
+        del meta["thread_source"]
+        context = dict(turn_id=NEXT, root_turn_id=OTHER, model=MODEL, effort="xhigh", cwd=self.root)
+        self.settings = dict(model=MODEL, reasoning_effort="xhigh", cwd=self.root, service_tier="default",
+                             runtime_workspace_roots=[self.root], model_provider_id="fixture")
+        self.ev = dict(type="thread_settings_applied", thread_id=WORKER, thread_settings=self.settings)
+        self.rows = [
+            ("session_meta", meta),
+            ("event_msg", dict(type="task_started", turn_id=NEXT, root_turn_id=OTHER,
+                               turn_attribution=dict(parent_turn_id=TURN, turn_id=NEXT, root_turn_id=OTHER))),
+            ("response_item", dict(type="message", role="developer")),
+            ("world_state", {}),
+            ("turn_context", context),
+            ("event_msg", self.ev),
+            ("event_msg", dict(type="item_completed", thread_id=WORKER, turn_id=NEXT,
+                               item=dict(type="UserMessage", content=[dict(type="text", text=prompt)]))),
+            ("event_msg", dict(type="task_complete", turn_id=NEXT, root_turn_id=OTHER, last_agent_message="READY")),
+            ("event_msg", dict(self.ev, thread_settings=self.settings.copy()))]
+
+    def verify(self, rows=None, *, at=5, **edits):
+        with self.child.open("w") as stream:
+            for n, (kind, payload) in enumerate(rows or self.rows):
+                row = dict(type=kind, payload=payload, timestamp=STAMP, ordinal=n)
+                if n == at:
+                    row.update(edits)
+                print(json.dumps(row), file=stream)
+        before = [p.read_bytes() for p in (self.child, self.state, self.registry)]
+        result = self.dispatch["verify"](self.check)
+        self.assertEqual(before, [p.read_bytes() for p in (self.child, self.state, self.registry)])
+        with self.h["read_ledger"](self.project) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM assignments").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT state FROM attempts").fetchall(),
+                             [("verified" if result.get("initializationOnly") else "sending",)])
+        return result
+
+    def test_completed_first_turn(self):
+        result = self.verify()
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["actualSpeed"], "standard")
+        self.assertTrue(result["initializationOnly"])
+        self.assertEqual(result["initialization"]["receipt"], self.check["receipt"])
+        # The same rows cannot authorize the ordinary execution path.
+        self.assertEqual(self.h["local_observation"](self.project, WORKER, NEXT, self.args)["actualSpeed"], "unknown")
+
+    def test_missing_or_late_settings(self):
+        for rows in (self.rows[:5]+self.rows[6:], self.rows[:5]+self.rows[6:7]+self.rows[5:6]+self.rows[7:],
+                     self.rows[:6]+self.rows[5:]):
+            self.assertEqual(self.verify(rows)["actualSpeed"], "unknown")
+        for edits in (dict(ordinal=30), dict(timestamp="2026-01-02T00:00:01Z"), dict(timestamp=None)):
+            self.assertEqual(self.verify(**edits)["actualSpeed"], "unknown")
+        for tier in (None, "", "auto", "standard"):
+            self.settings["service_tier"] = tier
+            self.assertEqual(self.verify()["recovery"], "keep_owner")
+        del self.settings["service_tier"]
+        self.assertEqual(self.verify()["actualSpeed"], "unknown")
+
+    def test_conflict_or_wrong_turn(self):
+        for target, key, value in ((self.ev, "thread_id", MAIN), (self.ev, "turn_id", TURN),
+                                   (self.rows[1][1], "thread_id", MAIN), (self.settings, "turn_id", TURN),
+                                   (self.settings, "root_turn_id", TURN), (self.settings, "model_provider_id", "other"),
+                                   (self.settings, "model", "different"), (self.settings, "reasoning_effort", "low"),
+                                   (self.settings, "cwd", "/other"), (self.rows[4][1], "service_tier", None),
+                                   (self.rows[4][1], "root_turn_id", TURN)):
+            with self.subTest(field=key), patch.dict(target, {key:value}):
+                self.assertEqual(self.verify()["actualSpeed"], "unknown")
+        with patch.dict(self.check["receipt"], turnId=OTHER), self.assertRaises(ValueError):
+            self.verify()
+        with patch.dict(self.rows[1][1]["turn_attribution"], parent_turn_id=OTHER), self.assertRaises(ValueError):
+            self.verify()
+
+    def test_incomplete_receipt(self):
+        with self.h["ledger"](self.project) as db:
+            db.execute("UPDATE app_starts SET completed=0")
+        with patch.dict(self.check, protocol_parent=TURN), self.assertRaises(ValueError):
+            self.verify()
+        with self.h["read_ledger"](self.project) as db:
+            self.assertEqual(db.execute("SELECT state FROM attempts").fetchall(), [("sending",)])
+            self.assertEqual(db.execute("SELECT target,first_turn FROM creations").fetchall(), [(None,None)])
+
+    def test_later_setting(self):
+        self.rows[-1][1]["thread_settings"]["service_tier"] = "priority"
+        self.assertEqual(self.verify()["actualSpeed"], "standard")
+
+    def test_accelerated_wins(self):
+        for tier in ("priority", "ultrafast", "fast"):
+            with patch.dict(self.settings, service_tier=tier):
+                self.assertEqual(self.verify()["actualSpeed"], "accelerated")
+        with patch.dict(self.rows[4][1], service_tier="priority"):
+            self.assertEqual(self.verify()["status"], "mismatch")
+        extra = dict(self.ev, thread_settings=dict(self.settings, service_tier="priority"))
+        self.assertEqual(self.verify(self.rows[:6]+[("event_msg",extra)]+self.rows[6:])["status"], "mismatch")
 
 
 if __name__ == "__main__":

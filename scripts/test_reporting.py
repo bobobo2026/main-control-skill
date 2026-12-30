@@ -70,6 +70,30 @@ class Reporting(unittest.TestCase):
         self.assertEqual(out["issues"], ["小试"])
         self.assertFalse(out["candidates"])
 
+    def test_takeover_and_approval(self):
+        main = str(UUID(int=3))
+        task = dict(requestId="one", threadId=str(UUID(int=2)), turnId="1", label="原单", accepted=True)
+        event = dict(task, source="execution", matched=True, status="blocked", needsUser=True)
+        def result(seq, text, seen=()):
+            question = dict(event, revision=seq, eventId=str(seq), userAction=text)
+            return decide(main, [task], [question], authorized_channel=True, seen=seen)
+        for n, question in enumerate(("请回复“允许本单直接做”。", "是否批准主控自己做？", "请授权我本单直办。",
+                                      "请回复「直接查」", "请回复你直接做", "请回复允许本单直接做并测试")):
+            blocked = result(n, question)
+            self.assertFalse(blocked["candidates"])
+            self.assertEqual(blocked["issues"][0][1], "internal_dispatch")
+        action = "请在原会话处理宿主的目录读取审批。"
+        candidate, = result(5, action)["candidates"]
+        self.assertEqual(candidate["question"], action)
+        self.assertFalse(result(5, action, [candidate["key"]])["candidates"])
+
+    def test_explicit_direct_work(self):
+        for name in ("codex-dayan/SKILL.md", "dsh/SKILL.md", "AGENTS.md"):
+            rule = (ROOT / name).read_text().split("**派单受阻**")[1].splitlines()[0]
+            for condition in ("主动明确指定本单直办", "截图灰字不作授权", "“好了告诉我”只要求结果通知",
+                              "不索要直办许可", "投递不明不重发", "确需本人处理的宿主审批"):
+                self.assertIn(condition, rule)
+
 
 if __name__ == "__main__":
     unittest.main()

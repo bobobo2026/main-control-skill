@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import runpy
 import sys
+import time
 from uuid import UUID
 
 HANDOFF = runpy.run_path(str(Path(__file__).with_name("handoff.py")))
@@ -113,6 +114,49 @@ def cold_turn(line, project, observed):
     return None
 
 
+def return_consent(data, standing):
+    if "explicitPermission" in data:
+        return data["explicitPermission"] is True
+    if not standing or data.get("sourceVerified") is not True:
+        return False
+    # Reuse the receiver's typed original, not the dispatcher's own claim.
+    try:
+        return runpy.run_path(str(Path(__file__).with_name("receipt.py")))["standing_source"](data)
+    except HANDOFF["ERRORS"]:
+        return False
+
+
+def save_review(project, data, excluded):
+    """Record only a complete pass of unavailable, inactive lines. Never store the brief."""
+    workers = set(project["threads"]) - {project["main"]}
+    if not workers or len(data["lines"]) != len(workers) or len(excluded) != len(workers):
+        return False
+    safe = {"execution_unverified","write_unverified","return_unverified","model_unavailable"}
+    turns = {}
+    for line, row in zip(data["lines"], excluded):
+        tid = line["threadId"]
+        status = line.get("status") or {}
+        last = line.get("lastTurn") or {}
+        turn = last.get("id") or row["observed"]["turn"]
+        if (row["threadId"] != tid or row["code"] not in safe
+                or status.get("type") not in ("notLoaded","idle") or status.get("activeFlags")
+                or line.get("activeTaskId") or line.get("denied") or line.get("returnDenied")
+                or line.get("hostAllowed") is False or line.get("hostId") != "local"
+                or (last and (last.get("status") != "completed" or last.get("error") or last.get("activeFlags")))
+                or not valid_id(turn) or not HANDOFF["completed"](project,tid,turn)):
+            return False
+        turns[tid] = turn
+    if set(turns) != workers:
+        return False
+    with HANDOFF["ledger"](project) as db:
+        if HANDOFF["pending_attempt"](db,data["taskId"],data["mainTurn"]):
+            return False
+        db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)",
+                   (data["taskId"],data["mainTurn"],HANDOFF["review_scope"](data),
+                    time.time(),json.dumps(turns)))
+    return True
+
+
 def preflight(data):
     role = runpy.run_path(str(Path(__file__).with_name("role.py")))
     main = os.environ.get("CODEX_THREAD_ID")
@@ -141,8 +185,10 @@ def preflight(data):
         return dict(ready=False, reason="长期派发许可或宿主条件不满足")
     allowed = (data.get("canRecord") is True and (standing or data.get("authorizationKind") == "userMessage")
                and grant["permitted"](pid, "return", mid, standing)
-               and valid_id(data.get("userMessageId")) and data.get("explicitPermission") is True
-               and data.get("noNotify") is False and data.get("otherChannel") is False)
+               and valid_id(mid) and data.get("noNotify") is False and data.get("otherChannel") is False
+               and return_consent(data,standing))
+    if any(TRIGGERS["takeover_prompt"](data[k]) for k in ("goal","scope","evidence")):
+        return dict(ready=False,reason="派单含要求用户授权主控接手的指令，去掉内部转办请求后核原单")
     TRIGGERS["check_dispatch"](data)
     timing = TRIGGERS["intent"](data, main, HANDOFF["time_source"])
     with HANDOFF["ledger"](project) as db:
@@ -152,6 +198,8 @@ def preflight(data):
             return dict(ready=False, activeThread=pending[1], stage=pending[0], state=pending[2],
                         reason="同单已预检、签收或投递未明，先核原单，禁止重复投递",
                         recovery=recovery([], active=True))
+        if data["lines"] and not pending:
+            db.execute("DELETE FROM candidate_reviews WHERE task=?", (data["taskId"],))
         attempts = db.execute("SELECT kind,worker,state,target FROM attempts WHERE task=? AND (parent=? OR kind='create')",
                               (data["taskId"], data["mainTurn"])).fetchall()
         fresh = db.execute("""SELECT target,first_turn,native_id,origin,planned_ms FROM creations
@@ -265,7 +313,9 @@ def preflight(data):
                          or not SPEED["eligible"](HANDOFF,project,tid,prior or observed["turn"])):
             excluded.append(unavailable(line, observed, "speed_unavailable", SPEED["STOP"]))
             continue
-        if not cold and line.get("canExecute") is not True:
+        if not cold and (line.get("canExecute") is not True or
+                         ((spec["requireReturn"] or spec["mode"] != "read") and
+                          "unknown" in (observed["approval"],observed["sandbox"]))):
             excluded.append(unavailable(line, observed, "execution_unverified", "执行能力未核实"))
             continue
         # Migrated history may have no permission metadata. A metadata-only
@@ -314,6 +364,15 @@ def preflight(data):
         return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed,
                     notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
     if not choices:
+        if spec["requireReturn"] and not allowed and new:
+            return dict(ready=False, reason="未核实本次回传许可、签收或唯一通道，停止新建",
+                        excluded=excluded, recovery=recovery(excluded,project_missing=project_missing))
+        reviewed = bool(data["lines"] and standing and allowed and save_review(project,data,excluded))
+        if new and any(row["code"] in ("waiting_approval","in_use","denied") for row in excluded):
+            return dict(ready=False,reason="存在在途、审批或拒绝，保留原单，不以新建绕过",
+                        excluded=excluded,recovery=recovery(excluded,active=True))
+        if new and any(CONFLICT.search(data[k]) for k in ("goal","scope","evidence")) and spec["requireReturn"]:
+            return dict(ready=False,reason="原单通知限制与回传要求冲突，不新建")
         if "speedTicket" in data:
             raise ValueError(SPEED["STOP"])
         if standard and new and new.get("supportsSpeed") is not True:
@@ -330,11 +389,13 @@ def preflight(data):
             if standard:
                 args["speed"] = "standard"
                 plan = dict(plan,speed="standard",speedStatus="requested")
-            if local and not (standing and allowed and spec["requireReturn"] and not data["lines"]
+            if local and not (standing and allowed and spec["requireReturn"]
                               and new.get("protocolAllowed") is True and new.get("title")
                               and new.get("userRequestVerified") is True
                               and data.get("denied") is not True):
-                raise ValueError("本机协议仅用于已核本人委托、长期授权及当前宿主许可的单独新建")
+                raise ValueError("本机协议仅用于已核本人委托、长期授权及当前宿主许可的新建")
+            if local and data["lines"] and not reviewed:
+                return dict(ready=False,reason="候选状态或归属未核全，不重建",excluded=excluded)
             call = dict(tool="app_server_start" if local else "create_thread", arguments=args)
             if "title" in new:
                 title = new["title"]
@@ -353,6 +414,13 @@ def preflight(data):
                    "check_model_selection": POLICY["UNAVAILABLE"],
                    "preserve_active_work": "候选会话都在执行或待审批"}
         why = reasons.get(advice["action"], "无可用的已核权专线")
+        if reviewed and not new:
+            advice["action"] = "check_creation"
+            why = "候选均已核实不适合。本轮按本机真实项目核创建条件，保留原单，不重复检查旧线。"
+        if new and native_id and not excluded:
+            why = ("新建模型或推理档位不可用" if not plan else
+                   "请主控核实原单创建许可、宿主条件和通知通道，不重复请求用户调度授权")
+            advice["action"] = "check_creation_requirements"
         if any(e["code"]=="speed_unavailable" for e in excluded):
             why += "。" + SPEED["STOP"]
         if failed:
@@ -456,8 +524,9 @@ def verify(data):
         project = HANDOFF["project_for"](data["projectId"])
         if not HANDOFF["matches_plan"](project, call):
             return dict(status="mismatch", reason="未命中本次创建预检")
-        receipt = HANDOFF["creation_turn"](project, call, data.get("receipt"))
-        local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"], call["arguments"])
+        receipt, protocol_parent = HANDOFF["creation_turn"](project, call, data.get("receipt"))
+        local = HANDOFF["local_observation"](project, receipt["threadId"], receipt["turnId"], call["arguments"],
+                                             protocol_parent=protocol_parent)
         if local["status"] != "matched":
             return local
         actual = dict(receipt, source="turn", projectId=call["arguments"]["target"]["projectId"],
@@ -507,15 +576,31 @@ def start_local(data):
     return result
 
 
+def explain_stop(result):
+    """Describe only this attempt. Never grant a retry or a controller takeover."""
+    if ("call" in result or result.get("speedOnly") or result.get("ready")
+            or result.get("status") == "matched"):
+        return result
+    if "activeThread" in result:
+        step = "保留原单，核原会话。审批中的任务不打断、不重发。"
+    elif result.get("status") in ("unverified", "mismatch") or result.get("recovery") == "keep_owner":
+        step = "结果未核实，查原单和真实签收，不重发、不重建。"
+    else:
+        step = "先查原单和签收去重。明确未投递才在授权内自主恢复，无合规路径且确未启动时一次说明具体原因。"
+    return dict(result, controllerGuidance=step +
+                "内部故障不改变分工，不向用户索要主控直办许可或口令。只有确需本人处理的审批才报告具体请求和入口。")
+
+
 if __name__ == "__main__":
     verifying = sys.argv[1:] == ["--verify"]
     try:
         entry = {():preflight, ("--verify",):verify, ("--start-local",):start_local}[tuple(sys.argv[1:])]
         result = entry(json.load(sys.stdin))
     except HANDOFF["ERRORS"] as exc:
-        result = dict(ready=False, reason="预检失败，已停止派单：" + str(exc), notice=NOTICE)
+        result = dict(ready=False, reason="预检失败，已停止派单：" + str(exc),
+                      notice="本次预检未通过，未发出新调用。请主控核原单与签收。")
         if sys.argv[1:] == ["--start-local"]:
             result = dict(status="unverified", recovery="keep_owner",reason=str(exc))
         elif verifying:
             result = dict(status="unverified", reason=str(exc))
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(explain_stop(result), ensure_ascii=False))

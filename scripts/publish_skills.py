@@ -268,8 +268,12 @@ def publish(root, folder, local, remote, check):
     require(snapshot(version, root=root) == local == json.loads((root / MANIFEST).read_text()),
             "Stale candidate")
     check(root)
-    print("LOCAL_VERIFIED", version, src, flush=True)
     require(authority(root, folder) == policy and clean_source(root) == src, "Source or consent changed")
+    print("LOCAL_VERIFIED", version, src, flush=True)
+    if remote is None:
+        # Explicit terminal stage. No transport, export, queue or state write.
+        print("LOCAL_ONLY_COMPLETE", version, flush=True)
+        return
     identity = remote.identity(root)
     with tempfile.TemporaryDirectory(prefix="dayan-public-") as tmp:
         base = Path(tmp).resolve()
@@ -338,12 +342,13 @@ def guard_upgrade(root, candidate, installed):
     raise SystemExit("Maintainer version change: use scripts/sync_skills.sh --release")
 
 
-def finalize(root, local):
+def finalize(root, local, *, local_only=False):
     folder = root / ".git/dayan-publication"
     try:
         authority(root, folder)
         with (folder / "lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            publish(root, folder, local, GitHub(), acceptance)
+            publish(root, folder, local, None if local_only else GitHub(), acceptance)
     except (Refused, OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
-        raise SystemExit(f"GITHUB_UNVERIFIED: {exc}") from exc
+        label = "LOCAL_UNVERIFIED" if local_only else "GITHUB_UNVERIFIED"
+        raise SystemExit(f"{label}: {exc}") from exc

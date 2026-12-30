@@ -646,6 +646,8 @@ with tempfile.TemporaryDirectory() as tmp:
                     tool_name="mcp__codex_app__send_message_to_thread",tool_input=out["call"]["arguments"]))
     assert not route_guard(packet)
     start(uid(506),uid(503))
+    append(worker,"turn_context",turn_id=uid(506),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
     delegate(packet,uid(506))
     assert record(route,uid(506))["recorded"]
     check = dict(action="browserCheck",route=route,sourceTurn=uid(506),browserNeeded=True,
@@ -688,6 +690,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Direct user request and a second registered project on the same machine.
     start(uid(511),uid(503))
+    append(worker,"turn_context",turn_id=uid(511),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
     signed_user(worker,511,512,"查看演示表单")
     direct = dict(check,sourceTurn=uid(511),userMessageId=uid(512),projectId="p")
     del direct["route"]
@@ -697,6 +701,8 @@ with tempfile.TemporaryDirectory() as tmp:
     peer = dict(project="other",project_id="other",root=tmp,main=uid(513),threads={uid(514):"other-worker"})
     registry.write_text(json.dumps(projects+[peer]))
     signed_user(uid(513),515,516,"校对另一个示例")
+    append(uid(514),"turn_context",turn_id=uid(525),model=model,effort="medium",
+           approval_policy="never",sandbox_policy={"type":"danger-full-access"})
     def peer_plan(task):
         return call("dispatch",dict(order,projectId="other",taskId=task,mainTurn=uid(515),
                      lines=[dict(allowed_line,threadId=uid(514))],access=browser_access),uid(513))

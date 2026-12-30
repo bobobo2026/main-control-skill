@@ -124,7 +124,9 @@ def actual(path, source, turn):
             kind = ev.get("type")
             if kind == "thread_settings_applied":
                 settings = ev.get("thread_settings") or {}
-                pending = classify(settings.get("service_tier")) if ev.get("thread_id") == source else "unknown"
+                same = (ev.get("thread_id") == source and settings.get("thread_id",source) == source
+                        and ev.get("turn_id",turn) == turn and settings.get("turn_id",turn) == turn)
+                pending = classify(settings.get("service_tier")) if same else "unknown"
                 marker = row.get("ordinal")
                 if active:
                     found.append(pending)
@@ -133,7 +135,8 @@ def actual(path, source, turn):
                 if active:
                     adjacent = (marker is None and "ordinal" not in row
                                 or type(marker) is int and marker + 1 == row.get("ordinal"))
-                    found.append(pending if pending and adjacent else "unknown")
+                    matched = ev.get("thread_id",source) == source
+                    found.append(pending if pending and adjacent and matched else "unknown")
                 pending = None
             elif kind in ("task_complete", "turn_aborted"):
                 active = False
@@ -143,10 +146,84 @@ def actual(path, source, turn):
     return "standard" if set(found) == {"standard"} else "unknown"
 
 
-def check_result(result, path, source, turn, required):
+def _protocol_first(path, source, turn, parent):
+    """A verified local initialization can apply settings just after its first context.
+
+    Require one contiguous native startup, before any user item, output or usage.
+    An event after completion is outside this turn and cannot supply evidence.
+    """
+    header = root = context = stamp = None
+    applied = complete = False
+    with path.open("rb") as stream:
+        for ordinal, raw in enumerate(stream):
+            if not raw.endswith(b"\n"):
+                return False
+            row = json.loads(raw)
+            kind, ev = row["type"], row["payload"]
+            event = ev.get("type") if kind == "event_msg" else None
+            if complete:
+                if kind in ("session_meta", "turn_context") or event in ("task_started", "task_complete", "turn_aborted"):
+                    return False
+                continue
+            if type(row.get("ordinal")) is not int or row["ordinal"] != ordinal:
+                return False
+            if ordinal == 0:
+                if (kind != "session_meta" or ev.get("id") != source or ev.get("session_id") != source
+                        or not ev.get("model_provider") or ev.get("history_mode") != "paginated"
+                        or ev.get("history_base") is not None or ev.get("forked_from_id") is not None):
+                    return False
+                header = ev
+                continue
+            if ordinal == 1:
+                attr = ev.get("turn_attribution") or {}
+                root = ev.get("root_turn_id")
+                if (event != "task_started" or ev.get("thread_id", source) != source
+                        or ev.get("turn_id") != turn or attr.get("turn_id") != turn
+                        or attr.get("parent_turn_id") != parent or not root or attr.get("root_turn_id") != root):
+                    return False
+                continue
+            if (ev.get("turn_id", turn) != turn or ev.get("thread_id", source) != source
+                    or ev.get("root_turn_id", root) != root or kind == "session_meta"
+                    or event in ("task_started", "turn_aborted", "thread_rolled_back")):
+                return False
+            if context is None:
+                if kind == "world_state" or (kind == "response_item" and ev.get("role") in ("system", "developer")):
+                    continue
+                if (kind != "turn_context" or ev.get("turn_id") != turn or ev.get("root_turn_id") != root
+                        or not ev.get("model") or not ev.get("effort") or not ev.get("cwd")
+                        or ev["cwd"] != header.get("cwd")
+                        or ("service_tier" in ev and classify(ev["service_tier"]) != "standard")):
+                    return False
+                context, stamp = ev, row.get("timestamp")
+            elif not applied:
+                settings = ev.get("thread_settings") or {}
+                if (event != "thread_settings_applied" or ev.get("thread_id") != source
+                        or not isinstance(stamp, str) or not stamp or row.get("timestamp") != stamp
+                        or settings.get("model") != context["model"] or settings.get("cwd") != context["cwd"]
+                        or settings.get("reasoning_effort") != context["effort"]
+                        or settings.get("model_provider_id") != header.get("model_provider")
+                        or settings.get("runtime_workspace_roots") != [context["cwd"]]
+                        or settings.get("turn_id", turn) != turn or settings.get("thread_id", source) != source
+                        or settings.get("root_turn_id", root) != root
+                        or classify(settings.get("service_tier")) != "standard"):
+                    return False
+                # classify() saw an explicit applied enum. No preference or request is evidence.
+                applied = True
+            elif kind == "turn_context" or event == "thread_settings_applied":
+                return False
+            elif event == "task_complete":
+                if ev.get("turn_id") != turn or ev.get("root_turn_id") != root:
+                    return False
+                complete = True
+    return complete and applied
+
+
+def check_result(result, path, source, turn, required, *, protocol_parent=None):
     if not required:
         return result
     speed = actual(path, source, turn)
+    if speed == "unknown" and protocol_parent and _protocol_first(path, source, turn, protocol_parent):
+        speed = "standard"
     result.update(actualSpeed=speed, requestedSpeed="standard")
     if speed != "standard":
         result.update(status="mismatch" if speed == "accelerated" else "unverified",
@@ -188,13 +265,23 @@ def eligible(h, project, worker, last_turn):
         return False
 
 
-def receipt(h, project, worker, parent, marker):
+def stream_id(path, stat):
+    return digest([str(path), stat.st_dev, stat.st_ino])
+
+
+def receipt(h, project, worker, parent, marker, fingerprint):
     """Validate the host's typed result after preflight, not caller-supplied JSON or old history."""
     results = []
-    with h["session_file"](project["main"]).open("rb") as stream:
-        if json.loads(stream.readline())["payload"]["id"] != project["main"]:
+    path = h["session_file"](project["main"])
+    with path.open("rb") as stream:
+        stat = os.fstat(stream.fileno())
+        if (not fingerprint.endswith(":" + stream_id(path, stat))
+                or json.loads(stream.readline())["payload"]["id"] != project["main"]
+                or not stream.tell() <= marker <= stat.st_size):
             return None
-        stream.seek(marker)
+        stream.seek(marker - 1)
+        if stream.read(1) != b"\n":
+            return None
         for raw in stream:
             if not raw.endswith(b"\n"):
                 return None
@@ -230,14 +317,16 @@ def fresh(row):
 def stage(h, project, data, worker, prior):
     if not current(h, project, worker, prior):
         raise ValueError("目标执行轮已变化或仍在执行")
-    fingerprint = digest({k:v for k,v in data.items() if k != "speedTicket"})
+    path = h["session_file"](project["main"])
+    stat = path.stat()
+    fingerprint = digest({k:v for k,v in data.items() if k != "speedTicket"}) + ":" + stream_id(path, stat)
     parent = data["mainTurn"]
     with h["ledger"](project) as db:
         if "speedTicket" in data:
             row = db.execute("""SELECT issued,marker FROM speed_checks WHERE worker=? AND parent=?
                  AND ticket=? AND fingerprint=? AND state IN ('requested','setting')""",
                  (worker,parent,data["speedTicket"],fingerprint)).fetchone()
-            if not fresh(row) or not receipt(h,project,worker,parent,row[1]):
+            if not fresh(row) or not receipt(h,project,worker,parent,row[1],fingerprint):
                 raise ValueError(STOP)
             return None
         if db.execute("""SELECT 1 FROM speed_checks JOIN speed_bindings USING(ticket)
@@ -245,7 +334,7 @@ def stage(h, project, data, worker, prior):
                          AND attempts.state IN ('planned','sending')""", (worker,)).fetchone():
             raise ValueError("该线尚有未决标准速度派单，保留原单")
         ticket = str(uuid4())
-        marker = h["session_file"](project["main"]).stat().st_size
+        marker = stat.st_size
         db.execute("INSERT OR REPLACE INTO speed_checks VALUES(?,?,?,?,?,?,?,?,?,?)",
                    (worker,parent,ticket,fingerprint,marker,data.get("userMessageId"),
                     data.get("authorizationKind")=="standing",time.time(),prior,"requested"))
@@ -258,9 +347,11 @@ def allow_set(h, project, args, parent, grant):
     if args != setter(worker)["arguments"] or preference(h) != "standard":
         return False
     with h["ledger"](project) as db:
-        row = db.execute("""SELECT issued,mid,standing,last_turn FROM speed_checks
+        row = db.execute("""SELECT issued,mid,standing,last_turn,fingerprint FROM speed_checks
             WHERE worker=? AND parent=? AND state='requested'""",(worker,parent)).fetchone()
+        path = h["session_file"](project["main"])
         if (not fresh(row) or not current(h,project,worker,row[3])
+                or not row[4].endswith(":" + stream_id(path, path.stat()))
                 or not grant["permitted"](project["project_id"],"dispatch",row[1],row[2])):
             return False
         db.execute("UPDATE speed_checks SET state='setting' WHERE worker=?", (worker,))
@@ -271,12 +362,12 @@ def bind(h, db, project, data, key, worker):
     if "speedTicket" not in data:
         return
     ticket = data["speedTicket"]
-    row = db.execute("""SELECT issued,marker,last_turn FROM speed_checks
+    row = db.execute("""SELECT issued,marker,last_turn,fingerprint FROM speed_checks
       WHERE worker=? AND parent=? AND ticket=? AND state IN ('requested','setting')""",
       (worker,data["mainTurn"],ticket)).fetchone()
     if not fresh(row) or not current(h,project,worker,row[2]):
         raise ValueError(STOP)
-    proof = receipt(h,project,worker,data["mainTurn"],row[1])
+    proof = receipt(h,project,worker,data["mainTurn"],row[1],row[3])
     if not proof:
         raise ValueError(STOP)
     db.execute("INSERT INTO speed_bindings VALUES(?,?,?)",(key,ticket,proof))
@@ -295,8 +386,8 @@ def before_send(h, db, project, call, key, parent):
     if mode != "standard" or not binding:
         return False
     worker = args["threadId"]
-    row = db.execute("""SELECT issued,marker,last_turn FROM speed_checks
+    row = db.execute("""SELECT issued,marker,last_turn,fingerprint FROM speed_checks
                         WHERE ticket=? AND parent=? AND worker=? AND state='bound'""",
                      (binding[0],parent,worker)).fetchone()
     return bool(fresh(row) and current(h,project,worker,row[2])
-                and receipt(h,project,worker,parent,row[1]) == binding[1])
+                and receipt(h,project,worker,parent,row[1],row[3]) == binding[1])

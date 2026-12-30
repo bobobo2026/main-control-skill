@@ -1,6 +1,8 @@
 """Classify a complete snapshot of current assignments. No waiting, I/O or sending."""
 import json
 import re
+import runpy
+from pathlib import Path
 import sys
 from uuid import UUID
 
@@ -8,6 +10,9 @@ from uuid import UUID
 def identity(row):
     key = tuple(row.get(k) for k in ("requestId", "threadId", "turnId"))
     return key if all(isinstance(v, str) and v.strip() for v in key) else None
+
+
+takeover_prompt = runpy.run_path(str(Path(__file__).with_name("triggers.py")))["takeover_prompt"]
 
 
 def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summarized=(), dispatch_only=False):
@@ -83,6 +88,10 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
             if status in ("running", "queued", "timeout") and not event.get("needsUser") and not correction:
                 continue
             event_id = event.get("eventId")
+            if takeover_prompt(action or event.get("question")):
+                issues.append([routes[key], "internal_dispatch"])
+                record_only.append(routes[key])
+                continue
             if not event_id or (event.get("needsUser") and not action):
                 record_only.append(routes[key])
                 continue

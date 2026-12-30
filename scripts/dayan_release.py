@@ -45,7 +45,11 @@ def main():
     mode.add_argument("--bump", choices=("minor", "major"), help="Prepare a local candidate")
     mode.add_argument("--sync-check", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--finalize", action="store_true", help="Accept and publish from the authorized maintainer checkout")
+    parser.add_argument("--local-only", action="store_true",
+                        help="With --finalize and explicit local-only instructions, stop after runtime acceptance")
     args = parser.parse_args()
+    if args.local_only and not args.finalize:
+        parser.error("--local-only requires --finalize")
     old = json.loads(LOCK.read_text())
     v = old["version"]
     if not VERSION.fullmatch(v):
@@ -71,7 +75,7 @@ def main():
     print("Dayan", v, old["digest"], flush=True)
     if args.finalize:
         from publish_skills import finalize
-        finalize(ROOT, old)
+        finalize(ROOT, old, local_only=args.local_only)
 
 
 if __name__ == "__main__":

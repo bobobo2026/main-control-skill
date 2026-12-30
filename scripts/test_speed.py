@@ -111,6 +111,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CODE
     args = dict(threadId=LINE,hostId="local",speed="standard")
     assert not allowed(setter,args)
     assert pref(PARENT,ASK,"以后派发任务统一使用标准速度","standard")["changed"]
+    for rejected in (dict(denied=True), dict(revoked=True), dict(dispatchHostAllowed=False),
+                     dict(lines=[dict(line, denied=True)]), dict(projectId="other")):
+        denied = plan("declined", **rejected)
+        assert not any(k in denied for k in ("route","call","speedCall"))
+    pending = dict(line, activeTaskId="waiting", status=dict(type="active", activeFlags=["waitingOnApproval"]))
+    stopped = d["explain_stop"](plan("waiting", lines=[pending]))
+    assert stopped["recovery"]["counts"] == {"waiting_approval":1} and "call" not in stopped
+    assert "不打断" in stopped["controllerGuidance"]
+    assert "不重发" in d["explain_stop"](dict(status="unverified"))["controllerGuidance"]
+    assert "不向用户索要" in d["explain_stop"](dict(ready=False,reason=h["SPEED"]["STOP"]))["controllerGuidance"]
     assert not allowed(old["call"]["tool"],old["call"]["arguments"])
     assert "call" not in plan("missing",lines=[dict(line,supportsSpeed=False)])
     assert "call" not in plan("override",speed="fast")
@@ -139,11 +149,23 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CODE
     call = packet["call"]
     assert "speed" not in call["arguments"] and "serviceTier" not in call["arguments"]
     assert allowed(call["tool"],call["arguments"]) and not allowed(call["tool"],call["arguments"])
-    assert "call" not in plan("reuse")
+    for repeat in range(2):
+        unresolved = d["explain_stop"](plan("reuse"))
+        assert unresolved["recovery"]["action"] == "keep_owner" and unresolved["state"] == "sending"
+        assert not any(k in unresolved for k in ("call","speedCall","route","userAction"))
+        assert "不重发" in unresolved["controllerGuidance"]
+    assert d["explain_stop"](packet) == packet
     ack = dict(threadId=LINE,turnId=NEW)
     check = dict(receipt=ack,call=call,observation=dict(ack,source="turn",projectId="p",model=MODEL,
                                                        reasoningEffort="medium"))
     original = logfile(LINE).read_bytes()
+    for model, effort in [(MODEL, "low"), ("gpt-6.2-astra", "high")]:
+        logfile(LINE).write_bytes(original)
+        turn(LINE, NEW, "default", effort=effort)
+        logfile(LINE).write_bytes(logfile(LINE).read_bytes().replace(MODEL.encode(), model.encode()))
+        assert d["verify"](check)["status"] != "matched"
+        with patch.dict(os.environ,CODEX_THREAD_ID=LINE):
+            assert h["verify_turn"](packet["route"], NEW)["status"] != "matched"
     for tier,state in [("priority","mismatch"),("ultrafast","mismatch"),("fast","mismatch"),
                        ("absent","unverified"),(None,"unverified"),("other","unverified"),("default","matched")]:
         logfile(LINE).write_bytes(original)
@@ -152,6 +174,15 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CODE
         with patch.dict(os.environ,CODEX_THREAD_ID=LINE):
             assert h["verify_turn"](packet["route"],NEW)["status"]==state
             assert h["verify_turn"](old["route"],OLD)["status"]=="matched"
+    successful = logfile(LINE).read_bytes()
+    for conflict in (dict(turn_id=OLD),dict(thread_id=ALT)):
+        rows = [json.loads(x) for x in successful.splitlines()]
+        setting = rows[-4]["payload"]
+        assert setting["type"] == "thread_settings_applied"
+        setting.update(conflict)
+        logfile(LINE).write_text("".join(json.dumps(row)+"\n" for row in rows))
+        assert d["verify"](check)["status"] == "unverified"
+    logfile(LINE).write_bytes(successful)
     assert h["handle"](dict(action="record",route=packet["route"],receipt=ack,isError=False))["recorded"]
     swap = ready("retry",lines=[dict(line,supportsSpeed=False),dict(line,threadId=ALT)],
                  taskProfile=dict(profile,failures=1))

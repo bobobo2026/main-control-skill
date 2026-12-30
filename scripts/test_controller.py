@@ -269,9 +269,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert alternate["call"]["arguments"]["model"] == ASTRA
     # A previous session's capability is a snapshot. A restriction appearing after
     # preflight must still block delivery, including read tasks requiring receipt writes.
+    logfile = home/"sessions/2026/01/01"/("rollout-test-"+LINE+".jsonl")
+    assert not plan(taskId="no-context",access=dict(mode="read",requiredTools=[],requireReturn=True))["ready"]
+    with logfile.open("a") as stream:
+        stream.write(json.dumps(dict(type="turn_context",payload=dict(
+            turn_id=TURN,model=ASTRA,effort="medium",approval_policy="never",
+            sandbox_policy=dict(type="danger-full-access"))))+"\n")
     ready = plan(taskId="permissions",access=dict(mode="read",requiredTools=[],requireReturn=True))
     assert ready["ready"] and not blocked(APP+"send_message_to_thread",ready["call"]["arguments"])
-    logfile = home/"sessions/2026/01/01"/("rollout-test-"+LINE+".jsonl")
     with logfile.open("a") as stream:
         stream.write(json.dumps(dict(type="turn_context",payload=dict(
             turn_id=TURN,model=ASTRA,effort="medium",approval_policy="on-request",

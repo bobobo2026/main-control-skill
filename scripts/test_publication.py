@@ -114,6 +114,37 @@ class Publication(unittest.TestCase):
         self.assertNotEqual(json.loads(pub.git(repo, "show", "main:" + pub.MANIFEST)),
                             self.local)
 
+    def test_local_only_acceptance(self):
+        state = self.folder / "state.json"
+        before = state.read_bytes()
+
+        def local(root, home=None):
+            self.assertEqual(root, self.root)
+            self.assertIsNone(home)
+            pub.guard_upgrade(root, "1.1", "1.0")
+            self.check(root)
+
+        with patch.object(pub, "GitHub", side_effect=AssertionError("transport constructed")), \
+                patch.object(pub, "export", side_effect=AssertionError("unexpected export")), \
+                patch.object(pub, "save", side_effect=AssertionError("state write")), \
+                patch.object(pub, "acceptance", side_effect=local), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
+            pub.finalize(self.root, self.local, local_only=True)
+            self.assertIn("LOCAL_ONLY_COMPLETE", log.getvalue())
+            self.assertNotIn("GITHUB_VERIFIED", log.getvalue())
+            self.assertEqual(self.checks, ["local"])
+            with self.assertRaisesRegex(SystemExit, "Stale candidate"):
+                pub.finalize(self.root, dict(self.local, digest="drift"), local_only=True)
+            with patch.object(pub, "acceptance", side_effect=OSError("local check failed")):
+                with self.assertRaisesRegex(SystemExit, "LOCAL_UNVERIFIED"):
+                    pub.finalize(self.root, self.local, local_only=True)
+            self.policy["enabled"] = False
+            self.auth.write_text(json.dumps(self.policy))
+            with self.assertRaisesRegex(SystemExit, "revoked"):
+                pub.finalize(self.root, self.local, local_only=True)
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual(self.remote.attempts, 0)
+
     def test_maintainer_upgrade_gate(self):
         pub.guard_upgrade(self.root, "1.0", "1.0")
         with self.assertRaisesRegex(SystemExit, "--release"):
