@@ -184,6 +184,13 @@ def reserve(data):
     with HANDOFF["ledger"](project) as db:
         if not permitted(route) or HANDOFF["reported"](db,scope,event,token,correction):
             return None
+        if event=="summary":
+            latest=db.execute("SELECT parent FROM intentions WHERE request=? ORDER BY rowid DESC LIMIT 1",
+                              (scope,)).fetchone()
+            if latest and latest[0]!=route["mainTurn"]:
+                return dict(reserved=False,reason="obsolete_assignment")
+            if not brief and db.execute("SELECT 1 FROM objectives WHERE request=?",(scope,)).fetchone():
+                return dict(reserved=False,reason="missing_brief")
         spec = route.get("timing")
         triggers = HANDOFF["TRIGGERS"]
         if (event == "summary" and ((spec and spec["mode"] == "setup") or triggers["promises_time"](brief))
@@ -191,7 +198,7 @@ def reserve(data):
             return dict(reserved=False, reason="schedule_unconfirmed")
         if data.get("action") == "deliver":
             return release_at_delivery(db, data, route, turn, key, token, brief, evidence)
-        if not correction and db.execute(
+        if not correction and (event!="blocker" or not brief) and db.execute(
                 "SELECT 1 FROM notifications WHERE request=? AND event='summary'",(scope,)).fetchone():
             return None
         HANDOFF["bind_evidence"](db, route, turn, evidence)
@@ -201,8 +208,8 @@ def reserve(data):
                                           turn,state,brief,key,int(correction)))
         if not inserted.rowcount:
             return None
-        if event == "summary":
-            HANDOFF["supersede"](db, scope)
+        # An earlier coordination request may still own a dependency.
+        # A user-facing summary never consumes an independent event.
     return dict(reserved=not busy, pending=busy, state=state, main=route["main"],key=key,evidence=evidence)
 
 
@@ -215,9 +222,13 @@ def submitted(data):
                and receipt.get("threadId") == route["main"] and HANDOFF["uuid"](receipt.get("turnId")))
     state = "submitted" if success else "uncertain"
     with HANDOFF["ledger"](project) as db:
-        change = db.execute("""UPDATE notifications SET state=?, target_turn=?
-            WHERE receipt_key=? AND route=? AND turn=? AND state='reserved'""",
-            (state,receipt["turnId"] if success else None,data["key"],HANDOFF["canonical"](route),data["sourceTurn"]))
+        # The controller may coordinate before the worker records the transport ACK.
+        # Keep coordination terminal, but allow that one ACK to bind its target.
+        change = db.execute("""UPDATE notifications SET
+            state=CASE WHEN state='coordinated' THEN state ELSE ? END, target_turn=?
+            WHERE receipt_key=? AND route=? AND turn=? AND (state='reserved' OR
+              (state='coordinated' AND target_turn IS NULL AND ?=1))""",
+            (state,receipt["turnId"] if success else None,data["key"],HANDOFF["canonical"](route),data["sourceTurn"],int(success)))
         if not change.rowcount:
             return None
     return dict(reserved=False,submitted=success,state=state)
@@ -261,6 +272,9 @@ def inbox(project, closing_turn=None):
                 state, target = "presenting", closing_turn
             result.append(dict(route=route,sourceTurn=turn,event=event,key=key,state=state,
                                brief=brief,targetTurn=target))
+        if closing:
+            HANDOFF["FLOW"]["schema"](db)
+        HANDOFF["FLOW"]["present"](HANDOFF,db,project,result,closing_turn)
         if closing:
             db.commit()
     finally:

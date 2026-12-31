@@ -102,6 +102,81 @@ class Publication(unittest.TestCase):
         self.assertIn("GITHUB_VERIFIED", log.getvalue())
         return log.getvalue()
 
+    def review_docs(self, extra=False):
+        name = "docs/legacy.md"
+        self.review = self.folder / "home-redactions.json"
+        fake_home = self.root.parent / "example-user"
+        home_mock = patch.object(Path, "home", return_value=fake_home)
+        home_mock.start()
+        self.addCleanup(home_mock.stop)
+        self.policy["home"] = home = str(fake_home)
+        pub.save(self.auth, self.policy)
+        original = f"see {home}/guide\nfile://{home}/index.html\n"
+        expected = b"see ~/guide\nfile:///path/to/user-home/index.html\n"
+        dst = self.public / name
+        dst.write_text(original)
+        dst.chmod(0o755)
+        (self.public / "untouched").write_text(original if extra else "safe")
+        (self.root / name).write_text("private draft, do not export")
+        commit(self.root, "private document")
+        base = commit(self.public, "public baseline")
+        pub.git(self.public, "push", "-q", str(self.remote.repo), "main")
+        state = pub.private(self.folder / "state.json")
+        state["verified"].update(sha=base, tree=pub.git(self.public, "rev-parse", "HEAD^{tree}"))
+        pub.save(self.folder / "state.json", state)
+        # Construct the expected complete tree independently of the exporter.
+        for path in ("README.md", SKILL):
+            (self.public / path).write_bytes((self.root / path).read_bytes())
+        (self.public / "AGENTS.md").write_text("generic\n")
+        (self.public / pub.MANIFEST).write_text(json.dumps(snapshot("1.1", root=self.public), indent=2)+"\n")
+        dst.write_bytes(expected)
+        pub.git(self.public, "add", ".")
+        rule = dict(blob=pub.git(self.public, "rev-parse", "HEAD:"+name), mode="100755",
+                    count=2, result=pub.digest(expected))
+        self.plan = dict(files={name:rule}, version="1.1", base=base, tree=pub.git(self.public, "write-tree"))
+        pub.save(self.review, self.plan)
+        return name
+
+    def test_public_blob_only(self):
+        name = self.review_docs()
+        self.release()
+        self.assertIn("unchanged", self.release())
+        self.assertEqual(self.remote.attempts, 1)
+        self.assertEqual(pub.git(self.remote.repo, "rev-parse", "main^{tree}"), self.plan["tree"])
+        self.assertEqual(pub.git(self.remote.repo, "show", "main:"+name),
+                         "see ~/guide\nfile:///path/to/user-home/index.html")
+        self.assertEqual(pub.git(self.remote.repo, "show", "main:untouched"), "safe")
+
+    def test_review_drift(self):
+        name = self.review_docs()
+        rule = self.plan["files"][name]
+        for patch_data in (dict(base="stale"), dict(version="1.2"), dict(tree="other"),
+                           dict(files={"../outside.md":rule}), dict(files={SKILL:rule}),
+                           dict(files={name:dict(rule,blob="drift")}),
+                           dict(files={name:dict(rule,count=1)}),
+                           dict(files={name:dict(rule,mode="100644")}),
+                           dict(files={name:dict(rule,result="different")})):
+            with self.subTest(fields=patch_data):
+                pub.save(self.review, dict(self.plan, **patch_data))
+                with self.assertRaises(SystemExit):
+                    self.release()
+        self.assertEqual(self.remote.attempts, 0)
+
+    def test_unreviewed_home(self):
+        self.review_docs(extra=True)
+        with self.assertRaisesRegex(SystemExit, "Local home in public tree"):
+            self.release()
+        self.assertEqual(self.remote.attempts, 0)
+
+    def test_review_withdrawn(self):
+        self.review_docs()
+        def withdraw(root, home=None):
+            if home:
+                self.review.unlink()
+        with self.assertRaisesRegex(SystemExit, "consent changed"):
+            self.release(withdraw)
+        self.assertEqual(self.remote.attempts, 0)
+
     def test_acceptance_push_and_idempotence(self):
         self.release()
         self.assertEqual(self.checks, ["local", "public"])

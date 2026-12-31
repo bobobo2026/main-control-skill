@@ -102,9 +102,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not proof(route, actor=main)
     assert not proof(route, actor=wrong) and not proof(route, actual=other)
     assert not proof(dict(route,taskId="other"))
-    assert proof(route) and not lookup()["recorded"]  # executor arrives first
+    assert proof(route) and not lookup(taskId="check")["recorded"]  # executor arrives first
     assert not record(route,actual=other)
-    assert record(route) and record(route) and lookup()["recorded"]
+    assert record(route) and record(route) and lookup(taskId="check")["recorded"]
     assert not plan()["ready"] and not proof(route, actual=other)
     assert not reserve(route, mainStatus="active") and not reserve(route, revoked=True)
     assert not reserve(route, noNotify=True) and not reserve(route, assignedTurn=other)
@@ -116,14 +116,27 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lookup()["route"] == second and lookup(taskId="check")["route"] == route
     assert reserve(second) and not reserve(second)
     told = dict(action="reported", route=second, event="summary", sourceTurn=turn, confirmed=True)
-    assert call(told)["reported"] and lookup()["route"] == route
+    counter = iter(range(800,850))
+    def visible(data):
+        ref=call(dict(data,action="visibleRef"))["visibleRef"]
+        actual=str(UUID(int=next(counter)))
+        f=path.with_name(path.name.replace(worker,main))
+        if not f.exists():
+            f.write_text(json.dumps(dict(type="session_meta",payload=dict(id=main)))+"\n")
+        with f.open("a") as stream:
+            print(json.dumps(dict(type="event_msg",payload=dict(type="task_complete",turn_id=actual,
+                        last_agent_message="verified fixture 〔"+ref+"〕"))),file=stream)
+        return call(dict(data,visibleTurn=actual,quote="verified fixture"))
+    assert not call(told)["reported"] and visible(told)["reported"]
+    assert lookup()["taskId"]=="offline" and not lookup()["found"]
+    assert lookup(taskId="check")["route"] == route
     # 10:00: progress query. Do not enumerate projects, re-dispatch, or infer publishability.
-    assert not lookup()["nextRead"]
-    directed = lookup(gap=True)["nextRead"]
+    assert not lookup(taskId="check")["nextRead"]
+    directed = lookup(taskId="check",gap=True)["nextRead"]
     assert directed == dict(threadId=worker,turnLimit=1,itemLimit=12)
-    assert not lookup(gap=True,reads=1)["nextRead"]
-    assert lookup(gap=True,reads=1,itemCursor="next")["nextRead"] == dict(directed,itemCursor="next")
-    assert not lookup(gap=True,reads=2,itemCursor="next")["nextRead"]
+    assert not lookup(taskId="check",gap=True,reads=1)["nextRead"]
+    assert lookup(taskId="check",gap=True,reads=1,itemCursor="next")["nextRead"] == dict(directed,itemCursor="next")
+    assert not lookup(taskId="check",gap=True,reads=2,itemCursor="next")["nextRead"]
     decide = runpy.run_path(str(folder/"delivery.py"))["decide"]
     task = dict(threadId=worker,turnId=turn,requestId="check")
     def events(*rows, **kwargs):
@@ -149,10 +162,10 @@ with tempfile.TemporaryDirectory() as tmp:
     # Already answered when asked, before a delayed worker attempts a receipt.
     answered = plan(taskId="answered")["route"]
     assert record(answered)
-    assert call(dict(told, route=answered, **problem))["reported"]
+    assert visible(dict(told, route=answered, **problem))["reported"]
     assert not reserve(answered, **problem) and reserve(answered)
     closed = plan(taskId="closed")["route"]
-    assert record(closed) and call(dict(told,route=closed))["reported"]
+    assert record(closed) and visible(dict(told,route=closed))["reported"]
     assert not reserve(closed)
     race = plan(taskId="race")
     write_native(race["prompt"])

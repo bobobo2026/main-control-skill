@@ -11,7 +11,7 @@
 - **影响面**：仅新增单个用户级规则文件 `~/.gemini/AGENTS.md`（当前不存在，零覆盖风险）；下一次新开/唤醒 T3 会话生效。
 - **一键落地方案**：
   ```bash
-  ln -s /Users/yibo/Projects/main-control-skill/t3-code/GLOBAL_AGENTS.template.md ~/.gemini/AGENTS.md
+  ln -s ~/Projects/main-control-skill/t3-code/GLOBAL_AGENTS.template.md ~/.gemini/AGENTS.md
   ```
 - **回滚方式**：`rm -f ~/.gemini/AGENTS.md`
 
@@ -27,26 +27,26 @@
 
 | # | 项目 | 路径 | 当前缺口 | 建议动作 |
 | --- | --- | --- | --- | --- |
-| 1 | `Claude视频中国风` | `/Users/yibo/Projects/Claude视频中国风` | 无 `AGENTS.md` | 新建最小 `AGENTS.md`（写入标准硬门禁） |
-| 2 | `亚马逊森林` | `/Users/yibo/Documents/company/deepseekHarness/亚马逊森林` | 无 `AGENTS.md` | 新建最小 `AGENTS.md` |
-| 3 | `AISite` | `/Users/yibo/Documents/company/IdeaProjects/AISite` | 无 `AGENTS.md` | 新建最小 `AGENTS.md` |
-| 4 | `腾讯会议纪要助手` | `/Users/yibo/Projects/meeting-scribe` | 无 `AGENTS.md`（且用 `gemini-pro-orchestrator`） | 新建最小 `AGENTS.md` |
-| 5 | `Agent像素指挥台` | `/Users/yibo/Projects/agent-pixel-command` | 无 `AGENTS.md`（曾发生 Run 2 自执行） | 新建最小 `AGENTS.md` |
-| 6 | `Zenvara` | `/Users/yibo/Documents/company/IdeaProjects/Zenvara/AGENTS.md` | 引用已删空的 `~/.codex/skills/codex-session-orchestration` 与过时 `gpt-5.6-sol` | 替换顶部主控段落为 T3/DSH 标准门禁 |
-| 7 | `xmcp` | `/Users/yibo/Documents/company/deepseekHarness/xmcp/AGENTS.md` | 引用已删空的 `~/.codex/skills/codex-session-orchestration` | 替换顶部主控段落为 T3/DSH 标准门禁 |
+| 1 | `Claude视频中国风` | `~/Projects/Claude视频中国风` | 无 `AGENTS.md` | 新建最小 `AGENTS.md`（写入标准硬门禁） |
+| 2 | `亚马逊森林` | `~/Documents/company/deepseekHarness/亚马逊森林` | 无 `AGENTS.md` | 新建最小 `AGENTS.md` |
+| 3 | `AISite` | `~/Documents/company/IdeaProjects/AISite` | 无 `AGENTS.md` | 新建最小 `AGENTS.md` |
+| 4 | `腾讯会议纪要助手` | `~/Projects/meeting-scribe` | 无 `AGENTS.md`（且用 `gemini-pro-orchestrator`） | 新建最小 `AGENTS.md` |
+| 5 | `Agent像素指挥台` | `~/Projects/agent-pixel-command` | 无 `AGENTS.md`（曾发生 Run 2 自执行） | 新建最小 `AGENTS.md` |
+| 6 | `Zenvara` | `~/Documents/company/IdeaProjects/Zenvara/AGENTS.md` | 引用已删空的 `~/.codex/skills/codex-session-orchestration` 与过时 `gpt-5.6-sol` | 替换顶部主控段落为 T3/DSH 标准门禁 |
+| 7 | `xmcp` | `~/Documents/company/deepseekHarness/xmcp/AGENTS.md` | 引用已删空的 `~/.codex/skills/codex-session-orchestration` | 替换顶部主控段落为 T3/DSH 标准门禁 |
 
 ### B2 · P1 补齐主控门禁（10 个项目：有 `AGENTS.md` 但零主控条款）
 
-- `网球进化`（`/Users/yibo/Documents/company/deepseekHarness/网球进化/AGENTS.md`）
-- `项目整合宣传`（`/Users/yibo/.t3/projects/project/AGENTS.md` —— 曾发生 `4ecc5857` 全流程越界自执行）
-- `玄清`（`/Users/yibo/Documents/玄清/AGENTS.md`）
-- `雷达台灯项目`（`/Users/yibo/Documents/company/deepseekHarness/雷达台灯项目/AGENTS.md`）
-- `南京铁路项目`（`/Users/yibo/Documents/company/IdeaProjects/南京铁路项目/AGENTS.md`）
-- `Spacebit Sub2API`（`/Users/yibo/Documents/company/IdeaProjects/spacebit-sub2api/AGENTS.md`）
-- `MyCuppaMate`（`/Users/yibo/Documents/ChatGPT/MyCuppaMate/AGENTS.md`）
-- `矢向 BMS`（`/Users/yibo/Documents/失向bms/AGENTS.md`）
-- `nailCare`（`/Users/yibo/Documents/company/IdeaProjects/nailCare/AGENTS.md`）
-- `合肥恒力`（`/Users/yibo/Documents/ChatGPT/合肥恒力/AGENTS.md`）
+- `网球进化`（`~/Documents/company/deepseekHarness/网球进化/AGENTS.md`）
+- `项目整合宣传`（`~/.t3/projects/project/AGENTS.md` —— 曾发生 `4ecc5857` 全流程越界自执行）
+- `玄清`（`~/Documents/玄清/AGENTS.md`）
+- `雷达台灯项目`（`~/Documents/company/deepseekHarness/雷达台灯项目/AGENTS.md`）
+- `南京铁路项目`（`~/Documents/company/IdeaProjects/南京铁路项目/AGENTS.md`）
+- `Spacebit Sub2API`（`~/Documents/company/IdeaProjects/spacebit-sub2api/AGENTS.md`）
+- `MyCuppaMate`（`~/Documents/ChatGPT/MyCuppaMate/AGENTS.md`）
+- `矢向 BMS`（`~/Documents/失向bms/AGENTS.md`）
+- `nailCare`（`~/Documents/company/IdeaProjects/nailCare/AGENTS.md`）
+- `合肥恒力`（`~/Documents/ChatGPT/合肥恒力/AGENTS.md`）
 
 ### B3 · P2 升级反 `Plan → Execute` + 一步自动绑定条款（9 个项目：已有部分主控条款）
 
@@ -75,10 +75,10 @@
 ## 拍板项 D（推荐）：清理 `星图` 在 DSH 注册表的污染条目并初始化 T3 专属注册表
 
 - **当前问题**：
-  1. `/Users/yibo/.dsh/project-main-controls.json` 第 189–195 行 `星图` 的 `main_session_id` 被写入了 T3 ID `mcp:launch:6fd5aac336fa71c43a161b8513a3dd9e87caac09931dcbf862e73a6492625451`，存在误导 `大运作/scripts/sync_registry.py` 切回已关停 DSH 运行时的隐患；
+  1. `~/.dsh/project-main-controls.json` 第 189–195 行 `星图` 的 `main_session_id` 被写入了 T3 ID `mcp:launch:6fd5aac336fa71c43a161b8513a3dd9e87caac09931dcbf862e73a6492625451`，存在误导 `大运作/scripts/sync_registry.py` 切回已关停 DSH 运行时的隐患；
   2. 新设计的 T3 专属注册表 `~/.t3/project-main-controls.json` 尚未初始化全量 27 个现有 T3 主控映射。
 - **一键落地方案**（批准后执行）：
-  1. 备份 `~/.dsh/project-main-controls.json` → 执行 `register_main_control.rb --unbind --runtime dsh /Users/yibo/Projects/xingtu` 清空 DSH 侧的 T3 污染 ID；
+  1. 备份 `~/.dsh/project-main-controls.json` → 执行 `register_main_control.rb --unbind --runtime dsh ~/Projects/xingtu` 清空 DSH 侧的 T3 污染 ID；
   2. 基于 `大运作/config/projects.registry.json`（或实时 `t3_thread_list`），将现有全部 27 个 `⭐ <项目>｜主控` 一次性写入隔离的 `~/.t3/project-main-controls.json`（均带 `auto_create_execution_threads: true`）。
 - **回滚方式**：`cp ~/.dsh/project-main-controls.json.bak ~/.dsh/project-main-controls.json && rm -f ~/.t3/project-main-controls.json`
 

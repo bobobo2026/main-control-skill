@@ -784,6 +784,15 @@ class IndependentStarts(UnsentFixture, unittest.TestCase):
         self.record(" --verify",dict(projectId=NATIVE,call=self.peer),missing)
         self.sql("UPDATE thread_turns SET rollout_end_ordinal=? WHERE turn_id=?",(len(self.rows),TURN),history=True)
         self.rows.append(complete)
+        if getattr(self,"with_objective",False):
+            mid = str(UUID(int=650))
+            self.rows.extend(dict(type="event_msg",payload=v) for v in [
+                dict(type="task_started",turn_id=root),
+                dict(type="item_completed",thread_id=MAIN,turn_id=root,
+                     item=dict(type="UserMessage",id=mid,content=[dict(type="text",text="核对完整交付")])),
+                dict(type="task_complete",turn_id=root)])
+            self.save()
+            changes["objective"]=dict(turnId=root,userMessageId=mid,tasks=["original"])
         self.begin = len(self.rows)
         attr = dict(turn_id=self.parent,root_turn_id=root,parent_turn_id=root,initiating_agent_path=None,
                     turn_trigger="app_tool_send_message")
@@ -1100,6 +1109,15 @@ class RecoveredDelivery(UnsentFixture, unittest.TestCase):
         return dict(type="FunctionCallOutput",namespace="codex_app",kind="delegation",
                     name="send_message_to_thread",output=xml)
 
+    def test_cross_turn_objective_to_one_return(self):
+        self.with_objective=True
+        self.test_original_to_one_return()
+        stored,=self.ledger("SELECT route FROM assignments")
+        route=json.loads(stored[0])
+        self.assertEqual(route["requestId"],self.h["request_id"](dict(self.pre,main=MAIN)))
+        self.assertEqual(route["mainTurn"],NEXT)
+        self.assertEqual(self.ledger("SELECT request FROM objectives WHERE task='original'"),[(route["requestId"],)])
+
     def test_original_to_one_return(self):
         self.enroll()
         target = dict(self.order,lines=[self.target])
@@ -1186,11 +1204,12 @@ class RecoveredDelivery(UnsentFixture, unittest.TestCase):
         append(self.path,"event_msg",dict(type="task_started",turn_id=notify))
         append(self.path,"event_msg",dict(type="item_completed",thread_id=MAIN,turn_id=notify,
                                           item=self.delegated(self.tid,answer)))
-        append(self.path,"event_msg",dict(type="task_complete",turn_id=notify,last_agent_message="fixture"))
+        ref=self.h["handle"](dict(action="visibleRef",route=route,sourceTurn=business,event="summary"))["visibleRef"]
+        append(self.path,"event_msg",dict(type="task_complete",turn_id=notify,last_agent_message="fixture 〔"+ref+"〕"))
         result, = self.h["return_evidence"](self.project,route,business)
         self.assertTrue(result["received"] and result["mainFinal"])
         self.assertTrue(self.h["handle"](dict(action="reported",route=route,sourceTurn=business,
-                            confirmed=True,event="summary",key=key))["reported"])
+                            confirmed=True,event="summary",key=key,visibleTurn=notify,quote="fixture"))["reported"])
         self.assertEqual(self.untouched(),self.peer_snapshot)
         self.assertEqual(self.ledger("SELECT worker,turn FROM assignments"),[(self.tid,business)])
 

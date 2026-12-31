@@ -74,8 +74,15 @@ with tempfile.TemporaryDirectory() as tmp:
     def pending():
         return call("role",None,main,"--pending")["pendingReceipts"]
 
+    visible_ids=iter(range(9000,9100))
     def reported(row):
-        return call("handoff",dict(row,action="reported",confirmed=True))["reported"]
+        if row["event"] in ("decision","dependency"):
+            return call("handoff",dict(row,action="coordinated",confirmed=True))["coordinated"]
+        actual=uid(next(visible_ids))
+        append(main,"event_msg",type="task_complete",turn_id=actual,
+               last_agent_message="fixture answer 〔"+row["visibleRef"]+"〕")
+        return call("handoff",dict(row,action="reported",confirmed=True,
+                    visibleTurn=actual,quote="fixture answer"))["reported"]
 
     def append(thread,kind,**data):
         directory = base/"sessions/2026/01/01"
@@ -168,7 +175,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "finalExcerpt" not in lookup("first",gap=True)
 
     # Busy before main release. A new commission can reuse the same human-facing task ID.
-    again = plan("first",mainTurn=next_turn)
+    item(main,next_turn,type="UserMessage",id=uid(999),content=[dict(type="text",text="second commission")])
+    again = plan("first",mainTurn=next_turn,objective=dict(turnId=next_turn,userMessageId=uid(999),tasks=["first"]))
     route2 = again["route"]
     assert route2["requestId"] != route["requestId"]
     start(next_turn,next_turn)
@@ -236,7 +244,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert collected["state"]=="presenting" and collected["targetTurn"]==uid(103)
     finish_controller(103,"09:02:00")
     assert not notify(closing,uid(104),**deposited)["reserved"]
-    assert pending()==[collected] and reported(collected) and not pending()
+    assert pending()[0]['key']==collected['key'] and reported(collected) and not pending()
     # No delivery event: stay passive after the worker ends. Later real controller
     # usage can recover the result; a fabricated delivery or stale closure cannot.
     abandoned, deferred = deposit(105)
@@ -283,13 +291,19 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # A continuation and a different assignment with the same number must not collide.
     continuation = plan("first",mainTurn=uid(20),continueFrom=route)
-    assert continuation["route"]["requestId"] == route["requestId"]
+    assert not continuation["ready"]  # the same number has a later owner
     forged = dict(route,requestId=route2["requestId"])
     assert not plan("first",mainTurn=uid(22),continueFrom=forged)["ready"]
+    current_order=plan("follow",mainTurn=uid(19))
+    original=current_order["route"]
+    assert record(original,uid(19))["recorded"]
+    append(worker,"event_msg",type="task_complete",turn_id=uid(19),last_agent_message="first step")
+    follow=plan("follow",mainTurn=uid(20),continueFrom=original)
+    assert follow["route"]["requestId"]==original["requestId"]
     start(uid(21),uid(20))
-    delegate(continuation,uid(21))
-    assert record(continuation["route"],uid(21))["recorded"]
-    assert not notify(continuation["route"],uid(21))["reserved"]
+    delegate(follow,uid(21))
+    assert record(follow["route"],uid(21))["recorded"]
+    assert "route" not in continuation and not notify(route,turn)["reserved"]
 
     # Lost response after transport: never send twice, retain enough evidence for the next controller turn.
     known = dict(line,canSend=True,hostAllowed=True)
@@ -575,6 +589,7 @@ with tempfile.TemporaryDirectory() as tmp:
     authorized = plan("browser-access",**permission)
     assert authorized["ready"] and authorized["route"]["access"]["browserSource"] == source
     assert "AI 专窗" in authorized["prompt"] and record(authorized["route"],uid(124))["recorded"]
+    append(worker,"event_msg",type="task_complete",turn_id=uid(124),last_agent_message="step")
     retry = dict(permission,mainTurn=uid(125),continueFrom=authorized["route"])
     del retry["browserSource"]
     second = plan("browser-access",**retry)
@@ -673,6 +688,7 @@ with tempfile.TemporaryDirectory() as tmp:
     prefs.write_text(prefs.read_text()+"changed")
     assert not decision()["allowed"]
     prefs.write_bytes(protected[0])
+    append(worker,"event_msg",type="task_complete",turn_id=uid(506),last_agent_message="step")
     signed_user(main,507,508,"继续原单")
     swapped = fallback("fallback",mainTurn=uid(507),continueFrom=route,
         lines=[dict(allowed_line,tools=dict(local_browser="allowed",iab="denied")),

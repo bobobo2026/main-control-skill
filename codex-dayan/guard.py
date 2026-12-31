@@ -23,6 +23,9 @@ def coordination(command):
         if not command.startswith(prefix):
             continue
         tail = command[len(prefix):]
+        if (tail.startswith("role.py --section ")
+                and tail.removeprefix("role.py --section ") in runpy.run_path(str(HERE/"role.py"))["SECTIONS"]):
+            return True
         if tail in ("role.py", "role.py --list", "role.py --native-project", "role.py --pending", "role.py --bind", "role.py --unbind",
                     "role.py --section adapter", "role.py --section rules"):
             return True
@@ -38,7 +41,7 @@ def coordination(command):
                 "handoff.py <<'JSON'", "dispatch.py --start-local <<'JSON'")):
             data = json.loads(lines[1])
             return isinstance(data, dict) and (not lines[0].startswith("handoff.py")
-                    or data.get("action") in ("record", "lookup", "reported", "scheduleStatus", "claimTrigger", "speedPreference"))
+                    or data.get("action") in ("record", "lookup", "reported", "visibleRef", "coordinated", "scheduleStatus", "claimTrigger", "speedPreference"))
     return False
 
 

@@ -159,6 +159,38 @@ def save_review(project, data, excluded, *, defer=False):
     return True
 
 
+def waiting_approval(line):
+    return any("waitingOnApproval" in (part.get("activeFlags") or [])
+               or "waitingOnApproval" in (part.get("type"),part.get("status"))
+               for part in (line.get("status") or {},line.get("lastTurn") or {}))
+
+
+def inspect_order(data):
+    """Status is an observation on the signed turn. It is never a dispatch plan."""
+    query={k:data[k] for k in ("projectId","taskId","source","requestId") if k in data}
+    if data.get("originalMainTurn"):
+        query["mainTurn"]=data["originalMainTurn"]
+    result=HANDOFF["lookup"](query)
+    answer=dict(ready=False,lookup=result,recovery="keep_owner",reason="仅查询原委托，不创建、不重派")
+    if result.get("found") and not result.get("reported"):
+        for line in data.get("lines",[]):
+            last=line.get("lastTurn") or {}
+            if line.get("threadId")!=result["threadId"]:
+                continue
+            active=(line.get("status") or {}).get("type")=="active" or last.get("status")=="inProgress"
+            approval=waiting_approval(line)
+            if approval or active:
+                answer.update(activeThread=result["threadId"],recovery=recovery(
+                    [dict(code="waiting_approval" if approval else "in_use")],active=True))
+            if approval:
+                if last.get("id")==result["sourceTurn"]:
+                    result.update(stage="approval",hold="approval")
+                    answer.update(reason="原单等待宿主审批，核实本人所需操作，不重派")
+                    break
+                answer.update(reason="原执行线有待审批请求，轮次未对应，核实原单，不重派")
+    return answer
+
+
 def preflight(data):
     role = runpy.run_path(str(Path(__file__).with_name("role.py")))
     main = os.environ.get("CODEX_THREAD_ID")
@@ -170,13 +202,13 @@ def preflight(data):
     if (main != project["main"] or data["projectId"] != project["project_id"]
             or Path(project["root"]).resolve() != role["project_root"](Path.cwd())):
         raise ValueError("project mismatch")
+    flow=HANDOFF["FLOW"]
+    if flow["inspect_only"](HANDOFF,project,data):
+        return inspect_order(data)
     if "resumeUnsent" in data:
         data = HANDOFF["UNSENT"]["restore"](HANDOFF,project,data)
         for line in data["lines"]:
-            if (line.get("threadId") in project["threads"] and
-                    any("waitingOnApproval" in (part.get("activeFlags") or [])
-                        or part.get("status") == "waitingOnApproval" or part.get("type") == "waitingOnApproval"
-                        for part in (line.get("status") or {},line.get("lastTurn") or {}))):
+            if line.get("threadId") in project["threads"] and waiting_approval(line):
                 return dict(ready=False,activeThread=line["threadId"],reason="候选正在等待宿主审批，核对原请求，不打断、不重发",
                             recovery=recovery([],active=True))
     for field in ("projectId", "taskId", "mainTurn", "goal", "evidence", "scope"):
@@ -204,6 +236,40 @@ def preflight(data):
     timing = TRIGGERS["intent"](data, main, HANDOFF["time_source"])
     retry = False
     with HANDOFF["ledger"](project) as db:
+        for line in data["lines"]:
+            if line.get("threadId") not in project["threads"] or line.get("threadId")==main:
+                continue
+            state,last=line.get("status") or {},line.get("lastTurn") or {}
+            approval=waiting_approval(line)
+            # The signed worker AND turn identify the owner, irrespective of
+            # optional UI annotations. A true new commission may use another
+            # line, but must pass guard and the transaction-time checks below.
+            signed=last.get("id") and db.execute(
+                "SELECT parent,route FROM assignments WHERE task=? AND worker=? AND turn=?",
+                (data["taskId"],line["threadId"],last["id"])).fetchall()
+            if signed and len(signed)==1 and not approval and signed[0][0]!=data["mainTurn"]:
+                continue
+            if not signed and line.get("activeTaskId")!=data["taskId"]:
+                continue
+            if not db.execute("SELECT 1 FROM attempts WHERE task=?",(data["taskId"],)).fetchone():
+                db.execute("DELETE FROM candidate_reviews WHERE task=?",(data["taskId"],))
+            if approval and signed and len(signed)==1:
+                flow["pin_approval"](HANDOFF,db,data["taskId"],signed[0])
+            elif approval and not signed:
+                # Preserve a current approval, never manufacture another
+                # execution intent while observing a different parent.
+                if (db.execute("SELECT 1 FROM attempts WHERE task=? AND parent=?",
+                               (data["taskId"],data["mainTurn"])).fetchone() or not db.execute(
+                        "SELECT 1 FROM assignments WHERE task=?",(data["taskId"],)).fetchone()):
+                    flow["pin"](HANDOFF,db,project,data,"approval")
+            block=unavailable(line,ACCESS["observe"](HANDOFF["session_file"],line["threadId"]),
+                              "waiting_approval" if approval else "in_use","原单已有执行线")
+            return dict(ready=False,activeThread=line["threadId"],status=state,observed=block["observed"],
+                        reason="核对原单审批或执行进度，不重派",recovery=recovery([block],active=True))
+        try:
+            flow["guard"](HANDOFF,db,project,data)
+        except HANDOFF["ERRORS"] as exc:
+            return dict(ready=False,reason=str(exc),recovery="keep_owner")
         previous = HANDOFF["prior_efforts"](db, data["taskId"])
         pending = HANDOFF["pending_attempt"](db, data["taskId"], data["mainTurn"])
         new = data.get("create") or {}
@@ -292,15 +358,10 @@ def preflight(data):
         status = line.get("status") or {}
         flags = status.get("activeFlags") or []
         latest = line.get("lastTurn") or {}
-        approval = "waitingOnApproval" in flags or "waitingOnApproval" in (latest.get("activeFlags") or [])
+        approval = ("waitingOnApproval" in flags or "waitingOnApproval" in (latest.get("activeFlags") or [])
+                    or status.get("type")=="waitingOnApproval" or latest.get("status")=="waitingOnApproval")
         busy = (status.get("type") == "active" or flags or approval or line.get("activeTaskId") or latest.get("activeFlags")
                 or latest.get("status") in ("inProgress","active","waitingOnApproval"))
-        if line.get("activeTaskId") == data["taskId"]:
-            current = unavailable(line, observed, "waiting_approval" if approval else "in_use",
-                                  "原单等待宿主审批" if approval else "原单执行中")
-            return dict(ready=False, reason="原单仍在执行或等待审批，禁止重复派发",
-                        recovery=recovery([current], project_missing=project_missing, active=True),
-                        activeThread=tid, status=line["status"], observed=observed)
         if fresh and tid != fresh[0]:
             excluded.append(unavailable(line, observed, "not_created_here", "须先向本单新登记专线派单"))
             continue
@@ -464,6 +525,9 @@ def preflight(data):
             why += "。创建目标未核实，已停止新建"
             if native_error:
                 why += "：" + native_error
+        if not pending and not recovered:
+            with HANDOFF["ledger"](project) as db:
+                flow["pin"](HANDOFF,db,project,data,"unstarted")
         return dict(ready=False, reason=why, recovery=advice, excluded=excluded,
                     notice="当前项未派发。保留原任务，继续其余已获准且无依赖的工作。"
                            "沿用本单用户明确指定的执行方式，不重复索权，不因内部选线暂停整批。")
@@ -480,6 +544,11 @@ def preflight(data):
         route["speed"] = "standard"
     route["access"] = dict(spec, ledgerVerified=selected.get("canWriteReceipts") is True)
     route["requestId"] = HANDOFF["request_id"](route)
+    with HANDOFF["read_ledger"](project) as db:
+        prior_id=db.execute("SELECT request FROM intentions WHERE task=? AND parent=?",
+                            (data["taskId"],data["mainTurn"])).fetchone()
+    if prior_id:
+        route["requestId"]=prior_id[0]
     if "resumeUnsent" in data:
         if mode != "explicit" or not standard:
             return dict(ready=False,reason="原单接续需原单签收、标准速度和可核回传")
@@ -515,6 +584,9 @@ def preflight(data):
         return dict(ready=False, reason="通道指令冲突，核对用户原文，禁止覆盖禁发")
     body += ("\n权限 已委托范围内的常规操作自主完成，静默核本轮实际读写与工具许可，不重复请示。优先已获权的只读 API、搜索或 CLI。"
              "不调用非必需的受限工具，不为签收或回执提权。受阻时报告具体缺口，禁止绕过审批。")
+    if data.get("objective"):
+        route["objectiveId"]=flow["objective"](HANDOFF,project,data)[0]
+        body += "\n本单按原目标分项验真交付并独立回执。内部协调走 dependency，重大变化或本人必办立即 blocker，主控验齐合报。"
     body += "\n收尾 " + TRIGGERS["NO_WAIT"]
     if timing:
         body += " 仅按本人定时委托查重，按 execution_guide 核 scheduleCheck，未核实不承诺。"

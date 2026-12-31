@@ -35,7 +35,7 @@ python3 t3-watchdog/test_watchdog.py
 
 # 4. 立即导出/刷新零服务实时可视化作战看板（守护进程亦会在 WAL 变更时自动秒级热更）
 ./t3-watchdog/manage_launchd.sh dashboard
-# 浏览器直接打开 file:///Users/yibo/.t3-watchdog/dashboard.html 即可每 2 秒无服务热刷新
+# 浏览器直接打开 file:///path/to/user-home/.t3-watchdog/dashboard.html 即可每 2 秒无服务热刷新
 
 # 5. 验证与 T3「🏛️ 全局异常与回执收发秘书」的验签 Webhook 连通性
 python3 t3-watchdog/t3_watchdog.py --ping-hub

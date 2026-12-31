@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
     first = run("m")
     assert first == run("m") and first["desired_title"] == f"🧭 名 A｜大衍{version}"
     # Validate the actual instructions returned to a registered controller.
-    adapter = first["adapter"]
+    assert "按场景读取" in first["adapter"] and "派单受阻" in first["rules"]
+    adapter = subprocess.check_output(["python3",str(folder/"role.py"),"--section","adapter"],
+        cwd=tmp,env=dict(env,CODEX_THREAD_ID="m"),text=True).rstrip()+"\n"
     assert adapter == (repo/"codex-dayan/SKILL.md").read_text()
     policy, faq = adapter.split("## 派发与交付 FAQ")
     # A read-only release owner is a routing decision, not another consent menu.
@@ -68,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "仅无合规路径时一次性说明实际缺口、未派发范围" in faq
     assert "无合适容器时主控全权自主新建" not in first["rules"]
     assert "当前宿主新建授权条件" in first["rules"]
-    assert first["rules"] == rules.read_text() and run("e")["role"] == "execution"
+    assert first["rules"] in rules.read_text() and run("e")["role"] == "execution"
     assert run("unknown")["role"] == "unconfigured"
     guide = run("e")
     assert "execution_guide" in agents.read_text()

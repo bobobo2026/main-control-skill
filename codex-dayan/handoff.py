@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from datetime import datetime
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+FLOW = runpy.run_path(str(Path(__file__).with_name("continuity.py")))
 UNSENT = runpy.run_path(str(Path(__file__).with_name("unsent.py")))
 SPEED = runpy.run_path(str(Path(__file__).with_name("speed.py")))
 TRIGGERS = runpy.run_path(str(Path(__file__).with_name("triggers.py")))
@@ -134,6 +136,7 @@ def ledger(project):
         with db:
             db.execute("BEGIN IMMEDIATE")
             SPEED["schema"](db)
+            FLOW["schema"](db)
             db.execute("""CREATE TABLE IF NOT EXISTS unsent_resumes(
                 task TEXT PRIMARY KEY, original TEXT UNIQUE, parent TEXT, seal TEXT,
                 ticket TEXT UNIQUE, replacement TEXT UNIQUE)""")
@@ -674,6 +677,9 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None, *,
             raise ValueError("该专线已有未决派单，先核原单")
         if prior and not completed(project,worker,prior):
             raise ValueError("最近执行轮已变化，重新核对")
+        FLOW["guard"](globals(),db,project,data)
+        FLOW["bind"](globals(),db,project,data,route=route)
+        FLOW["seal"](globals(),db,project,data,key)
         SPEED["bind"](globals(),db,project,data,key,worker)
         if kind == "create":
             reserve_creation(db,project,data,call,identity,key,retry_review)
@@ -713,7 +719,7 @@ def claim_call(project, call, parent):
     with ledger(project) as db:
         row = db.execute("""SELECT kind,worker,prior,mid,standing,parent FROM attempts
                           WHERE call_hash=? AND state='planned'""", (key,)).fetchone()
-        if not row or parent != row[5]:
+        if not row or parent != row[5] or not FLOW["may_claim"](globals(),db,project,key,parent):
             return False
         if row[0] == "create" and db.execute("SELECT 1 FROM unsent_resumes WHERE original=?", (key,)).fetchone():
             return False
@@ -724,6 +730,7 @@ def claim_call(project, call, parent):
         kind, worker, prior, mid, standing, _ = row
         if kind == "business":
             task, = db.execute("SELECT task FROM attempts WHERE call_hash=?", (key,)).fetchone()
+            FLOW["verify_refusal"](globals(),db,task,parent)
             recovered_line(db,project,task,parent,worker=worker)
         resume = db.execute("SELECT ticket FROM unsent_resumes WHERE replacement=?", (key,)).fetchone()
         if resume and not UNSENT["recheck"](globals(),db,project,resume[0],parent,worker,key):
@@ -1320,13 +1327,8 @@ def verify_legacy(route, data):
     return dict(actual, evidence="legacy_native")
 
 
-def supersede(db, scope):
-    db.execute("""UPDATE notifications SET state='superseded',brief=''
-        WHERE request=? AND event!='summary' AND correction=0 AND state!='reported'""", (scope,))
-
-
 def reported(db, task, event, token, correction):
-    if not correction and db.execute("SELECT 1 FROM reports WHERE task=? AND event='summary'", (task,)).fetchone():
+    if event!="blocker" and not correction and db.execute("SELECT 1 FROM reports WHERE task=? AND event='summary'", (task,)).fetchone():
         return True
     return bool(db.execute("SELECT 1 FROM reports WHERE task=? AND event=? AND token=?",
                            (task, event, sha(token))).fetchone())
@@ -1415,19 +1417,36 @@ def final_excerpt(route, turn, *, require_heading=False):
     return None
 
 
+def delegation_matches(output, source, prompt):
+    """Match the entire typed envelope. Do not unescape prompts or normalize Markdown."""
+    if not isinstance(output,str):
+        return False
+    xml=re.fullmatch(r"<codex_delegation>\s*<source_thread_id>"+re.escape(source)
+                     +r"</source_thread_id>\s*<input>(.*)</input>\s*</codex_delegation>",output,re.S)
+    if not xml:
+        return False
+    body=xml[1]
+    if body==prompt:
+        return True
+    # Only host XML escaping, exactly once. Never treat a marker or link as the message.
+    escaped=html.escape(prompt,quote=True)
+    return (body==html.escape(prompt,quote=False)
+            or body.replace("&apos;","&#x27;").replace("&#39;","&#x27;")==escaped)
+
+
 def return_evidence(project, route, turn):
     """Derive this assignment's transport evidence, never a permanent permission."""
     with read_ledger(project) as db:
-        if db is None:
+        if not FLOW["has"](db,"notifications"):
             return []
         rows = db.execute("""SELECT event,state,receipt_key,target_turn FROM notifications
                 WHERE route=? AND turn=? ORDER BY rowid DESC LIMIT 8""", (canonical(route), turn)).fetchall()
     results = []
     for event, state, key, dest in rows:
         item = dict(event=event,state=state,targetTurn=dest,submitted=False,received=False,
-                    mainFinal=False,reported=state=="reported")
+                    mainFinal=False,coordinated=state=="coordinated",reported=state=="reported")
         results.append(item)
-        if not dest or state not in ("submitted","reported"):
+        if not dest or state not in ("submitted","reported","coordinated") or not uuid(dest):
             continue
         try:
             source, main = route["source"], project["main"]
@@ -1440,7 +1459,8 @@ def return_evidence(project, route, turn):
                         or ev.get("turn_id") != turn or call.get("type") != "McpToolCall"
                         or call.get("server") != "codex_app" or call.get("tool") != "send_message_to_thread"
                         or call.get("status") != "completed" or result.get("isError") is not False
-                        or args.get("threadId") != main or args.get("hostId")
+                        or args.get("threadId") != main or args.get("hostId") not in (None,"local")
+                        or call.get("environmentId") not in (None,"local")
                         or "[大衍回执 " + key + "]" not in args.get("prompt","")):
                     continue
                 ack = json.loads(result["content"][0]["text"])
@@ -1449,8 +1469,7 @@ def return_evidence(project, route, turn):
             if len(matches) != 1:
                 continue
             item["submitted"] = True
-            xml = ("<codex_delegation>\n  <source_thread_id>" + source
-                   + "</source_thread_id>\n  <input>" + matches[0] + "</input>\n</codex_delegation>")
+            terminal=[]
             for ev in host_events(main, dest.encode()):
                 if ev.get("turn_id") != dest:
                     continue
@@ -1458,73 +1477,20 @@ def return_evidence(project, route, turn):
                 if (ev.get("type") == "item_completed" and ev.get("thread_id") == main
                         and msg.get("type") == "FunctionCallOutput" and msg.get("kind") == "delegation"
                         and msg.get("namespace") == "codex_app" and msg.get("name") == "send_message_to_thread"
-                        and msg.get("output") == xml):
+                        and delegation_matches(msg.get("output"),source,matches[0])):
                     item["received"] = True
-                if ev.get("type") == "task_complete" and item["received"] and ev.get("last_agent_message"):
-                    item["mainFinal"] = True
+                if ev.get("type") in ("task_complete","turn_aborted"):
+                    answer=ev.get("last_agent_message")
+                    terminal.append(item["received"] and ev["type"]=="task_complete"
+                                    and isinstance(answer,str) and bool(answer.strip()))
+            item["mainFinal"]=terminal==[True]
         except ERRORS:
             item["incomplete"] = True
     return results
 
 
 def lookup(data):
-    project = project_for(data["projectId"])
-    task, parent, source = data.get("taskId"), data.get("mainTurn"), data.get("source")
-    result = dict(found=False, maxReads=2, nextRead=None)
-    located = expected = None
-    with ledger(project) as db:
-        rows = db.execute("""SELECT route,turn,recorded,prompt_hash FROM assignments
-            WHERE (? IS NULL OR task=?) AND (? IS NULL OR parent=?) AND (? IS NULL OR worker=?)
-            ORDER BY rowid DESC""", (task,task,parent,parent,source,source))
-        remaining = 2
-        for raw, turn, recorded, prompt_hash in rows:
-            route = json.loads(raw)
-            if not task and reported(db,request_id(route),"summary","final",False):
-                continue
-            if not turn:
-                if not remaining:
-                    continue
-                remaining -= 1
-                validate(route)
-                turn = worker_turn(route, prompt_hash)
-                if not turn and not task:
-                    continue
-            if turn:
-                located = (route, turn, "receipt" if recorded else "native")
-            else:
-                expected = route
-                parent, source = route["mainTurn"], route["source"]
-            break
-    if not located and task:
-        try:
-            link = recover(project, task, parent, source)
-        except (OSError, ValueError):
-            return dict(result, reason="原生证据不完整或有多个匹配，请核对原主控轮与专线")
-        if link and (not expected or link[0] == expected):
-            located = (*link[:2], "native_history")
-    if not located:
-        return result
-    route, turn, evidence = located
-    validate(route)
-    result.update(found=True, route=route, sourceTurn=turn, recorded=evidence=="receipt",
-                  evidence=evidence, locateOnly=route["channel"]=="record" or evidence=="native_history")
-    if data.get("returnEvidence") is True and task and not result["locateOnly"]:
-        result["returnEvidence"] = return_evidence(project, route, turn)
-    if data.get("gap") is True:
-        try:
-            with ledger(project) as db:
-                shared = db.execute("""SELECT 1 FROM assignments WHERE worker=? AND turn=?
-                    AND route!=? LIMIT 1""",(route["source"],turn,canonical(route))).fetchone()
-            excerpt = final_excerpt(route, turn, require_heading=bool(shared))
-        except (OSError, ValueError):
-            excerpt = None
-        if excerpt:
-            return dict(result, finalExcerpt=excerpt)
-        reads, cursor = data.get("reads",0), data.get("itemCursor")
-        if reads == 0 or (reads == 1 and cursor):
-            result["nextRead"] = dict(threadId=route["source"], turnLimit=1, itemLimit=12,
-                                      **({"itemCursor":cursor} if reads else {}))
-    return result
+    return FLOW["lookup"](globals(),data)
 
 
 def browser_check(data):
@@ -1616,6 +1582,14 @@ def handle(data):
         return verify_turn(route, data["sourceTurn"])
     if action == "proof":
         return dict(verified=True, evidence=proof(route, data["sourceTurn"]))
+    if action=="visibleRef":
+        project=validate(route)
+        with read_ledger(project) as db:
+            if db is None or not db.execute("SELECT 1 FROM assignments WHERE route=? AND turn=?",
+                                           (canonical(route),data["sourceTurn"])).fetchone():
+                raise ValueError("原单缺签收")
+            token=sha("final" if data["event"]=="summary" else data["eventId"])
+            return dict(visibleRef=FLOW["reference"](globals(),db,request_id(route),data["event"],token))
     with ledger(validate(route)) as db:
         key = canonical(route)
         row = db.execute("SELECT turn,prompt_hash FROM assignments WHERE route=?", (key,)).fetchone()
@@ -1646,6 +1620,12 @@ def handle(data):
             if observed["turn"] and not ACCESS["fits_current_turn"](route, observed):
                 result["notice"] = "已签收，但执行轮权限不匹配。核实原单和影响，不提权、不重复投递。"
             return result
+        if (action=="coordinated" and data["event"] in ("dependency","decision")
+                and data.get("confirmed") is True and row[0] and row[0]==data["sourceTurn"]):
+            changed=db.execute("""UPDATE notifications SET state='coordinated',brief=''
+                WHERE route=? AND turn=? AND receipt_key=? AND event=? AND state!='reported'""",
+                (key,row[0],data["key"],data["event"]))
+            return dict(coordinated=bool(changed.rowcount))
         if action == "reported" and data["confirmed"] is True and row[0] == data["sourceTurn"] and row[0]:
             event = data["event"]
             scope = request_id(route)
@@ -1655,13 +1635,7 @@ def handle(data):
                     (scope,event,data["key"],key,row[0])).fetchone()
             else:
                 token = sha("final" if event == "summary" else data["eventId"])
-            if event in ("summary", "blocker", "decision", "dependency"):
-                db.execute("INSERT OR IGNORE INTO reports VALUES(?,?,?)", (scope, event, token))
-                db.execute("""UPDATE notifications SET state='reported',brief=''
-                    WHERE request=? AND event=? AND token=?""",(scope,event,token))
-                if event == "summary":
-                    supersede(db, scope)
-                return dict(reported=True)
+            return FLOW["confirm"](globals(),db,validate(route),data,token)
         raise ValueError("invalid action")
 
 

@@ -175,7 +175,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "call" not in plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
     assert run("handoff.py", data=dict(action="record",route=high["route"],
            receipt=dict(threadId=LINE,turnId=TURN),isError=False))["recorded"]
-    retry = plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
+    assert "call" not in plan(taskId="retry",mainTurn=MSG,taskProfile=dict(simple,failures=1))
+    original_log=home/"sessions/2026/01/01"/("rollout-test-"+LINE+".jsonl")
+    original_log.parent.mkdir(parents=True,exist_ok=True)
+    original_log.write_text("".join(json.dumps(row)+"\n" for row in [
+        dict(type="session_meta",payload=dict(id=LINE)),
+        dict(type="event_msg",payload=dict(type="task_complete",turn_id=TURN,last_agent_message="step"))]))
+    retry = plan(taskId="retry",mainTurn=MSG,continueFrom=high["route"],taskProfile=dict(simple,failures=1))
     assert retry["selection"]["thinking"] == "xhigh"
     assert blocked(APP+"send_message_to_thread", high["call"]["arguments"])
     assert "call" not in plan(taskId="retry",mainTurn=NEW,lines=[dict(line,availableThinking=["high"])])

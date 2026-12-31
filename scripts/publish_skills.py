@@ -37,6 +37,7 @@ codex-dayan/receipt.py
 codex-dayan/role.py
 codex-dayan/speed.py
 codex-dayan/triggers.py
+codex-dayan/continuity.py
 codex-dayan/unsent.py
 dayan-release.json
 docs/assets/dayan.svg
@@ -64,6 +65,7 @@ scripts/test_nullable_main.py
 scripts/test_codex.py
 scripts/test_controller.py
 scripts/test_speed.py
+scripts/test_continuity.py
 scripts/test_unsent.py
 scripts/test_grant.py
 scripts/test_handoff.py
@@ -132,6 +134,12 @@ def authority(root, folder):
             and policy.get("uid") == os.getuid() and policy.get("home") == str(Path.home())
             and policy.get("evidence"),
             "Publication revoked or outside authorized scope")
+    # A one-release public-tree review is local to this maintainer checkout.
+    # It can only narrow an existing grant. Include it in the pre-push recheck.
+    review = folder / "home-redactions.json"
+    require("redactions" not in policy, "Unexpected embedded review")
+    if review.exists() or review.is_symlink():
+        policy["redactions"] = private(review)
     return policy
 
 
@@ -200,11 +208,50 @@ def clean_source(root):
     return git(root, "rev-parse", "HEAD")
 
 
+def inherited_docs(public, policy, version):
+    """Edit only pinned, tracked public blobs, never files from the private checkout."""
+    review = policy.get("redactions")
+    if review is None:
+        return set()
+    require(isinstance(review, dict) and review.get("version") == version
+            and isinstance(review.get("files"), dict) and review["files"],
+            "Missing public document review")
+    # An acknowledged push, including recovery from a lost reply, is idempotent.
+    if git(public, "rev-parse", "HEAD^{tree}") == review.get("tree"):
+        return set()
+    require(git(public, "rev-parse", "HEAD") == review.get("base"), "Public review base changed")
+    prefix = (policy["home"].rstrip("/") + "/").encode()
+    require(len(prefix) > 2, "Invalid home prefix")
+    changes = {}
+    for name, rule in review["files"].items():
+        require(isinstance(rule, dict) and name not in FILES
+                and re.fullmatch(r"(?:[\w-]+/)+[\w.-]+\.md", name), "Invalid public document scope")
+        dst = public / name
+        require(dst.resolve() == dst and dst.is_file() and dst.stat().st_nlink == 1,
+                "Expected regular public document")
+        entry = git(public, "ls-tree", "HEAD", "--", name)
+        require(rule.get("mode") in ("100644", "100755")
+                and entry == f"{rule['mode']} blob {rule.get('blob')}\t{name}"
+                and git(public, "hash-object", "--no-filters", "--", name) == rule["blob"],
+                "Public document drift: " + name)
+        data = dst.read_bytes()
+        require(type(rule.get("count")) is int and data.count(prefix) == rule["count"] > 0,
+                "Home prefix count changed: " + name)
+        output = data.replace(b"file://" + prefix, b"file:///path/to/user-home/").replace(prefix, b"~/")
+        require(digest(output) == rule.get("result"), "Unreviewed public document result: " + name)
+        changes[name] = output
+    for name, output in changes.items():
+        (public / name).write_bytes(output)
+    return set(changes)
+
+
 def export(root, public, policy, version):
     # Read committed blobs, never the user's runtime, untracked files or working copies.
     managed = ("scripts/", "dsh/", "dsh-anywhere/", "t3-code/", "codex-dayan/", "claude-code/")
     paths = git(root, "ls-tree", "-r", "--name-only", "HEAD", "--", *managed).splitlines()
     require(set(paths) <= FILES, "Unreviewed file in Skills or release tooling")
+    require(not git(public, "status", "--porcelain", "--untracked-files=all"), "Dirty public checkout")
+    inherited = inherited_docs(public, policy, version)
     for name in sorted(FILES - {MANIFEST}):
         mode = git(root, "ls-tree", "HEAD", "--", name).split(" ")[0]
         require(mode in ("100644", "100755"), "Expected tracked regular file: " + name)
@@ -217,10 +264,19 @@ def export(root, public, policy, version):
         dst.chmod(int(mode, 8) & 0o777)
     manifest = snapshot(version, root=public)
     (public / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
-    git(public, "add", "--", *sorted(FILES))
+    allowed = FILES | inherited
+    git(public, "add", "--", *sorted(allowed))
     git(public, "diff", "--cached", "--check")
-    require(set(git(public, "diff", "--cached", "--name-only").splitlines()) <= FILES,
-            "Unexpected staged files")
+    changed = set(git(public, "diff", "--cached", "--name-only").splitlines())
+    require(inherited <= changed <= allowed, "Unexpected staged files")
+    # Scan the entire staged tree, including unchanged inherited files. Keep the
+    # existing strict per-line checks on every managed file.
+    found = subprocess.run(["git", "grep", "--cached", "-F", "-q", "-e", policy["home"], "--"],
+                           cwd=public, env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")})
+    require(found.returncode == 1, "Local home in public tree or incomplete scan")
+    if "redactions" in policy:
+        require(git(public, "write-tree") == policy["redactions"].get("tree"),
+                "Public tree differs from review")
     return manifest
 
 

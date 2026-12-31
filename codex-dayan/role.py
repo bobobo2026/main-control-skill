@@ -31,6 +31,38 @@ def project_root(path):
     return path
 
 
+SECTIONS = {
+    "identity": ("identity","faq"),
+    "dispatch": ("model","consent","wake","order","lookup"),
+    "consent": ("consent","model"),
+    "create": ("wake","new"),
+    "recovery": ("wake","retry","new","lookup"),
+    "receipt": ("lookup","receipt"),
+    "timing": ("timing",),
+    "host": (),
+}
+
+
+def split_rules(adapter,rules):
+    blocks={}
+    for key in {"daily"}.union(*SECTIONS.values()):
+        start,end=f"<!-- section {key} -->",f"<!-- end {key} -->"
+        if adapter.count(start)!=1 or adapter.count(end)!=1:
+            raise ValueError("missing or duplicate section "+key)
+        value,marker,_=adapter.partition(start)[2].partition(end)
+        if not marker or not value.strip() or "<!-- section " in value:
+            raise ValueError("incomplete section "+key)
+        blocks[key]=value.strip()
+    if rules.count("<!-- daily -->")!=1 or rules.count("<!-- /daily -->")!=1:
+        raise ValueError("missing daily rules")
+    core,end,_=rules.partition("<!-- daily -->")[2].partition("<!-- /daily -->")
+    if not end or not core.strip():
+        raise ValueError("incomplete daily rules")
+    parts={key:"\n\n".join(blocks[b] for b in names) for key,names in SECTIONS.items()}
+    parts.update(adapter=adapter,rules=rules,host=rules)
+    return blocks["daily"],core.strip(),parts
+
+
 def load_rules(project):
     adapter = (HERE / "SKILL.md").read_text()
     rules = (HERE.parent / "dsh-main-control/SKILL.md").read_text()
@@ -38,7 +70,7 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "speed.py", "triggers.py", "unsent.py", "handoff.py", "receipt.py", "app_server.py"):
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "unsent.py", "handoff.py", "receipt.py", "app_server.py"):
         if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
             raise ValueError("inconsistent " + filename)
     version = hashes["version"]
@@ -55,7 +87,8 @@ def load_rules(project):
     old = re.sub(rf"^([🧭🧠⭐])\s*{badge}\s*", r"\1 ", old)
     match = re.fullmatch(r"(?:🧠|🧭|⭐(?:\s*👑)?)\s*(.+?)\s*[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)", old.strip())
     name = match[1] if match else project["project"]
-    return dict(adapter=adapter, rules=rules,
+    daily,core,sections=split_rules(adapter,rules)
+    return dict(adapter=daily,rules=core,_sections=sections,
                 release_version=version, desired_title=title.replace("<项目名>", name))
 
 
@@ -67,7 +100,7 @@ def main():
     group.add_argument("--confirm-title")
     group.add_argument("--pending",action="store_true")
     group.add_argument("--close",metavar="CURRENT_TURN")
-    group.add_argument("--section", choices=("rules", "adapter"))
+    group.add_argument("--section", choices=("rules","adapter",*SECTIONS))
     group.add_argument("--enroll", action="store_true")
     args = parser.parse_args()
     tid = os.getenv("CODEX_THREAD_ID")
@@ -147,9 +180,11 @@ def main():
             json.dump(rows, f, ensure_ascii=False, indent=2)
         os.replace(f.name, REGISTRY)
     role = "main_control" if p["main"] == tid else "execution" if tid in p["threads"] else "unconfigured"
+    if args.list and role!="main_control":
+        sys.exit("not current main")
     if role == "execution":
         release = json.loads((HERE / "release.json").read_text())
-        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "speed.py", "triggers.py", "unsent.py", "handoff.py", "model_policy.py"):
+        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "unsent.py", "handoff.py", "model_policy.py"):
             if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
                 raise ValueError("inconsistent " + name)
         info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
@@ -182,7 +217,8 @@ def main():
             except receipts["HANDOFF"]["ERRORS"] as exc:
                 info["nativeProjectError"] = str(exc)
         try:
-            info["pendingReceipts"] = receipts["inbox"](p, args.close)
+            if not args.list and not args.section:
+                info["pendingReceipts"] = receipts["inbox"](p, args.close)
         except receipts["HANDOFF"]["ERRORS"]:
             info["pendingReceiptsError"] = "待报记录读取失败，需按原单核对"
     if args.pending or args.close is not None:
@@ -194,11 +230,14 @@ def main():
                           notice="核对本次待报后立即结束本轮。收尾不代表定时成功，只有独立定时核验结果可作依据。")
         print(json.dumps(answer,ensure_ascii=False))
         return
+    sections=info.pop("_sections",{})
     if args.section:
         if role != "main_control":
             sys.exit("not current main")
-        print(info[args.section])
+        print(sections[args.section])
         return
+    if args.list:
+        info={k:v for k,v in info.items() if k in ("release_version","nativeProject","nativeProjectError")}
     out = {k: v for k, v in p.items() if k != "threads" or args.list}
     print(json.dumps(dict(out, role=role, **info), ensure_ascii=False))
 

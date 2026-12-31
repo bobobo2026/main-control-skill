@@ -3,7 +3,7 @@
 - **任务编号**：`T-261208-01`（主控越界根因彻查与防越界治理）+ `T-261208-02`（取消主控绑定二次确认与全量口径同步）
 - **关联工单**：外部工单号 `D-027`（合并上游 `D-024` / `DSP-20261208-140630-mcs1` 与补充单 `D-025` / `DSP-20261208-140129-2e8b`）
 - **治理日期**：`2026-12-08`
-- **治理范围**：`/Users/yibo/Projects/main-control-skill`（单一真值源）、运行态 `/Users/yibo/.dsh/skills/dsh-main-control` 与 `dsh-main-control-anywhere` 及其 5 大全局软链目录；外部业务仓库与全局无关技能零静默越界改动（详见配套待拍板清单）。
+- **治理范围**：`~/Projects/main-control-skill`（单一真值源）、运行态 `~/.dsh/skills/dsh-main-control` 与 `dsh-main-control-anywhere` 及其 5 大全局软链目录；外部业务仓库与全局无关技能零静默越界改动（详见配套待拍板清单）。
 
 ---
 
@@ -30,8 +30,8 @@
 
 ### 证据 2：`<skills>` 上下文预算折叠精确机理（实测复现）
 
-- **T3 路径映射**：T3 Code 为 Antigravity 注入私有 `GEMINI_HOME=/Users/yibo/.t3/userdata/providers/antigravity/<64位哈希>`，并将 `$GEMINI_HOME/config/skills` 软链至 `/Users/yibo/.gemini/config/skills`。
-- **全局 Skill 构成**：`/Users/yibo/.gemini/config/skills/` 共 **32 项**，其中 **`lark-*` 占 28 项（87.5%）**，核心治理 Skill 仅 4 项（`dsh-main-control`、`dsh-main-control-anywhere`、`egress-reply`、`xingtu-ops`）。
+- **T3 路径映射**：T3 Code 为 Antigravity 注入私有 `GEMINI_HOME=~/.t3/userdata/providers/antigravity/<64位哈希>`，并将 `$GEMINI_HOME/config/skills` 软链至 `~/.gemini/config/skills`。
+- **全局 Skill 构成**：`~/.gemini/config/skills/` 共 **32 项**，其中 **`lark-*` 占 28 项（87.5%）**，核心治理 Skill 仅 4 项（`dsh-main-control`、`dsh-main-control-anywhere`、`egress-reply`、`xingtu-ops`）。
 - **精确淘汰边界（实测本会话 `<skills>` 系统提示）**：
   - 6 个内置 Skill 占用 `3,230B`；8 个最短全局 Skill 占用 `2,417B`，合计 **`5,647B`**（预算上限约 `~6,000B` / `~1,500 tokens`）；
   - 第 9 短的全局 Skill `lark-workflow-meeting-summary` 为 `404B`（`5,647 + 404 = 6,051B`），恰好触顶被淘汰，其后所有全局 Skill 全部进入 `excluded due to context budget limits`：
@@ -72,7 +72,7 @@
    - 对 `harness自进化`（`main_session_id: ""`）运行 → 同样误报 `role=execution`！
 2. **下游破坏面**：`大运作/scripts/sync_registry.py` 默认策略为 `dsh_first_fallback_t3`，若 `~/.dsh/project-main-controls.json` 的 `main_session_id` 被写入非空值（哪怕是 T3 的 `mcp:launch:...`），在未覆写 `preferred_runtime: "t3"` 时会将其误判为 DSH 在线主控并错投已关停的 DSH 通道。
 3. **本仓与运行态 / 5 大全局软链漂移（`T-261208-02`）**：
-   - 源仓库 `/Users/yibo/Projects/main-control-skill/dsh/SKILL.md` 停留在 `2026-10-27`（289 行），远落后于运行态 `2026-12-04`（443 行），且仓库缺失 `dsh-anywhere/`；
+   - 源仓库 `~/Projects/main-control-skill/dsh/SKILL.md` 停留在 `2026-10-27`（289 行），远落后于运行态 `2026-12-04`（443 行），且仓库缺失 `dsh-anywhere/`；
    - `~/.claude/skills/`、`~/.agents/skills/`、`~/.codex/skills/` 均缺少 `dsh-main-control` 与 `dsh-main-control-anywhere` 软链；
    - 旧版 `dsh-main-control`、`dsh-main-control-anywhere`、`main_control_role.rb --brief` 三处均存在「用户明说你是主控后还要二次确认绑定」的过时逻辑。
 
