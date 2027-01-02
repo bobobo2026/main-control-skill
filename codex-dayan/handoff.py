@@ -15,6 +15,7 @@ import time
 from uuid import UUID
 
 HOME = Path.home() / ".codex"
+STAFF = runpy.run_path(str(Path(__file__).with_name("staffing.py")))
 FLOW = runpy.run_path(str(Path(__file__).with_name("continuity.py")))
 UNSENT = runpy.run_path(str(Path(__file__).with_name("unsent.py")))
 SPEED = runpy.run_path(str(Path(__file__).with_name("speed.py")))
@@ -51,6 +52,8 @@ def instruction(route):
         return RECORD
     if route["channel"] == "conditional":
         return CONDITIONAL
+    if route.get("resultMode")=="session":
+        return "依 execution_guide 核权，日常只报 status 和入口。必要事件用 send_message_to_thread 单次回原主控。"
     return RETURN if "handoff" in route else LEGACY_RETURN
 
 
@@ -137,6 +140,7 @@ def ledger(project):
             db.execute("BEGIN IMMEDIATE")
             SPEED["schema"](db)
             FLOW["schema"](db)
+            STAFF["schema"](db)
             db.execute("""CREATE TABLE IF NOT EXISTS unsent_resumes(
                 task TEXT PRIMARY KEY, original TEXT UNIQUE, parent TEXT, seal TEXT,
                 ticket TEXT UNIQUE, replacement TEXT UNIQUE)""")
@@ -165,6 +169,8 @@ def ledger(project):
                 request TEXT, event TEXT, token TEXT, route TEXT, turn TEXT,
                 state TEXT, brief TEXT, receipt_key TEXT, target_turn TEXT, correction INTEGER,
                 PRIMARY KEY(request,event,token))""")
+            db.execute("CREATE INDEX IF NOT EXISTS return_line ON notifications(route,turn)")
+            FLOW["track_changes"](db)
             yield db
     finally:
         db.close()
@@ -189,7 +195,7 @@ def review_scope(data):
     return sha(canonical({k:v for k,v in data.items() if k not in ("lines","create")}))
 
 
-def check_review(db, project, task, parent, *, data=None):
+def check_review(db, project, task, parent, *, data=None, ticket=None):
     """Exclusions are not permissions. Recheck membership, lifecycle and outstanding work."""
     current = project_for(project["project_id"])
     workers = set(current["threads"]) - {current["main"]}
@@ -203,7 +209,12 @@ def check_review(db, project, task, parent, *, data=None):
         raise ValueError("本轮缺少完整有效的候选核验，请主控将原候选和创建参数一起预检")
     turns = json.loads(row[2])
     registrations = json.loads(ROLE["REGISTRY"].read_text())
-    if workers != set(turns):
+    record = db.execute("SELECT checked FROM work_checks WHERE ticket=? AND worker IS NULL",(ticket,)).fetchone()
+    if record:
+        checked, fresh = json.loads(record[0])
+        if fresh or turns!=checked or not set(turns)<=workers or not STAFF["current"](globals(),db,project,ticket):
+            raise ValueError("新建时职责、写域或候选有变")
+    elif workers != set(turns):
         raise ValueError("本轮候选名单已变化")
     for tid, turn in turns.items():
         if (not uuid(tid) or not uuid(turn)
@@ -446,15 +457,22 @@ def unsent_local(db, project, previous, *, replacement=None, origins=None):
         if (modes != canonical(original["taskProfile"]["modalities"])
                 or POLICY["EFFORT"].index(effort) < POLICY["minimum"](original["taskProfile"],[])):
             raise ValueError("原计划模型或推理档位不符")
+    scoped = db.execute("SELECT checked FROM work_checks WHERE ticket=?",(previous,)).fetchone() if FLOW["has"](db,"work_checks") else None
+    if scoped:
+        checked, fresh = json.loads(scoped[0])
+        if (not original.get("work") or fresh or not STAFF["current"](globals(),db,project,previous)
+                or not set(checked)<={l["threadId"] for l in original["lines"]}):
+            raise ValueError("原单分工或候选核验不一致")
+    elif not original["lines"] or set(l["threadId"] for l in original["lines"]) != set(project["threads"])-{project["main"]}:
+        raise ValueError("原始建线范围不一致")
     if (not member or member["projectId"] != project["project_id"] or original["projectId"] != member["projectId"]
             or original["taskId"] != task or original["mainTurn"] != parent or original["userMessageId"] != mid
             or original["authorizationKind"] != "standing" or original["taskProfile"]["failures"] != failures
             or original["create"]["transport"] != "app-server" or original["create"]["title"] != args["title"]
-            or original["create"].get("replaces") or not original["lines"]
+            or original["create"].get("replaces")
             or args["target"] != dict(type="project", projectId=member["projectId"],environment=dict(type="local"))
             or args["prompt"] != POLICY["create_prompt"](original) or args["thinking"] != effort
-            or not POLICY["compliant"](args["model"],effort) or args.get("speed") != "standard"
-            or set(l["threadId"] for l in original["lines"]) != set(project["threads"])-{project["main"]}):
+            or not POLICY["compliant"](args["model"],effort) or args.get("speed") != "standard"):
         raise ValueError("原始委托或建线范围不一致")
     if replacement:
         actual, = db.execute("""SELECT a.parent, r.scope FROM attempts a
@@ -472,10 +490,11 @@ def unsent_local(db, project, previous, *, replacement=None, origins=None):
             raise ValueError("缺少原候选核验记录")
         if origins is not None:
             turns = json.loads(review[1])
-            if (not 0 < review[0]*1000 < since+1 or set(turns) != set(project["threads"])-{project["main"]}
+            if (not 0 < review[0]*1000 < since+1
+                    or (turns!=checked if scoped else set(turns)!=set(project["threads"])-{project["main"]})
                     or any(not uuid(turns[line["threadId"]]) or
                            (line.get("lastTurn") or {}).get("id",turns[line["threadId"]]) != turns[line["threadId"]]
-                           for line in original["lines"])):
+                           for line in original["lines"] if line["threadId"] in turns)):
                 raise ValueError("原候选核验时序或末轮冲突")
     return original, args, since
 
@@ -600,7 +619,7 @@ def reserve_creation(db, project, data, call, identity, key, retry_review=None):
         if not local or call["arguments"].get("speed") != "standard" or not replaces or checked != task:
             raise ValueError("缺少当前创建接续凭据")
         db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)", retry_review)
-        check_review(db,project,task,data["mainTurn"],data=data)
+        check_review(db,project,task,data["mainTurn"],data=data,ticket=key)
         # Bind only this replacement to the exact set of closed evidence.
         if origins:
             db.execute("UPDATE candidate_reviews SET scope=? WHERE task=?", (_retry_scope(data,origins),task))
@@ -612,7 +631,7 @@ def reserve_creation(db, project, data, call, identity, key, retry_review=None):
         db.execute("UPDATE app_starts SET call_hash=?,replaces=? WHERE call_hash=?", (key,replaces,replaces))
         return
     if local:
-        check_review(db,project,task,data["mainTurn"],data=data)
+        check_review(db,project,task,data["mainTurn"],data=data,ticket=key)
     if (db.execute("SELECT 1 FROM attempts WHERE task=? AND kind='business'",(task,)).fetchone()
             or db.execute("SELECT 1 FROM assignments WHERE task=? AND turn IS NOT NULL",(task,)).fetchone()):
         raise ValueError("原单已有派单记录，禁止重新建线")
@@ -637,7 +656,7 @@ def reserve_creation(db, project, data, call, identity, key, retry_review=None):
                    (key,task,replaces,since))
 
 
-def remember_plan(project, data, call, route=None, prior=None, identity=None, *, retry_review=None):
+def remember_plan(project, data, call, route=None, prior=None, identity=None, *, retry_review=None, staffing=None, review=None):
     """Commit the exact tool arguments as a digest, never the business prompt."""
     profile = data["taskProfile"]
     task = data["taskId"]
@@ -680,8 +699,11 @@ def remember_plan(project, data, call, route=None, prior=None, identity=None, *,
         FLOW["guard"](globals(),db,project,data)
         FLOW["bind"](globals(),db,project,data,route=route)
         FLOW["seal"](globals(),db,project,data,key)
+        STAFF["seal"](globals(),db,project,data,key,worker,staffing)
         SPEED["bind"](globals(),db,project,data,key,worker)
         if kind == "create":
+            if review:
+                db.execute("INSERT OR REPLACE INTO candidate_reviews VALUES(?,?,?,?,?)",review)
             reserve_creation(db,project,data,call,identity,key,retry_review)
         db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,NULL)",
                    (key, task, parent, worker, kind, prior, data.get("userMessageId"),
@@ -725,6 +747,8 @@ def claim_call(project, call, parent):
             return False
         if row[0] == "business" and TRIGGERS["takeover_prompt"](call["arguments"]["prompt"]):
             return False
+        if not STAFF["current"](globals(),db,project,key):
+            return False
         if not SPEED["before_send"](globals(),db,project,call,key,parent):
             return False
         kind, worker, prior, mid, standing, _ = row
@@ -743,7 +767,7 @@ def claim_call(project, call, parent):
             if call["tool"] == "app_server_start":
                 ops.append("return")
                 task, = db.execute("SELECT task FROM attempts WHERE call_hash=?", (key,)).fetchone()
-                check_review(db,project,task,parent)
+                check_review(db,project,task,parent,ticket=key)
                 previous, since = db.execute("SELECT replaces,original_ms FROM app_starts WHERE call_hash=?",
                                               (key,)).fetchone()
                 if previous:
@@ -769,6 +793,8 @@ def claim_call(project, call, parent):
             # check_host before its parent ended. No peer ticket is consumed.
             server = runpy.run_path(str(Path(__file__).with_name("app_server.py")))
             server["active_parent"](globals(),project,parent)
+        if kind=="business":
+            STAFF["claim_legacy_write"](globals(),db,project,key,call["arguments"]["prompt"])
         db.execute("UPDATE attempts SET state='sending' WHERE call_hash=?", (key,))
         return True
 
@@ -1241,7 +1267,7 @@ def host_events(thread, tag):
         yield from _events(path, limit, thread, tag)
 
 
-def _events(path, limit, thread, tag):
+def _events(path, limit, thread, tag, *, stamped=False):
     with path.open("rb") as stream:
         header = json.loads(stream.readline())
         if header["type"] != "session_meta" or header["payload"]["id"] != thread:
@@ -1259,7 +1285,32 @@ def _events(path, limit, thread, tag):
                 continue
             row = json.loads(line)
             if row["type"] == "event_msg":
-                yield row["payload"]
+                yield (row.get("timestamp"),row["payload"]) if stamped else row["payload"]
+
+
+def turn_progress(worker,turn):
+    """On-demand signed turn only. A start is not proof of continued activity."""
+    unknown=dict(state="unknown",at=None)
+    try:
+        states=[]
+        for path,limit in session_parts(worker):
+            for stamp,ev in _events(path,limit,worker,turn.encode(),stamped=True):
+                if ev.get("turn_id")!=turn or ev.get("type") not in ("task_started","task_complete","turn_aborted"):
+                    continue
+                if ev.get("thread_id",worker)!=worker:
+                    return unknown
+                at=None
+                if stamp:
+                    parsed=datetime.fromisoformat(stamp.replace("Z","+00:00"))
+                    if parsed.tzinfo:
+                        at=parsed.isoformat()
+                states.append((ev["type"],at))
+        phases={("task_started",):"started",("task_started","task_complete"):"ended",
+                ("task_started","turn_aborted"):"interrupted"}
+        phase=phases.get(tuple(k for k,_ in states))
+        return dict(state=phase,at=states[-1][1]) if phase else unknown
+    except ERRORS:
+        return unknown
 
 
 def sender_records(project, task, parent=None, source=None):
@@ -1565,6 +1616,8 @@ def handle(data):
     action = data["action"]
     if action == "speedPreference":
         return SPEED["change"](globals(),project_for(data["projectId"]),data)
+    if action == "overview":
+        return FLOW["overview"](globals(),data)
     if action == "lookup":
         return lookup(data)
     if action in ("scheduleCheck", "scheduleStatus", "claimTrigger"):
@@ -1616,7 +1669,8 @@ def handle(data):
             observed = ACCESS["observe"](session_file, route["source"], turn)
             result = dict(recorded=True, action="release", wait=False, scheduleConfirmed=False,
                           sourceTurn=turn, taskId=route["taskId"], channel=route["channel"],
-                          permissions=observed)
+                          permissions=observed,stage="accepted",
+                          **FLOW["entry"](globals(),route["taskId"],route["source"]))
             if observed["turn"] and not ACCESS["fits_current_turn"](route, observed):
                 result["notice"] = "已签收，但执行轮权限不匹配。核实原单和影响，不提权、不重复投递。"
             return result

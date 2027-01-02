@@ -19,7 +19,7 @@ LOWER = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6-a
 
 def run(name, *args, data=None, actor=MAIN):
     path = REPO/"scripts"/name if name in ("dayan_hook.py","sync_codex.py") else folder/name
-    raw = subprocess.check_output(["python3","-I",str(path),*args], cwd=tmp,
+    raw = subprocess.check_output(["python3","-I",str(Path(__file__).resolve().with_name("test_legacy_orders.py") if name=="dispatch.py" and not args else path),*args], cwd=tmp,
             input=json.dumps(data).encode(), env=dict(env,CODEX_THREAD_ID=actor))
     return json.loads(raw) if data is not None else raw
 

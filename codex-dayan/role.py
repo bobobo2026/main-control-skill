@@ -33,11 +33,15 @@ def project_root(path):
 
 SECTIONS = {
     "identity": ("identity","faq"),
-    "dispatch": ("model","consent","wake","order","lookup"),
-    "consent": ("consent","model"),
-    "create": ("wake","new"),
-    "recovery": ("wake","retry","new","lookup"),
-    "receipt": ("lookup","receipt"),
+    "dispatch": ("staffing","order","model","record"),
+    "staffing": ("staffing",),
+    "consent": ("consent",),
+    "browser": ("browser",),
+    "lookup": ("lookup",),
+    "wake": ("wake",),
+    "create": ("new",),
+    "recovery": ("wake","retry","lookup"),
+    "receipt": ("returns","receipt"),
     "timing": ("timing",),
     "host": (),
 }
@@ -70,7 +74,7 @@ def load_rules(project):
     for name, body in (("adapter", adapter), ("rules", rules)):
         if hashlib.sha256(body.encode()).hexdigest() != hashes[name]:
             raise ValueError("inconsistent " + name)
-    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "unsent.py", "handoff.py", "receipt.py", "app_server.py"):
+    for filename in ("dispatch.py", "model_policy.py", "guard.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "staffing.py", "boundaries.py", "unsent.py", "handoff.py", "receipt.py", "app_server.py"):
         if hashlib.sha256((HERE / filename).read_bytes()).hexdigest() != hashes[filename]:
             raise ValueError("inconsistent " + filename)
     version = hashes["version"]
@@ -88,7 +92,7 @@ def load_rules(project):
     match = re.fullmatch(r"(?:🧠|🧭|⭐(?:\s*👑)?)\s*(.+?)\s*[｜|]\s*(?:大衍(?:\d+(?:\.\d+)?)?|主控)", old.strip())
     name = match[1] if match else project["project"]
     daily,core,sections=split_rules(adapter,rules)
-    return dict(adapter=daily,rules=core,_sections=sections,
+    return dict(rules=core,adapter=daily,_sections=sections,
                 release_version=version, desired_title=title.replace("<项目名>", name))
 
 
@@ -157,6 +161,8 @@ def main():
                     key = handoff["sha"](handoff["canonical"](check["call"]))
                     consent = db and db.execute("""SELECT mid,standing FROM attempts
                                 WHERE kind='create' AND call_hash=?""", (key,)).fetchone()
+                    if handoff["FLOW"]["has"](db,"work_checks") and not handoff["STAFF"]["current"](handoff,db,p,key):
+                        sys.exit("creation evidence changed")
                 verified = (consent == (d["userMessageId"], int(kind == "standing"))
                             and dispatch["verify"](check)["status"] == "matched")
             except dispatch["HANDOFF"]["ERRORS"]:
@@ -184,7 +190,7 @@ def main():
         sys.exit("not current main")
     if role == "execution":
         release = json.loads((HERE / "release.json").read_text())
-        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "unsent.py", "handoff.py", "model_policy.py"):
+        for name in ("EXECUTION.md", "receipt.py", "access.py", "browser.py", "speed.py", "triggers.py", "continuity.py", "staffing.py", "boundaries.py", "unsent.py", "handoff.py", "model_policy.py"):
             if hashlib.sha256((HERE / name).read_bytes()).hexdigest() != release[name]:
                 raise ValueError("inconsistent " + name)
         info["execution_guide"] = (HERE / "EXECUTION.md").read_text()
@@ -218,7 +224,8 @@ def main():
                 info["nativeProjectError"] = str(exc)
         try:
             if not args.list and not args.section:
-                info["pendingReceipts"] = receipts["inbox"](p, args.close)
+                inbox = receipts["inbox"](p, args.close)
+                info["pendingReceipts"] = inbox if args.pending else receipts["compact"](inbox)
         except receipts["HANDOFF"]["ERRORS"]:
             info["pendingReceiptsError"] = "待报记录读取失败，需按原单核对"
     if args.pending or args.close is not None:

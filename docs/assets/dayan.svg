@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="572" viewBox="0 0 720 572" role="img" aria-labelledby="title desc">
   <title id="title">一个项目，一位主控</title>
-  <desc id="desc">你只和项目主控对话。主控协调前端、后端、营销和售后，检查证据并汇报。项目文档把这次的成败带到下一次决策。</desc>
+  <desc id="desc">主控列出分工和进度。你可以直接进入对应的执行会话查看交付、决定跟进。项目文档把这次的成败带到下一次决策。</desc>
   <rect width="720" height="572" rx="24" fill="#102e30"/>
   <g font-family="PingFang SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif" text-anchor="middle">
     <g fill="#f6f6eb" font-size="32" font-weight="bold">
@@ -11,7 +11,7 @@
     </g>
     <g fill="#bef2cb" font-size="24">
       <text x="135" y="113">一次委托</text>
-      <text x="582" y="113">回报结果</text>
+      <text x="582" y="113">进度入口</text>
     </g>
     <g stroke="#77ab9f" stroke-width="3" fill="none">
       <path d="M348 240v50M99 324v-18q0-16 16-16h466q16 0 16 16v18M265 290v34M431 290v34"/>
@@ -20,7 +20,7 @@
     <rect x="85" y="151" width="526" height="108" rx="22" fill="#c1f3cc"/>
     <g fill="#102e30">
       <text x="348" y="198" font-size="35" font-weight="bold">项目主控 · CEO</text>
-      <text x="348" y="235" font-size="25">拆分任务　核对证据　做出取舍</text>
+      <text x="348" y="235" font-size="25">分派任务　管理会话　跟踪进度</text>
     </g>
     <g fill="#f8f6eb">
       <rect x="23" y="322" width="152" height="108" rx="16"/>

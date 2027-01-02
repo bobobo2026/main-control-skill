@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
              supported_reasoning_levels=[dict(effort="medium")])])))
 
     def call(data, actor=main, name="handoff"):
-        raw = subprocess.check_output(["python3", str(folder/(name+".py"))],
+        raw = subprocess.check_output(["python3", str(Path(__file__).resolve().with_name("test_legacy_orders.py") if name=="dispatch" else folder/(name+".py"))],
             cwd=tmp, env=dict(env, CODEX_THREAD_ID=actor), input=json.dumps(data).encode())
         return json.loads(raw)
 

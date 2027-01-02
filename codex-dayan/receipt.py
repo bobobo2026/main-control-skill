@@ -44,6 +44,9 @@ def permitted(route):
 
 
 def event_token(data, route):
+    if data["event"]=="status":
+        # Bound to the signed assignment and, after a correction, its resolution.
+        return digest(["status",data["sourceTurn"],data.get("resolvedKey")])
     if data["event"] == "summary":
         if (data.get("goalMet") is not True or data.get("allVerified") is not True
                 or data.get("needsUser") is not False or data.get("owner") != route["source"]):
@@ -71,7 +74,7 @@ def valid_source(data, route):
             or data.get("authorizationKind") not in ("standing","userMessage")
             or route.get("authorizationKind","userMessage") != data["authorizationKind"]
             or (data["authorizationKind"] == "standing" and data.get("sourceVerified") is not True)
-            or data.get("event") not in ("decision","dependency","blocker","summary")
+            or data.get("event") not in ("decision","dependency","blocker","summary","status")
             or data.get("trigger") != data["event"] or data.get("denied") is True
             or not HANDOFF["uuid"](data.get("sourceTurn"))
             or data.get("assignedTurn",data["sourceTurn"]) != data["sourceTurn"]):
@@ -134,8 +137,79 @@ def release_at_delivery(db, data, route, turn, key, token, brief, evidence):
                 key=key,evidence=evidence,brief=brief)
 
 
-def reserve(data):
+def finish(data):
+    """Commit one task fact. An authorized status may be claimed in the same transaction."""
+    r,turn=data["route"],data["sourceTurn"]
+    refusal=dict(finished=False,reserved=False)
+    if (r.get("resultMode")!="session" or not r.get("objectiveId") or not r.get("handoff")
+            or r.get("access",{}).get("ledgerDenied") or data.get("action")!="finish"
+            or r.get("timing") or data.get("revoked") is not False or data.get("denied")
+            or data.get("owner")!=r["source"] or data.get("needsUser") is not False
+            or data.get("goalMet") is not True or data.get("allVerified") is not True):
+        return refusal
+    p=HANDOFF["validate"](r,worker=True)
+    if turn_state(r["source"],turn)!="active":
+        return refusal
+    check=HANDOFF["verify_turn"](r,turn)
+    access=check["permissions"]["sandbox"]
+    if (check["status"]!="matched" or not check["accessMatched"] or access in ("unknown","read-only")
+            or (access!="danger-full-access" and not r["access"].get("ledgerVerified"))
+            or (r["channel"]!="record" and not permitted(r))):
+        return refusal
+    if data.get("event")=="status":
+        return reserve(data, completing=True)
+    if data.get("event") is not None:
+        return refusal
+    evidence=HANDOFF["proof"](r,turn)
+    with HANDOFF["ledger"](p) as db:
+        return record_completion(db,data,evidence)
+
+
+def record_completion(db,data,evidence):
+    r,turn=data["route"],data["sourceTurn"]
+    refusal=dict(finished=False,reserved=False)
+    rid=HANDOFF["request_id"](r)
+    raw=HANDOFF["canonical"](r)
+    current=db.execute("SELECT parent,phase FROM intentions WHERE request=? ORDER BY rowid DESC LIMIT 1",
+                       (rid,)).fetchone()
+    if (not current or current[0]!=r["mainTurn"] or current[1]=="in_flight"
+            or not db.execute("SELECT 1 FROM objectives WHERE objective=? AND request=? AND task=?",
+                              (r["objectiveId"],rid,r["taskId"])).fetchone()
+            or db.execute("SELECT 1 FROM notifications WHERE request=? AND event='summary'",(rid,)).fetchone()
+            or (r["channel"]!="record" and not permitted(r))):
+        return refusal
+    # An outstanding fault or approval is not erased by a late normal completion.
+    blockers=db.execute("""SELECT n.receipt_key,n.state,n.route,n.turn,r.token FROM notifications n
+        LEFT JOIN reports r ON r.task=n.request AND r.event=n.event AND r.token=n.token
+        WHERE n.request=? AND n.event='blocker' AND n.state!='superseded' ORDER BY n.rowid DESC""",
+        (rid,)).fetchall()
+    issue=blockers[0][:2] if blockers else None  # Retain the original session deduplication key.
+    if (any(b[1]!="reported" or not b[4] for b in blockers)
+            or (blockers and blockers[0][:4]!=(data.get("resolvedKey"),"reported",raw,turn))
+            or (not issue and data.get("resolvedKey"))):
+        return dict(refusal,reason="unresolved_blocker")
+    if current[1]=="approval" and (not issue or not HANDOFF["FLOW"]["approval_resumed"](
+            HANDOFF,db,r,turn,issue[0]) or turn_state(r["source"],turn)!="active"):
+        return dict(refusal,reason="approval_unverified")
+    HANDOFF["bind_evidence"](db,r,turn,evidence)
+    key=digest([rid,turn,"session",issue])
+    added=db.execute("""INSERT OR IGNORE INTO notifications
+        (request,event,token,route,turn,state,brief,receipt_key,correction)
+        VALUES(?,'session',?,?,?,'local','',?,0)""",(rid,key,raw,turn,key))
+    if current[1]=="approval" and added.rowcount:
+        db.execute("""UPDATE intentions SET phase='delivered_here' WHERE task=? AND parent=?
+                   AND request=? AND phase='approval'""",(r["taskId"],r["mainTurn"],rid))
+    return dict(finished=True,reserved=False,reported=False,duplicate=not added.rowcount)
+
+
+def reserve(data, *, completing=False):
     route = data["route"]
+    status=data.get("event")=="status"
+    if status and (route.get("resultMode")!="session" or route["channel"]=="record"
+                   or not completing and data.get("action")!="deliver"):
+        return dict(reserved=False,reason="requires_finish")
+    if route.get("resultMode")=="session" and data.get("event")=="summary":
+        return dict(reserved=False, reason="session_only")
     if not valid_source(data, route):
         return None
     project = HANDOFF["validate"](route, worker=True)
@@ -154,6 +228,9 @@ def reserve(data):
         return None
     if not busy and not data.get("latestMainTurn"):
         return None
+    if status and not busy:
+        # The parent can have resumed while the worker was finishing.
+        busy = turn_state(route["main"],data["latestMainTurn"],route["mainTurn"])!="completed"
     if data.get("latestMainTurn") not in (None,route["mainTurn"]) and (
             data.get("continuityVerified") is not True or data.get("stillAssigned") is not True
             or (not busy and data.get("latestCompleted") is not True)):
@@ -163,13 +240,17 @@ def reserve(data):
     if token is None:
         return None
     correction = event == "blocker" and data.get("correctionVerified") is True and bool(data.get("evidence"))
-    brief = data.get("brief","")
+    # A controller status is generated from a verified link. No worker-provided text.
+    brief = (HANDOFF["FLOW"]["entry"](HANDOFF,route["taskId"],route["source"])["entry"]+" 已交付"
+             if status else data.get("brief",""))
     if not isinstance(brief,str):
         return None
     brief = " ".join(brief.split())
     if HANDOFF["TRIGGERS"]["takeover_prompt"](brief):
         return dict(reserved=False, reason="internal_dispatch",
                     notice="仅报告实际断点与核验依据，保留原单，不向用户请求主控接手。")
+    if status and len(brief)>320:
+        return dict(reserved=False,reason="invalid_entry")
     brief = brief[:320]
     if busy and not brief:
         return dict(reserved=False, reason="missing_brief")
@@ -196,6 +277,10 @@ def reserve(data):
         if (event == "summary" and ((spec and spec["mode"] == "setup") or triggers["promises_time"](brief))
                 and (not spec or not triggers["status"](db,scope,spec)["confirmed"])):
             return dict(reserved=False, reason="schedule_unconfirmed")
+        if status and completing:
+            saved=record_completion(db,data,evidence)
+            if not saved.get("finished") or saved.get("duplicate"):
+                return saved
         if data.get("action") == "deliver":
             return release_at_delivery(db, data, route, turn, key, token, brief, evidence)
         if not correction and (event!="blocker" or not brief) and db.execute(
@@ -207,10 +292,21 @@ def reserve(data):
             VALUES(?,?,?,?,?,?,?,?,?)""", (scope,event,HANDOFF["sha"](token),HANDOFF["canonical"](route),
                                           turn,state,brief,key,int(correction)))
         if not inserted.rowcount:
+            if status:
+                raise ValueError("status collision")
             return None
+        if event=="blocker":
+            if data.get("needsUser") is True and data.get("actionVerified") is True:
+                HANDOFF["FLOW"]["mark_approval"](HANDOFF,db,route,turn,key)
+            # Never present an earlier success after a correction or a new block.
+            db.execute("""UPDATE notifications SET state='superseded' WHERE request=?
+                          AND event='status' AND state NOT IN ('reported','superseded')""",(scope,))
         # An earlier coordination request may still own a dependency.
         # A user-facing summary never consumes an independent event.
-    return dict(reserved=not busy, pending=busy, state=state, main=route["main"],key=key,evidence=evidence)
+    result=dict(reserved=not busy, pending=busy, state=state, main=route["main"],key=key,evidence=evidence)
+    if status:
+        result.update(finished=True,reported=False,brief=brief)
+    return result
 
 
 def submitted(data):
@@ -232,6 +328,22 @@ def submitted(data):
         if not change.rowcount:
             return None
     return dict(reserved=False,submitted=success,state=state)
+
+
+def compact(items):
+    """Keep routes, keys and delivery evidence out of the daily status display."""
+    ordinary=[]
+    changes=[]
+    for item in items:
+        if item["event"]!="status":
+            ordinary.append(item)
+        elif item["notify"]:
+            changes.append(item["brief"]+"〔"+item["visibleRef"]+"〕")
+        elif item["state"]!="reported":
+            ordinary.append(dict(event="status",notify=False,brief=item["brief"],next=item["next"]))
+    if changes:
+        ordinary.append(dict(event="status",notify=True,brief=" · ".join(changes)))
+    return ordinary
 
 
 def inbox(project, closing_turn=None):
@@ -263,6 +375,12 @@ def inbox(project, closing_turn=None):
                     continue
             except HANDOFF["ERRORS"]:
                 continue
+            if event=="status":
+                expected=HANDOFF["FLOW"]["entry"](HANDOFF,route["taskId"],route["source"])["entry"]+" 已交付"
+                if (brief!=expected or route.get("resultMode")!="session" or not db.execute("""
+                       SELECT 1 FROM notifications WHERE route=? AND turn=? AND event='session' AND state='local'
+                       """,(raw,turn)).fetchone()):
+                    continue
             if closing and state == "pending":
                 changed = db.execute("""UPDATE notifications SET state='presenting',target_turn=?
                     WHERE receipt_key=? AND route=? AND turn=? AND state='pending'""",
@@ -286,9 +404,9 @@ if __name__ == "__main__":
     try:
         data = json.load(sys.stdin)
         action = data.get("action","reserve")
-        if action not in ("reserve","deliver","submitted"):
+        if action not in ("reserve","deliver","submitted","finish"):
             raise ValueError("unknown receipt operation")
-        result = submitted(data) if action == "submitted" else reserve(data)
+        result = {"finish":finish,"submitted":submitted}.get(action,reserve)(data)
     except (OSError,sqlite3.Error):
         result = dict(reserved=False,reason="storage_error")
     except HANDOFF["ERRORS"]:

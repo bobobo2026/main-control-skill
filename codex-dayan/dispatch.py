@@ -172,7 +172,7 @@ def inspect_order(data):
         query["mainTurn"]=data["originalMainTurn"]
     result=HANDOFF["lookup"](query)
     answer=dict(ready=False,lookup=result,recovery="keep_owner",reason="仅查询原委托，不创建、不重派")
-    if result.get("found") and not result.get("reported"):
+    if result.get("found") and not result.get("reported") and not result.get("deliveredHere"):
         for line in data.get("lines",[]):
             last=line.get("lastTurn") or {}
             if line.get("threadId")!=result["threadId"]:
@@ -191,6 +191,55 @@ def inspect_order(data):
     return answer
 
 
+def staffing_decision(project, data, decision, choices, probes, excluded):
+    """Verify objective constraints. Never settle a semantic tie by list order."""
+    candidates=decision["candidates"]
+    preferred=decision["design"].get("prefer")
+    known={t for t,c in candidates.items() if not c["busy"] and c["basis"]!="nomination"}
+    available={c[1] for c in choices}|{c[0] for c in probes}
+    pool=(known & available) or available
+    if len(pool)>1 and preferred not in pool:
+        return dict(ready=False,candidates=candidates,review=sorted(pool),
+                    reason="多条可行专线，由主控按分工指定 prefer")
+    selected=preferred if preferred in pool else next(iter(pool),None)
+    choices[:]=[c for c in choices if c[1]==selected]
+    probes[:]=[c for c in probes if c[0]==selected]
+    inspected={r["threadId"]:r["code"] for r in excluded}
+    supplied={line["threadId"]:line for line in data["lines"]}
+    missing=[]
+    checked={}
+    for tid,match in candidates.items():
+        if match["busy"] or (selected in known and tid not in known):
+            continue
+        if tid not in supplied:
+            missing.append(tid)
+            continue
+        if tid!=selected and tid not in inspected:
+            continue
+        if inspected.get(tid) in ("waiting_approval","in_use","denied"):
+            return dict(ready=False,recovery="keep_owner",reason="相关责任线正忙、审批或拒绝，核原单，不绕过",excluded=excluded)
+        line=supplied[tid]
+        latest=line.get("lastTurn") or {}
+        observed=ACCESS["observe"](HANDOFF["session_file"],tid)
+        turn=latest.get("id") or observed["turn"]
+        if (not valid_id(turn) or line.get("hostId")!="local"
+                or (line.get("status") or {}).get("type") not in ("idle","notLoaded")
+                or (latest and (latest.get("status")!="completed" or latest.get("error")))
+                or not HANDOFF["completed"](project,tid,turn)):
+            missing.append(tid)
+            continue
+        checked[tid]=turn
+    if missing:
+        return dict(ready=False,review=sorted(missing),candidates=candidates,
+                    reason="先定向核实相关责任线的真实末轮与权限，不扩大到历史目录")
+    if decision["fresh"] and not selected:
+        return dict(ready=False,recovery="keep_owner",reason="只核本单已登记新线，不能再次新建",excluded=excluded)
+    reason=(candidates[selected]["reason"] if selected else
+            "相关职责的旧线不满足本次能力要求" if checked else "没有可用的相符责任线，按交接摘要清洁新建")
+    decision.update(reason=reason,checked=checked)
+    return None
+
+
 def preflight(data):
     role = runpy.run_path(str(Path(__file__).with_name("role.py")))
     main = os.environ.get("CODEX_THREAD_ID")
@@ -203,6 +252,8 @@ def preflight(data):
             or Path(project["root"]).resolve() != role["project_root"](Path.cwd())):
         raise ValueError("project mismatch")
     flow=HANDOFF["FLOW"]
+    if data.get("rosterOnly") is True:
+        return HANDOFF["STAFF"]["roster"](HANDOFF,project,data)
     if flow["inspect_only"](HANDOFF,project,data):
         return inspect_order(data)
     if "resumeUnsent" in data:
@@ -235,6 +286,11 @@ def preflight(data):
     TRIGGERS["check_dispatch"](data)
     timing = TRIGGERS["intent"](data, main, HANDOFF["time_source"])
     retry = False
+    # Record restrictive evidence even when a subsequent business preflight
+    # is refused. This cannot create, send, or grant any permission.
+    if data.get("objective"):
+        with HANDOFF["ledger"](project) as db:
+            HANDOFF["STAFF"]["observe"](HANDOFF,db,project,data)
     with HANDOFF["ledger"](project) as db:
         for line in data["lines"]:
             if line.get("threadId") not in project["threads"] or line.get("threadId")==main:
@@ -254,13 +310,15 @@ def preflight(data):
             if not db.execute("SELECT 1 FROM attempts WHERE task=?",(data["taskId"],)).fetchone():
                 db.execute("DELETE FROM candidate_reviews WHERE task=?",(data["taskId"],))
             if approval and signed and len(signed)==1:
-                flow["pin_approval"](HANDOFF,db,data["taskId"],signed[0])
+                flow["pin_approval"](HANDOFF,db,data["taskId"],signed[0],last)
             elif approval and not signed:
                 # Preserve a current approval, never manufacture another
                 # execution intent while observing a different parent.
-                if (db.execute("SELECT 1 FROM attempts WHERE task=? AND parent=?",
-                               (data["taskId"],data["mainTurn"])).fetchone() or not db.execute(
-                        "SELECT 1 FROM assignments WHERE task=?",(data["taskId"],)).fetchone()):
+                if not db.execute("SELECT 1 FROM assignments WHERE task=? AND parent=? AND turn IS NOT NULL",
+                                  (data["taskId"],data["mainTurn"])).fetchone() and (
+                        db.execute("SELECT 1 FROM attempts WHERE task=? AND parent=?",
+                                   (data["taskId"],data["mainTurn"])).fetchone() or not db.execute(
+                            "SELECT 1 FROM assignments WHERE task=?",(data["taskId"],)).fetchone()):
                     flow["pin"](HANDOFF,db,project,data,"approval")
             block=unavailable(line,ACCESS["observe"](HANDOFF["session_file"],line["threadId"]),
                               "waiting_approval" if approval else "in_use","原单已有执行线")
@@ -274,7 +332,7 @@ def preflight(data):
         pending = HANDOFF["pending_attempt"](db, data["taskId"], data["mainTurn"])
         new = data.get("create") or {}
         if (pending and pending[0] == "create" and pending[2] == "planned" and standing and allowed
-                and data["lines"] and new.get("transport") == "app-server" and new.get("replaces")):
+                and (data["lines"] or data.get("work")) and new.get("transport") == "app-server" and new.get("replaces")):
             try:
                 retry = HANDOFF["clear_local_retry"](db,project,new["replaces"],data=data) == data["taskId"]
             except HANDOFF["ERRORS"]:
@@ -299,6 +357,12 @@ def preflight(data):
                            WHERE task=? AND target IS NOT NULL AND NOT EXISTS
                            (SELECT 1 FROM attempts WHERE task=? AND kind='business')""",
                            (data["taskId"],data["taskId"])).fetchone()
+        try:
+            staffing=HANDOFF["STAFF"]["inspect"](HANDOFF,db,project,data,fresh=fresh[0] if fresh else None)
+        except ValueError as exc:
+            if "work" in data or fresh or data.get("continueFrom") or data.get("resumeUnsent") or new.get("replaces"):
+                raise
+            return dict(ready=False,reason=str(exc),recovery="complete_assignment")
         occupied = {r[0] for r in db.execute("""SELECT worker FROM attempts WHERE state IN ('planned','sending')
                     AND prior IS NOT NULL AND task!=?""", (data["taskId"],))}
     failed = {worker for _,worker,state,_ in attempts if state == "failed"}
@@ -354,6 +418,12 @@ def preflight(data):
         if tid in seen:
             return dict(ready=False, reason="候选会话重复，需合并后重新核对状态")
         seen.add(tid)
+        if staffing:
+            match=staffing["candidates"].get(tid)
+            if not match or match["busy"]:
+                why=staffing["skip"].get(tid,"无同职责实绩或未核原单") if not match else "已有在途，保留原责任"
+                excluded.append(unavailable(line,{},"out_of_scope",why))
+                continue
         observed = ACCESS["observe"](HANDOFF["session_file"], tid)
         status = line.get("status") or {}
         flags = status.get("activeFlags") or []
@@ -377,6 +447,9 @@ def preflight(data):
             continue
         if line.get("denied") is True or line.get("archived") or line.get("hostId","local") != "local":
             excluded.append(unavailable(line, observed, "denied", "明确拒绝，不可重试"))
+            continue
+        if line.get("cwd") and HANDOFF["ROLE"]["project_root"](line["cwd"])!=Path(project["root"]).resolve():
+            excluded.append(unavailable(line, observed, "wrong_root", "会话目录与项目不符"))
             continue
         if ("local_browser" in spec["requiredTools"] and HANDOFF["BROWSER"]["restricted"](line)):
             excluded.append(unavailable(line, observed, "tool_unavailable", "宿主限制优先，不可切换浏览器"))
@@ -440,6 +513,26 @@ def preflight(data):
             choices.append((mode, tid, plan, observed, line, prior))
         else:
             excluded.append(unavailable(line, observed, "model_unavailable", POLICY["UNAVAILABLE"]))
+    attribution={}
+    if staffing:
+        refused=staffing_decision(project,data,staffing,choices,probes,excluded)
+        if refused:
+            return refused
+        attribution=dict(staffing=dict(reason=staffing["reason"],candidates=staffing["candidates"],
+                                       registered=staffing["registered"],lead=staffing["design"]["lead"],
+                                       alternatives=staffing["alternatives"],
+                                       excluded=staffing["excluded"]))
+    if not staffing and data.get("continueFrom"):
+        # Preserve the verified owner of an old read assignment. Only a
+        # proven capability gap permits handoff, not an omitted or busy line.
+        owner=data["continueFrom"]["source"]
+        original=[choice for choice in choices if choice[1]==owner]
+        if original:
+            choices=original
+        elif not any(row["threadId"]==owner and row["code"] in (
+                "tool_unavailable","model_unavailable","return_unverified","write_unverified")
+                for row in excluded):
+            return dict(ready=False,recovery="keep_owner",reason="先核原责任线，不绕过在途或审批")
     if retry and (choices or probes):
         return dict(ready=False,reason="原候选可用性有变，保留原单，不新建或唤醒",recovery="keep_owner")
     if not choices and probes:
@@ -449,12 +542,12 @@ def preflight(data):
         call = dict(tool="send_message_to_thread", arguments=args)
         check_parameters(data, call)
         if standard:
-            stage = SPEED["stage"](HANDOFF,project,data,tid,prior)
+            stage = SPEED["stage"](HANDOFF,project,data,tid,prior,staffing=staffing)
             if stage:
-                return stage
+                return dict(stage,**attribution)
             plan = dict(plan,speed="standard",speedStatus="setting_verified")
-        HANDOFF["remember_plan"](project, data, call, prior=prior)
-        return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed,
+        HANDOFF["remember_plan"](project, data, call, prior=prior,staffing=staffing)
+        return dict(ready=False, wakeOnly=True, selection=plan, call=call, observed=observed, **attribution,
                     notice="仅唤醒，凭本次真实回执和末轮校验 --verify，再复核业务派单。")
     if not choices and (recovered or "resumeUnsent" in data):
         return dict(ready=False, reason="未核到合规专线，保留原计划。", excluded=excluded)
@@ -462,7 +555,13 @@ def preflight(data):
         if spec["requireReturn"] and not allowed and new:
             return dict(ready=False, reason="未核实本次回传许可、签收或唯一通道，停止新建",
                         excluded=excluded, recovery=recovery(excluded,project_missing=project_missing))
-        reviewed = data["lines"] and standing and allowed and save_review(project,data,excluded,defer=retry)
+        if staffing:
+            reviewed=bool(standing and allowed)
+            if reviewed and new and local:
+                reviewed=(data["taskId"],data["mainTurn"],HANDOFF["review_scope"](data),
+                     time.time(),json.dumps(staffing["checked"]))
+        else:
+            reviewed = data["lines"] and standing and allowed and save_review(project,data,excluded,defer=retry)
         if new and any(row["code"] in ("waiting_approval","in_use","denied") for row in excluded):
             return dict(ready=False,reason="存在在途、审批或拒绝，保留原单，不以新建绕过",
                         excluded=excluded,recovery=recovery(excluded,active=True))
@@ -500,9 +599,10 @@ def preflight(data):
                 args["title"] = title
             check_parameters(data, call)
             HANDOFF["remember_plan"](project, data, call, identity=identity,
-                                     retry_review=reviewed if retry else None)
+                                     retry_review=reviewed if retry else None,staffing=staffing,
+                                     review=reviewed if staffing and local and not retry else None)
             return dict(ready=False, initializationOnly=True, selection=plan, nativeProject=identity,
-                        call=call)
+                        call=call,excluded=excluded,**attribution)
         advice = recovery(excluded, project_missing=project_missing)
         advice["uncheckedCount"] = len(set(project["threads"]) - seen - {main})
         reasons = {"check_existing_session": "候选会话均未加载",
@@ -528,10 +628,11 @@ def preflight(data):
         if not pending and not recovered:
             with HANDOFF["ledger"](project) as db:
                 flow["pin"](HANDOFF,db,project,data,"unstarted")
-        return dict(ready=False, reason=why, recovery=advice, excluded=excluded,
+        return dict(ready=False, reason=why, recovery=advice, excluded=excluded,**attribution,
                     notice="当前项未派发。保留原任务，继续其余已获准且无依赖的工作。"
                            "沿用本单用户明确指定的执行方式，不重复索权，不因内部选线暂停整批。")
-    mode, source, plan, observed, selected, prior = max(choices, key=lambda c: CHANNELS.index(c[0]))
+    mode, source, plan, observed, selected, prior = (choices[0] if staffing else
+                                                   max(choices, key=lambda c: CHANNELS.index(c[0])))
     notify = mode != "record"
     route = dict(projectId=data["projectId"], taskId=data["taskId"], main=main,
                  mainTurn=data["mainTurn"], source=source,
@@ -543,6 +644,8 @@ def preflight(data):
     if standard:
         route["speed"] = "standard"
     route["access"] = dict(spec, ledgerVerified=selected.get("canWriteReceipts") is True)
+    if selected.get("canWriteReceipts") is False:
+        route["access"]["ledgerDenied"]=True
     route["requestId"] = HANDOFF["request_id"](route)
     with HANDOFF["read_ledger"](project) as db:
         prior_id=db.execute("SELECT request FROM intentions WHERE task=? AND parent=?",
@@ -580,21 +683,28 @@ def preflight(data):
         route["authorizationKind"] = "standing"
     body = "\n".join(label + data[k] for k, label in
                      (("goal", "目标 "), ("scope", "范围 "), ("evidence", "验收 ")))
+    if staffing:
+        body += HANDOFF["STAFF"]["instruction"](data)
+        if TRIGGERS["takeover_prompt"](body):
+            return dict(ready=False,reason="交接不得要求用户放行主控接手")
     if "大衍路由" in body or (notify and CONFLICT.search(body)):
         return dict(ready=False, reason="通道指令冲突，核对用户原文，禁止覆盖禁发")
-    body += ("\n权限 已委托范围内的常规操作自主完成，静默核本轮实际读写与工具许可，不重复请示。优先已获权的只读 API、搜索或 CLI。"
-             "不调用非必需的受限工具，不为签收或回执提权。受阻时报告具体缺口，禁止绕过审批。")
+    body += "\n核本轮权限，授权内自主执行，跳过非必需工具，不提权、不绕审批。"
     if data.get("objective"):
         route["objectiveId"]=flow["objective"](HANDOFF,project,data)[0]
-        body += "\n本单按原目标分项验真交付并独立回执。内部协调走 dependency，重大变化或本人必办立即 blocker，主控验齐合报。"
-    body += "\n收尾 " + TRIGGERS["NO_WAIT"]
+        if staffing:
+            route["resultMode"]=staffing["design"]["resultMode"]
+        body += ("\n交付留本会话，用户在这里验收和跟进。完成用 finish，获权只报 status 与入口，依赖、故障和本人必办按约回传。"
+                 if route.get("resultMode")=="session" else
+                 "\n按原约定交付本分项，协调走 dependency，齐备后由主控汇报。")
+    body += "\n无独立工作即结束，禁止休眠、轮询或代等。"
     if timing:
         body += " 仅按本人定时委托查重，按 execution_guide 核 scheduleCheck，未核实不承诺。"
     route["handoff"] = HANDOFF["sha"](HANDOFF["canonical"]([route, body]))
     instruction = HANDOFF["instruction"](route)
     browser_rule = ("按 browserSource 核本人原话及当前限制，仅限本单明确许可的必要操作。"
                     "使用 AI 专窗、独立标签、后台免抢焦点。禁令或撤销优先。"
-                    if browser else "本单不使用本机浏览器。沿用已授权的其他合规路径，不重复请示。")
+                    if browser else "本单不使用本机浏览器。")
     if spec.get("chromeFallback"):
         browser_rule = ("优先 API、连接器或 CLI，必要时先内置。仅内置缺失、连接失败、所需页面、登录态或功能不可用时，"
                         "按 execution_guide 实时核 browserCheck，通过即用本机 Chrome，无需另问或等接管。"
@@ -605,14 +715,14 @@ def preflight(data):
     call = dict(tool="send_message_to_thread", arguments=args)
     check_parameters(data, call)
     if standard:
-        stage = SPEED["stage"](HANDOFF,project,data,source,prior or observed["turn"])
+        stage = SPEED["stage"](HANDOFF,project,data,source,prior or observed["turn"],staffing=staffing)
         if stage:
-            return stage
+            return dict(stage,**attribution)
         plan = dict(plan,speed="standard",speedStatus="setting_verified")
-    HANDOFF["remember_plan"](project, data, call, route, fresh[1] if fresh else prior)
+    HANDOFF["remember_plan"](project, data, call, route, fresh[1] if fresh else prior,staffing=staffing)
     notice = {"explicit": "", "conditional": "已核长期许可，新专线须核本轮回传工具与权限。签收后再凭回执核对送达，无需重复授权。", "record": NOTICE}
     return dict(ready=True, afterReceipt="release", scheduleConfirmed=False, wakeAndDispatch=bool(prior), route=route, prompt=prompt, notice=notice[mode],
-                observed=observed, excluded=excluded, selection=plan, call=call)
+                observed=observed, excluded=excluded, selection=plan, call=call,**attribution)
 
 
 def verify_local_failure(project, call):
@@ -717,10 +827,12 @@ def start_local(data):
 
 def explain_stop(result):
     """Describe only this attempt. Never grant a retry or a controller takeover."""
-    if ("call" in result or result.get("speedOnly") or result.get("ready")
+    if (result.get("rosterOnly") or result.get("review") or "call" in result or result.get("speedOnly") or result.get("ready")
             or result.get("status") == "matched"):
         return result
-    if result.get("resumeUnsent"):
+    if result.get("recovery")=="complete_assignment":
+        step = "主控按原委托补全目标、责任、写域和禁扰名单，内部复核后再派。"
+    elif result.get("resumeUnsent"):
         step = "按原委托同号接续，核已登记专线并重新验速，无需用户再发指令。"
     elif result.get("recovery") == "review_original":
         step = "仅证实原创建未发出，当前不可派。保留原单，不要求用户提供口令。"

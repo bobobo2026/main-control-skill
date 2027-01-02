@@ -314,7 +314,7 @@ def fresh(row):
     return row and 0 <= time.time() - row[0] <= 120
 
 
-def stage(h, project, data, worker, prior):
+def stage(h, project, data, worker, prior, *, staffing=None):
     if not current(h, project, worker, prior):
         raise ValueError("目标执行轮已变化或仍在执行")
     path = h["session_file"](project["main"])
@@ -337,6 +337,7 @@ def stage(h, project, data, worker, prior):
         h["FLOW"]["guard"](h,db,project,data)
         h["UNSENT"]["reserve_speed"](h,db,project,data,worker,ticket)
         h["FLOW"]["seal"](h,db,project,data,ticket)
+        h["STAFF"]["seal"](h,db,project,data,ticket,worker,staffing)
         marker = stat.st_size
         db.execute("INSERT OR REPLACE INTO speed_checks VALUES(?,?,?,?,?,?,?,?,?,?)",
                    (worker,parent,ticket,fingerprint,marker,data.get("userMessageId"),
@@ -354,6 +355,7 @@ def allow_set(h, project, args, parent, grant):
             WHERE worker=? AND parent=? AND state='requested'""",(worker,parent)).fetchone()
         path = h["session_file"](project["main"])
         if (not fresh(row) or not current(h,project,worker,row[3])
+                or not h["STAFF"]["current"](h,db,project,row[5])
                 or not h["FLOW"]["may_claim"](h,db,project,row[5],parent)
                 or not h["UNSENT"]["recheck"](h,db,project,row[5],parent,worker)
                 or not row[4].endswith(":" + stream_id(path, path.stat()))

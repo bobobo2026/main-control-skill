@@ -289,8 +289,8 @@ class TestT3Watchdog(unittest.TestCase):
         self.proj_dir.mkdir(parents=True, exist_ok=True)
         self.fx = WatchdogTestFixture(Path(self.tmp.name))
         self.clock = FakeClock()
-        self.fx.add_project("proj-cn", "Claude视频中国风", str(self.proj_dir))
-        self.fx.add_thread("ceo-cn", "proj-cn", "⭐ Claude视频中国风｜大衍")
+        self.fx.add_project("proj-cn", "示例项目12", str(self.proj_dir))
+        self.fx.add_thread("ceo-cn", "proj-cn", "⭐ 示例项目12｜大衍")
         self.fx.add_thread("worker-ze", "proj-cn", "专线 · 泽（中国风 · 历史人文）")
         self.fx.add_thread("worker-x", "proj-cn", "专线 · X 实操长文")
         self.fx.add_thread("thread:hub:01", "proj-cn", "🏛️ 全局异常与回执收发秘书")
@@ -323,7 +323,7 @@ class TestT3Watchdog(unittest.TestCase):
             ordinal=6,
             status="failed",
             origin="mcp",
-            prompt_text="任务编号：T-261214-01\n[接力回执：relay]\n请制作圣约翰成片",
+            prompt_text="任务编号：T-261214-01\n[接力回执：relay]\n请制作示例项目34成片",
             error_failure={
                 "class": "transport_error",
                 "code": "STREAM_IDLE_TIMEOUT",
@@ -360,7 +360,7 @@ class TestT3Watchdog(unittest.TestCase):
             ordinal=8,
             status="completed",
             origin="bg",
-            assistant_text="圣约翰旧址成片与字幕校验已全部收口交付，详见 [成片清单](https://my.feishu.cn/docx/StJohn01)。",
+            assistant_text="示例项目34旧址成片与字幕校验已全部收口交付，详见 [成片清单](https://my.feishu.cn/docx/Example01)。",
         )
         self.engine.poll_once()
         # 静默未满 90s 前暂不发主控简报
@@ -378,13 +378,13 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertIn("T-261214-01", brief)
         self.assertIn("STREAM_IDLE_TIMEOUT", brief)
         self.assertIn("自动唤醒续跑自愈 1 次", brief)
-        self.assertIn("圣约翰旧址成片与字幕校验已全部收口交付", brief)
+        self.assertIn("示例项目34旧址成片与字幕校验已全部收口交付", brief)
 
         deliv = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
         proj_key = canonical_project_root(str(self.proj_dir))
         self.assertIn(proj_key, deliv["projects"])
         self.assertEqual(deliv["projects"][proj_key][0]["task_id"], "T-261214-01")
-        self.assertEqual(deliv["projects"][proj_key][0]["links"][0]["url"], "https://my.feishu.cn/docx/StJohn01")
+        self.assertEqual(deliv["projects"][proj_key][0]["links"][0]["url"], "https://my.feishu.cn/docx/Example01")
 
     def test_second_consecutive_timeout_trips_breaker_and_alerts_human_and_ceo(self) -> None:
         err = {
@@ -547,7 +547,7 @@ class TestT3Watchdog(unittest.TestCase):
         js_path = self.fx.runtime / "live-snapshot.js"
         self.assertTrue(js_path.is_file())
         html_text = html_path.read_text(encoding="utf-8")
-        self.assertIn("Claude视频中国风", html_text)
+        self.assertIn("示例项目12", html_text)
         self.assertNotIn("mocksecret", html_text)
         self.assertNotIn("relay.t3.codes/v1/hooks/mock", html_text)
 
@@ -557,26 +557,26 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertFalse(is_ceo_title("🧭 ｜大衍4.1"))
         # 新版 v3.0 契约：🧠 <项目名>｜大衍3（及大衍\d*）
         self.assertTrue(is_ceo_title("🧠 main-control-skill｜大衍3"))
-        self.assertTrue(is_ceo_title("🧠 Spacebit｜大衍3"))
-        self.assertTrue(is_ceo_title("🧠 亚马逊森林｜大衍3"))
-        self.assertTrue(is_ceo_title("🧠 Spacebit | 大衍3"))
-        self.assertTrue(is_ceo_title("🧠 Spacebit｜大衍4"))
-        self.assertTrue(is_ceo_title("🧠 Spacebit｜大衍"))
+        self.assertTrue(is_ceo_title("🧠 示例项目17｜大衍3"))
+        self.assertTrue(is_ceo_title("🧠 示例项目1｜大衍3"))
+        self.assertTrue(is_ceo_title("🧠 示例项目17 | 大衍3"))
+        self.assertTrue(is_ceo_title("🧠 示例项目17｜大衍4"))
+        self.assertTrue(is_ceo_title("🧠 示例项目17｜大衍"))
         # 向下兼容旧版 ⭐ <项目名>｜大衍 / ⭐ <项目名>｜主控 / ⭐👑 <项目名>｜主控 及通用 ｜大衍\d* / ｜主控
-        self.assertTrue(is_ceo_title("⭐ Claude视频中国风｜大衍"))
-        self.assertTrue(is_ceo_title("⭐ Spacebit官网｜大衍"))
-        self.assertTrue(is_ceo_title("⭐ 星图｜主控"))
-        self.assertTrue(is_ceo_title("⭐👑 星图｜主控"))
-        self.assertTrue(is_ceo_title("⭐ 👑 星图｜主控"))
-        self.assertTrue(is_ceo_title("Spacebit｜大衍3"))
-        self.assertTrue(is_ceo_title("Spacebit｜大衍"))
-        self.assertTrue(is_ceo_title("星图｜主控"))
+        self.assertTrue(is_ceo_title("⭐ 示例项目12｜大衍"))
+        self.assertTrue(is_ceo_title("⭐ 示例项目17官网｜大衍"))
+        self.assertTrue(is_ceo_title("⭐ 示例项目36｜主控"))
+        self.assertTrue(is_ceo_title("⭐👑 示例项目36｜主控"))
+        self.assertTrue(is_ceo_title("⭐ 👑 示例项目36｜主控"))
+        self.assertTrue(is_ceo_title("示例项目17｜大衍3"))
+        self.assertTrue(is_ceo_title("示例项目17｜大衍"))
+        self.assertTrue(is_ceo_title("示例项目36｜主控"))
         # 负向：普通持久执行容器、秘书线程与缺项目名畸形标题绝不误判为主控
         self.assertFalse(is_ceo_title("main-control-skill ｜ 周目标进度看板"))
         self.assertFalse(is_ceo_title("main-control-skill ｜ 异常监听与事件唤醒"))
         self.assertFalse(is_ceo_title("main-control-skill ｜ 主控越界治理"))
         self.assertFalse(is_ceo_title("main-control-skill ｜ 大衍3看板升级"))
-        self.assertFalse(is_ceo_title("星图 ｜ 大盘与遥测引擎"))
+        self.assertFalse(is_ceo_title("示例项目36 ｜ 大盘与遥测引擎"))
         self.assertFalse(is_ceo_title("🏛️ 全局异常与回执收发秘书"))
         self.assertFalse(is_ceo_title("🧠 ｜大衍3"))
         self.assertFalse(is_ceo_title("⭐ ｜大衍"))
@@ -585,10 +585,10 @@ class TestT3Watchdog(unittest.TestCase):
         self.assertFalse(is_ceo_title(""))
         self.assertFalse(is_ceo_title(None))
         # 世代优先级排序验证：v4 🧭 大衍4.x > v3 🧠 大衍3 > v2 ⭐ 大衍 > 皇冠主控 > 基础主控 > 非主控(0)
-        self.assertGreater(ceo_title_rank("🧭 main-control-skill｜大衍4.2"), ceo_title_rank("🧠 Spacebit｜大衍3"))
-        self.assertGreater(ceo_title_rank("🧠 Spacebit｜大衍3"), ceo_title_rank("⭐ Spacebit｜大衍"))
-        self.assertGreater(ceo_title_rank("⭐ Spacebit｜大衍"), ceo_title_rank("⭐👑 Spacebit｜主控"))
-        self.assertGreater(ceo_title_rank("⭐👑 Spacebit｜主控"), ceo_title_rank("⭐ Spacebit｜主控"))
+        self.assertGreater(ceo_title_rank("🧭 main-control-skill｜大衍4.2"), ceo_title_rank("🧠 示例项目17｜大衍3"))
+        self.assertGreater(ceo_title_rank("🧠 示例项目17｜大衍3"), ceo_title_rank("⭐ 示例项目17｜大衍"))
+        self.assertGreater(ceo_title_rank("⭐ 示例项目17｜大衍"), ceo_title_rank("⭐👑 示例项目17｜主控"))
+        self.assertGreater(ceo_title_rank("⭐👑 示例项目17｜主控"), ceo_title_rank("⭐ 示例项目17｜主控"))
         self.assertEqual(ceo_title_rank("main-control-skill ｜ 周目标进度看板"), 0)
 
     def test_terminal_single_baton_silently_records_deliverable_without_waking_ceo(self) -> None:
@@ -604,11 +604,11 @@ class TestT3Watchdog(unittest.TestCase):
 
             reply = (
                 "已完成「商业报价方案」定稿并提交 PR，核心接口全绿。\n\n"
-                "- 飞书交付：[二期商业报价方案](https://my.feishu.cn/docx/AyrQdmahFoNMPPxEtY7c7NIjnlX)\n"
+                "- 飞书交付：[示例交付方案](https://my.feishu.cn/docx/ExampleDoc01)\n"
                 "- 代码审查：https://github.com/acme/demo-app/pull/128\n"
                 "- 噪音过滤样本：![图](https://raw.githubusercontent.com/acme/demo-app/main/a.png) "
                 "https://img.shields.io/badge/build-passing-green "
-                "https://spacebit.cn/admin#token=<TOKEN> "
+                "https://demo.example.org/admin#token=<TOKEN> "
                 "https://localhost:3000/test "
                 "https://relay.t3.codes/v1/hooks/secret\n"
             )
@@ -650,7 +650,7 @@ class TestT3Watchdog(unittest.TestCase):
             self.assertEqual(
                 item["links"],
                 [
-                    {"label": "二期商业报价方案", "url": "https://my.feishu.cn/docx/AyrQdmahFoNMPPxEtY7c7NIjnlX"},
+                    {"label": "示例交付方案", "url": "https://my.feishu.cn/docx/ExampleDoc01"},
                     {"label": "PR #128 (demo-app)", "url": "https://github.com/acme/demo-app/pull/128"},
                 ],
             )
@@ -682,7 +682,7 @@ class TestT3Watchdog(unittest.TestCase):
             status="completed",
             origin="mcp",
             prompt_text="[t3-watchdog 自动续跑 | retry-1] 请从中断处继续",
-            assistant_text="渲染已自愈并完成导出：https://spacebit.cn/matrix-demo/v2/",
+            assistant_text="渲染已自愈并完成导出：https://demo.example.org/matrix-demo/v2/",
             completed_at="2026-12-14T10:30:00Z",
         )
         self.engine.poll_once()
@@ -693,7 +693,7 @@ class TestT3Watchdog(unittest.TestCase):
         doc = json.loads(self.deliverables_path.read_text(encoding="utf-8"))
         rec = doc["projects"][canonical_project_root(str(self.proj_dir))][0]
         self.assertEqual(rec["task_id"], "T-261214-31")
-        self.assertEqual(rec["links"][0]["url"], "https://spacebit.cn/matrix-demo/v2/")
+        self.assertEqual(rec["links"][0]["url"], "https://demo.example.org/matrix-demo/v2/")
 
     def test_proactive_disabled_suppresses_relay_but_allows_failure_escalation(self) -> None:
         # 写入 proactive_enabled: false（附带尾部斜杠验证路径归一）
@@ -703,7 +703,7 @@ class TestT3Watchdog(unittest.TestCase):
                     "version": 1,
                     "projects": {
                         str(self.proj_dir) + "/": {
-                            "project_name": "Claude视频中国风",
+                            "project_name": "示例项目12",
                             "proactive_enabled": False,
                         }
                     },
@@ -878,7 +878,7 @@ class TestT3Watchdog(unittest.TestCase):
             status="completed",
             origin="mcp",
             prompt_text="任务编号：T-261214-81 发布演示页",
-            assistant_text="演示页已发布：[Matrix Demo](https://spacebit.cn/matrix-demo/v2/)",
+            assistant_text="演示页已发布：[Matrix Demo](https://demo.example.org/matrix-demo/v2/)",
             completed_at="2026-12-14T14:00:00Z",
         )
         self.fx.emit_run(
@@ -898,15 +898,15 @@ class TestT3Watchdog(unittest.TestCase):
         items = doc["projects"][canonical_project_root(str(self.proj_dir))]
         self.assertEqual(items[0]["thread_id"], "worker-x")
         self.assertEqual(items[0]["task_id"], "T-261214-81")
-        self.assertEqual(items[0]["links"][0]["url"], "https://spacebit.cn/matrix-demo/v2/")
+        self.assertEqual(items[0]["links"][0]["url"], "https://demo.example.org/matrix-demo/v2/")
 
     def test_legacy_non_relay_bucket_in_state_is_silenced_on_flush(self) -> None:
         now = self.clock()
         self.engine.state["project_buckets"]["proj-cn"] = {
             "project_id": "proj-cn",
-            "project_title": "Claude视频中国风",
+            "project_title": "示例项目12",
             "ceo_thread_id": "ceo-cn",
-            "ceo_title": "⭐ Claude视频中国风｜大衍",
+            "ceo_title": "⭐ 示例项目12｜大衍",
             "first_at": now - 100,
             "last_at": now - 100,
             "next_check_at": now - 10,
@@ -1108,7 +1108,7 @@ class TestT3Watchdog(unittest.TestCase):
         self.engine.state["pending_propulsion"]["proj-cn"] = {
             "due_at": now - 10,
             "project_id": "proj-cn",
-            "project_title": "Claude视频中国风",
+            "project_title": "示例项目12",
             "workspace_root": str(self.proj_dir),
             "ceo_thread_id": "ceo-cn",
         }
@@ -1358,28 +1358,28 @@ class TestT3Watchdog(unittest.TestCase):
     def test_resolve_ceo_thread_registry_priority_and_dayan3_fallback_ranking(self) -> None:
         from dashboard_exporter import build_live_snapshot
 
-        p_sb = Path(self.tmp.name) / "Spacebit"
+        p_sb = Path(self.tmp.name) / "示例项目17"
         p_sb.mkdir()
-        self.fx.add_project("proj-sb", "Spacebit", root=str(p_sb))
-        # 同项目同时存在旧版 ⭐ 主控（更新更晚）与新版 🧠 大衍3 -> 标题回退应优先选中 🧠 Spacebit｜大衍3
-        self.fx.add_thread("ceo-sb-legacy", "proj-sb", "⭐ Spacebit｜大衍", updated_at="2026-12-15T12:00:00Z")
-        self.fx.add_thread("ceo-sb-v3", "proj-sb", "🧠 Spacebit｜大衍3", updated_at="2026-12-15T11:00:00Z")
-        self.fx.add_thread("worker-sb-seo", "proj-sb", "Spacebit ｜ SEO与增长", updated_at="2026-12-15T13:00:00Z")
+        self.fx.add_project("proj-sb", "示例项目17", root=str(p_sb))
+        # 同项目同时存在旧版 ⭐ 主控（更新更晚）与新版 🧠 大衍3 -> 标题回退应优先选中 🧠 示例项目17｜大衍3
+        self.fx.add_thread("ceo-sb-legacy", "proj-sb", "⭐ 示例项目17｜大衍", updated_at="2026-12-15T12:00:00Z")
+        self.fx.add_thread("ceo-sb-v3", "proj-sb", "🧠 示例项目17｜大衍3", updated_at="2026-12-15T11:00:00Z")
+        self.fx.add_thread("worker-sb-seo", "proj-sb", "示例项目17 ｜ SEO与增长", updated_at="2026-12-15T13:00:00Z")
 
         # 仅存在历史 ⭐ 主控的项目继续 100% 兼容
         p_leg = Path(self.tmp.name) / "LegacyProj"
         p_leg.mkdir()
-        self.fx.add_project("proj-leg", "星图旧版", root=str(p_leg))
-        self.fx.add_thread("ceo-leg", "proj-leg", "⭐ 星图旧版｜主控", updated_at="2026-12-15T10:00:00Z")
+        self.fx.add_project("proj-leg", "示例项目36旧版", root=str(p_leg))
+        self.fx.add_thread("ceo-leg", "proj-leg", "⭐ 示例项目36旧版｜主控", updated_at="2026-12-15T10:00:00Z")
 
         with self.engine._connect_ro() as conn:
             resolved_sb = self.engine._resolve_ceo_thread(conn, "proj-sb", str(p_sb))
-            self.assertEqual(resolved_sb, ("ceo-sb-v3", "🧠 Spacebit｜大衍3"))
+            self.assertEqual(resolved_sb, ("ceo-sb-v3", "🧠 示例项目17｜大衍3"))
 
             resolved_leg = self.engine._resolve_ceo_thread(conn, "proj-leg", str(p_leg))
-            self.assertEqual(resolved_leg, ("ceo-leg", "⭐ 星图旧版｜主控"))
+            self.assertEqual(resolved_leg, ("ceo-leg", "⭐ 示例项目36旧版｜主控"))
 
-        # dashboard_exporter 同样优先命中 🧠 Spacebit｜大衍3，不被旧版 ⭐ 覆盖
+        # dashboard_exporter 同样优先命中 🧠 示例项目17｜大衍3，不被旧版 ⭐ 覆盖
         snap_fb = build_live_snapshot(
             db_path=self.fx.db_path,
             runtime_dir=self.fx.runtime,
@@ -1392,7 +1392,7 @@ class TestT3Watchdog(unittest.TestCase):
         )
         sb_proj_fb = next(p for p in snap_fb["projects"] if p["project_id"] == "proj-sb")
         self.assertEqual(sb_proj_fb["ceo_thread_id"], "ceo-sb-v3")
-        self.assertEqual(sb_proj_fb["ceo_title"], "🧠 Spacebit｜大衍3")
+        self.assertEqual(sb_proj_fb["ceo_title"], "🧠 示例项目17｜大衍3")
         self.assertTrue(sb_proj_fb["ceo_upgraded_crown"])
 
         # 当注册表显式绑定了指定主控 ID 时，注册表优先级高于一切标题回退
@@ -1405,7 +1405,7 @@ class TestT3Watchdog(unittest.TestCase):
                         {
                             "root": str(p_sb),
                             "main_thread_id": "ceo-sb-legacy",
-                            "title": "⭐ Spacebit｜大衍",
+                            "title": "⭐ 示例项目17｜大衍",
                             "enabled": True,
                         }
                     ],
@@ -1416,7 +1416,7 @@ class TestT3Watchdog(unittest.TestCase):
         )
         with self.engine._connect_ro() as conn:
             resolved_reg = self.engine._resolve_ceo_thread(conn, "proj-sb", str(p_sb))
-            self.assertEqual(resolved_reg, ("ceo-sb-legacy", "⭐ Spacebit｜大衍"))
+            self.assertEqual(resolved_reg, ("ceo-sb-legacy", "⭐ 示例项目17｜大衍"))
 
         snap_reg = build_live_snapshot(
             db_path=self.fx.db_path,
@@ -1446,7 +1446,7 @@ class TestT3Watchdog(unittest.TestCase):
             status="completed",
             origin="mcp",
             prompt_text="任务编号：T-261215-80\n[接力回执：relay]\n请巡检项目进展",
-            assistant_text="已完成全线派发，验收看板见 https://spacebit.cn/mcs-truth-board/",
+            assistant_text="已完成全线派发，验收看板见 https://demo.example.org/example-board/",
         )
         self.engine.poll_once()
         self.clock.advance(100)
@@ -1537,7 +1537,7 @@ class TestT3Watchdog(unittest.TestCase):
             status="completed",
             origin="mcp",
             prompt_text="任务编号：T-261215-82 升级周目标进度看板",
-            assistant_text="T-261215-82 已完成周目标进度看板升级，预览地址：https://spacebit.cn/mcs-board-v3/",
+            assistant_text="T-261215-82 已完成周目标进度看板升级，预览地址：https://demo.example.org/example-board-v3/",
         )
         self.engine.poll_once()
         # 执行容器交付正常落盘，且仅包含 worker-mcs-board（不含 ceo-mcs-v3）

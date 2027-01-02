@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as tmp:
                  revoked=False,explicitPermission=True,noNotify=False,otherChannel=False)
 
     def call(name,data=None,actor=main,*flags):
-        return json.loads(subprocess.check_output(["python3",str(folder/(name+".py")),*flags],
+        return json.loads(subprocess.check_output(["python3",str(Path(__file__).resolve().with_name("test_legacy_orders.py") if name=="dispatch" and not flags else folder/(name+".py")),*flags],
             input=json.dumps(data).encode(),cwd=tmp,env=dict(env,CODEX_THREAD_ID=actor)))
 
     def plan(task, **kw):

@@ -11,6 +11,8 @@ def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS intentions(
         task TEXT,parent TEXT,request TEXT,signature TEXT,mark INTEGER,phase TEXT,
         PRIMARY KEY(task,parent))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS approval_marks(
+        ref TEXT PRIMARY KEY, stamp TEXT, expected TEXT)""")
     db.execute("""CREATE TABLE IF NOT EXISTS objectives(
         objective TEXT, task TEXT, request TEXT UNIQUE, PRIMARY KEY(objective,task))""")
     db.execute("""CREATE TABLE IF NOT EXISTS intent_order(
@@ -308,7 +310,97 @@ def inspect_only(h,p,d):
             return True
 
 
-def pin_approval(h,db,task,signed):
+def command_history(h,worker,turn):
+    """Only native command identities and transitions, never the command or its output."""
+    history=[]
+    for ev in h["host_events"](worker,turn.encode()):
+        if ev.get("turn_id")!=turn or ev.get("thread_id")!=worker:
+            continue
+        kind,item=ev.get("type"),ev.get("item") or {}
+        if kind not in ("item_started","item_completed") or item.get("type")!="CommandExecution":
+            continue
+        ident=item.get("id")
+        if not isinstance(ident,str) or not ident.strip():
+            raise ValueError("缺少执行项标识")
+        code=item.get("exit_code")
+        ok=(item.get("status")=="completed" and type(code) is int and code==0 and not item.get("error"))
+        history.append((kind,ident,ok))
+    return history
+
+
+def mark_approval(h,db,route,turn,blocker=None,last=None):
+    # The controller and worker may observe the hold in either order. Keep
+    # independent checkpoints so a replay cannot resolve a later approval.
+    if route.get("resultMode")!="session" or not h["uuid"](turn):
+        return
+    ref=digest(h,[route,turn,blocker])
+    expected=None
+    try:
+        stamp=digest(h,command_history(h,route["source"],turn))
+        # A truncated repeat observation must not erase a known item constraint.
+        items=[i for i in (last or {}).get("items") or () if i.get("status")=="waitingOnApproval"
+               or "waitingOnApproval" in (i.get("activeFlags") or ())]
+        if items:
+            item,=items
+            if item.get("type") not in ("commandExecution","CommandExecution") or not item.get("id"):
+                raise ValueError("审批项不能由命令结果核实")
+            expected=digest(h,item["id"])
+    except h["ERRORS"]:
+        # Missing native evidence must not suppress a blocker or become
+        # positive evidence on a later truncated preview.
+        stamp=expected=""
+    db.execute("""INSERT INTO approval_marks VALUES(?,?,?)
+        ON CONFLICT(ref) DO UPDATE SET stamp=excluded.stamp,
+        expected=coalesce(excluded.expected,approval_marks.expected)""",(ref,stamp,expected))
+
+
+def approval_resumed(h,db,route,turn,key):
+    """A visible blocker plus its owner's verified finish and fresh native progress.
+    This only reconciles a completed delivery. It never grants host approval.
+    """
+    worker=route["source"]
+    if db.execute("SELECT route FROM assignments WHERE worker=? AND turn=?",
+                  (worker,turn)).fetchall()!=[(h["canonical"](route),)]:
+        return False
+    try:
+        events=command_history(h,worker,turn)
+    except h["ERRORS"]:
+        return False
+    if not events or events[-1][0]!="item_completed" or not events[-1][2]:
+        return False
+    before=events[:-1]
+    ident=events[-1][1]
+    if any(kind=="item_completed" and name==ident for kind,name,_ in before):
+        return False
+    pending=set()
+    for kind,name,_ in before:
+        if kind=="item_started":
+            pending.add(name)
+        else:
+            pending.discard(name)
+    if pending and pending!={ident}:
+        return False
+    # Some hosts include a start only after approval. Without a start,
+    # require a unique new successful completion since both observations.
+    stamps={digest(h,before)}
+    if before and before[-1][:2]==("item_started",ident):
+        stamps.add(digest(h,before[:-1]))
+    for marker in (None,key):
+        row=db.execute("SELECT stamp,expected FROM approval_marks WHERE ref=?",
+                       (digest(h,[route,turn,marker]),)).fetchone()
+        if not row or row[0] not in stamps or row[1] not in (None,digest(h,ident)):
+            return False
+    return True
+
+
+def session_event(db,raw,turn):
+    row=db.execute("""SELECT event FROM notifications WHERE route=? AND turn=?
+        AND event IN ('session','blocker') AND state!='superseded' ORDER BY rowid DESC LIMIT 1""",
+        (raw,turn)).fetchone()
+    return row and row[0]
+
+
+def pin_approval(h,db,task,signed,last=None):
     """Use the signed parent even if this is a pre-intentions ledger."""
     parent,raw=signed
     route=json.loads(raw)
@@ -316,6 +408,12 @@ def pin_approval(h,db,task,signed):
     if (route["taskId"],route["mainTurn"])!=(task,parent):
         raise ValueError("审批签收归属冲突，保留原单")
     rid=h["request_id"](route)
+    if route.get("resultMode")=="session":
+        turn,=db.execute("SELECT turn FROM assignments WHERE route=?",(raw,)).fetchone()
+        # A stale preflight cannot re-open an already delivered session.
+        if session_event(db,raw,turn)=="session":
+            return
+        mark_approval(h,db,route,turn,last=last)
     # The original attempt fixes its place in history. Never give a migrated
     # approval a new request or pretend that it had a verified plan signature.
     first,=db.execute("SELECT min(rowid) FROM attempts WHERE task=? AND parent=?",(task,parent)).fetchone()
@@ -451,7 +549,7 @@ def may_claim(h,db,p,ticket,parent):
         original=json.loads(previous)
         if original:
             if (owners[-1][2]!=previous or not owners[-1][3]
-                    or db.execute("SELECT 1 FROM notifications WHERE request=? AND event='summary'",(rid,)).fetchone()
+                    or db.execute("SELECT 1 FROM notifications WHERE request=? AND event IN ('summary','session')",(rid,)).fetchone()
                     or db.execute("SELECT 1 FROM reports WHERE task=? AND event='summary'",(rid,)).fetchone()):
                 return False
             turn=owners[-1][3]
@@ -505,7 +603,7 @@ def guard(h,db,p,d):
         oldturn,=db.execute("SELECT turn FROM assignments WHERE route=?",(h["canonical"](origin),)).fetchone()
         rid=h["request_id"](origin)
         if (db.execute("SELECT 1 FROM reports WHERE task=? AND event='summary'",(rid,)).fetchone()
-                or db.execute("SELECT 1 FROM notifications WHERE request=? AND event='summary'",(rid,)).fetchone()):
+                or db.execute("SELECT 1 FROM notifications WHERE request=? AND event IN ('summary','session')",(rid,)).fetchone()):
             raise ValueError("原单已验收，核实交付，勿重发")
         ended=[ev["type"] for ev in h["host_events"](origin["source"],oldturn.encode())
                if ev.get("turn_id")==oldturn and ev["type"] in ("task_complete","turn_aborted")]
@@ -539,16 +637,13 @@ def pin(h,db,p,d,phase):
         bind(h,db,p,d,phase=phase)
 
 
-def select(h,db,p,d):
-    """Order by the start of the intent, never by the arrival of a result."""
-    if db is None:
-        return None
+def catalog(h,db,p,*,board=False):
     idx={}
     def add(task,parent):
         return idx.setdefault((task,parent),dict(taskId=task,mainTurn=parent,records=[],attempts=[]))
     if has(db,"intentions"):
         for seq,t,b,r,mark,phase in db.execute("SELECT rowid,task,parent,request,mark,phase FROM intentions ORDER BY rowid"):
-            if phase=="in_flight" and resolved_observation(h,db,p,t,b,r,mark):
+            if phase=="in_flight" and not board and resolved_observation(h,db,p,t,b,r,mark):
                 continue
             add(t,b).update(requestId=r,rank=(mark,1,seq),stage=phase)
     if has(db,"attempts"):
@@ -568,11 +663,176 @@ def select(h,db,p,d):
             if row.setdefault("requestId",rid)!=rid:
                 raise ValueError("原委托不唯一")
             row["records"].append((route,turn,recorded,ph))
+    return idx
+
+
+def track_changes(db):
+    """Observation times of durable transitions only. Never backfill from read time."""
+    db.execute("""CREATE TABLE IF NOT EXISTS session_clock(
+        task TEXT,parent TEXT,at TEXT NOT NULL,PRIMARY KEY(task,parent))""")
+    for table,fields in (("intentions",("phase",)),("attempts",("state","target")),
+                         ("assignments",("turn","recorded")),("notifications",("state",))):
+        changed=" OR ".join(f"OLD.{f} IS NOT NEW.{f}" for f in fields)
+        origin=("a.task,a.parent FROM assignments a WHERE a.route=NEW.route AND a.turn=NEW.turn AND NEW.event!='status'"
+                if table=="notifications" else "NEW.task,NEW.parent")
+        for event in ("INSERT","UPDATE"):
+            when="" if event=="INSERT" else " WHEN "+changed
+            db.execute(f"""CREATE TEMP TRIGGER stamp_{table}_{event} AFTER {event} ON {table}{when}
+                BEGIN
+                  INSERT INTO session_clock(at,task,parent)
+                  SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now'),{origin}
+                  ON CONFLICT(task,parent) DO UPDATE SET at=excluded.at;
+                END""")
+
+
+def entry(h,task,worker):
+    if not h["uuid"](worker) or not re.fullmatch(r"[\w.-]+",task):
+        raise ValueError("执行入口未核实")
+    link="codex://threads/"+worker
+    return dict(threadId=worker,threadLink=link,entry=f"[{task}]({link})")
+
+
+def board_row(h,row,workers,events,clock,designs):
+    task,parent,rid=row["taskId"],row["mainTurn"],row["requestId"]
+    stage=row.get("stage","unconfirmed")
+    records=row["records"]
+    item=dict(taskId=task,mainTurn=parent,requestId=rid,updatedAt=clock.get((task,parent)))
+    w=designs.get((rid,parent))
+    if w:
+        item["work"]={k:w[k] for k in ("object","version","duty","lead") if k in w}
+    if row["attempts"]:
+        kind,state,dst=row["attempts"][-1]
+        item.update(kind=kind,attemptState=state)
+        records=[v for v in records if kind=="business" and v[0]["source"]==dst]
+        stage={"failed":"not_delivered","planned":"planned","sending":"unconfirmed"}.get(state,"unconfirmed")
+        if kind!="business" and state=="verified":
+            stage="initialized" if kind=="create" else "awake"
+            if dst in workers:
+                item.update(entry(h,task,dst))
+    if len(records)==1:
+        route,turn,recorded,_=records[0]
+        if turn and h["uuid"](turn) and route["source"] in workers:
+            if route.get("objectiveId") and route["objectiveId"]!=row.get("objectiveId"):
+                raise ValueError("本项签收与原目标不一致")
+            item.update(entry(h,task,route["source"]),sourceTurn=turn,
+                        evidence="receipt" if recorded else "native")
+            stage="accepted"
+            for event,state in events.get((h["canonical"](route),turn),[]):
+                if event=="blocker":
+                    stage="blocked"
+                elif event=="session" and state=="local":
+                    stage="delivered_here"
+                elif event=="status":
+                    item["statusNotice"]=state
+                elif event=="summary":
+                    stage="reported" if state=="reported" else "verified_pending"
+        elif turn:
+            stage="unconfirmed"
+    elif len(records)>1:
+        stage="ambiguous"
+    if row.get("stage") in ("approval","in_flight") and stage not in ("reported","delivered_here"):
+        stage=row["stage"]
+    return dict(item,stage=stage)
+
+
+def overview(h,d):
+    """One read transaction. No probes, receipts or message bodies in the projection."""
+    p=h["project_for"](d["projectId"])
+    workers=h["STAFF"]["registered"](h,p)
+    worker=d.get("threadId")
+    if worker is not None and worker not in workers:
+        raise ValueError("只查本项目已登记的执行会话")
+    out=dict(projectId=p["project_id"],objectives=[],mayDispatch=False)
+    with h["read_ledger"](p) as db:
+        if db is None:
+            return out
+        db.execute("BEGIN")
+        clock={(t,b):v for t,b,v in db.execute("SELECT task,parent,at FROM session_clock")} if has(db,"session_clock") else {}
+        events={}
+        if has(db,"notifications"):
+            for raw,turn,event,state in db.execute("""SELECT route,turn,event,state FROM notifications
+                    WHERE state!='superseded' ORDER BY rowid"""):
+                events.setdefault((raw,turn),[]).append((event,state))
+        designs={}
+        if has(db,"work_checks") and has(db,"attempts"):
+            for rid,b,raw in db.execute("""SELECT w.request,t.parent,w.design FROM attempts t JOIN work_checks w
+                    ON w.ticket=t.call_hash ORDER BY t.rowid"""):
+                designs[rid,b]=json.loads(raw)
+        groups={}
+        anchors={}
+        if has(db,"objectives"):
+            for g,t,rid in db.execute("SELECT objective,task,request FROM objectives ORDER BY rowid"):
+                groups.setdefault(g,{})[t]=dict(taskId=t,requestId=rid,updatedAt=None,
+                                                  stage="unassigned" if not rid else "unconfirmed")
+                if rid:
+                    anchors[rid]=g
+        # A speed ticket is not a business dispatch. Include it without
+        # reserving a task, forging an assignment or linking the candidate.
+        rows=catalog(h,db,p,board=True)
+        if all(has(db,t) for t in ("speed_checks","intent_checks","work_checks")):
+            for name,parent,rid,g,raw,epoch,issued in db.execute("""SELECT i.task,i.parent,i.request,w.objective,w.design,
+                    s.issued,strftime('%Y-%m-%dT%H:%M:%fZ',s.issued,'unixepoch')
+                    FROM speed_checks s JOIN intent_checks i USING(ticket) JOIN work_checks w USING(ticket)
+                    WHERE s.state IN ('setting','requested')"""):
+                if (name,parent) in rows or not h["SPEED"]["fresh"]((epoch,)):
+                    continue
+                rows[name,parent]=dict(taskId=name,mainTurn=parent,requestId=rid,stage="speed_pending",
+                                       records=[],attempts=[])
+                designs[rid,parent]=json.loads(raw)
+                clock[name,parent]=issued
+                anchors.setdefault(rid,g)
+        for row in sorted(rows.values(),key=lambda r:r.get("rank",(r.get("legacy",0),0,0))):
+            task,parent=row["taskId"],row["mainTurn"]
+            rid=row.setdefault("requestId",default_id(h,p,task,parent))
+            g=row["objectiveId"]=anchors.get(rid,rid)
+            parts=groups.setdefault(g,{})
+            old=parts.get(task,{})
+            if old.get("requestId") not in (None,rid):
+                raise ValueError("原单归属冲突")
+            item=board_row(h,row,workers,events,clock,designs)
+            if "mainTurn" in old:
+                chain=old.pop("previous",[])
+                item["previous"]=chain+[old]
+            parts[task]=item
+        for g,parts in groups.items():
+            if d.get("objectiveId") and d["objectiveId"]!=g:
+                continue
+            rows=[i for i in parts.values() if all(d.get(k) in (None,i.get(k)) for k in ("taskId","requestId"))]
+            if worker is not None:
+                rows=[i for i in rows if any(t.get("threadId")==worker for t in (i,*i.get("previous",[])))]
+            if not rows:
+                continue
+            done=sum(i["stage"] in ("delivered_here","reported") for i in parts.values())
+            if done==len(parts) and not any(d.get(k) for k in ("includeClosed","taskId","requestId","objectiveId","threadId")):
+                continue
+            out["objectives"].append(dict(objectiveId=g,tasks=rows,total=len(parts),delivered=done))
+    if d.get("verifyTurn") is True:
+        if not d.get("requestId"):
+            raise ValueError("定向核实需指定原始 requestId")
+        for group in out["objectives"]:
+            for item in group["tasks"]:
+                for t in (item,*item.get("previous",[])):
+                    if t.get("sourceTurn") and (worker is None and t is item or worker==t["threadId"]):
+                        t["execution"]=h["turn_progress"](t["threadId"],t["sourceTurn"])
+    return out
+
+
+def select(h,db,p,d):
+    """Order by the start of the intent, never by the arrival of a result."""
+    if db is None:
+        return None
+    idx=catalog(h,db,p)
     groups={}
     anchors=dict(db.execute("SELECT request,objective FROM objectives WHERE request IS NOT NULL")) if has(db,"objectives") else {}
     closed=set()
     if has(db,"reports"):
         closed={r for r, in db.execute("SELECT task FROM reports WHERE event='summary' AND token=?",(h["sha"]("final"),))}
+    finished=set()
+    if has(db,"notifications"):
+        finished={r for r, in db.execute("""SELECT request FROM notifications n
+            WHERE event='session' AND state='local' AND NOT EXISTS (
+                SELECT 1 FROM notifications b WHERE b.request=n.request AND b.rowid>n.rowid
+                AND b.event='blocker' AND b.state!='superseded')""")}
     for row in idx.values():
         rid=row.setdefault("requestId",default_id(h,p,row["taskId"],row["mainTurn"]))
         if any(d.get(k) is not None and d[k]!=row[k] for k in ("taskId","mainTurn","requestId")):
@@ -580,7 +840,7 @@ def select(h,db,p,d):
         if d.get("source") and not (any(r[0]["source"]==d["source"] for r in row["records"])
                                     or any(a[2]==d["source"] for a in row["attempts"])):
             continue
-        if rid not in closed or any(d.get(k) for k in ("taskId","mainTurn","source","requestId")):
+        if rid not in closed|finished or any(d.get(k) for k in ("taskId","mainTurn","source","requestId")):
             groups.setdefault(anchors.get(rid,rid),[]).append(row)
     if not groups:
         return None
@@ -603,7 +863,7 @@ def select(h,db,p,d):
     row=max(rows,key=rank)
     task,parent,rid=row["taskId"],row["mainTurn"],row["requestId"]
     result=dict(taskId=task,mainTurn=parent,requestId=rid,reported=rid in closed,
-                stage=row.get("stage","unconfirmed"))
+                deliveredHere=rid in finished,stage=row.get("stage","unconfirmed"))
     if rid in anchors:
         goal,parts=members(db,rid)
         if goal!=rid:
@@ -674,15 +934,22 @@ def lookup(h,d):
         h["validate"](route)
         shared=has(db,"assignments") and db.execute("""SELECT 1 FROM assignments WHERE worker=? AND turn=?
                    AND route!=? LIMIT 1""",(route["source"],turn,h["canonical"](route))).fetchone()
+        blocked=(route.get("resultMode")=="session" and has(db,"notifications")
+                 and session_event(db,h["canonical"](route),turn)=="blocker")
     out.update(found=True,taskId=route["taskId"],mainTurn=route["mainTurn"],threadId=route["source"],
                requestId=h["request_id"](route),route=route,sourceTurn=turn,recorded=evidence=="receipt",
                stage="reported" if out.get("reported") else "accepted",evidence=evidence,
                locateOnly=route["channel"]=="record" or evidence=="native_history")
+    out.update(entry(h,route["taskId"],route["source"]))
+    if blocked:
+        out.update(stage="blocked",deliveredHere=False)
+    elif out.get("deliveredHere"):
+        out.update(stage="delivered_here")
     if d.get("returnEvidence") is True and not out["locateOnly"]:
         out["returnEvidence"]=h["return_evidence"](p,route,turn)
     if not out.get("reported") and any(e["event"]=="summary" for e in out.get("events",())):
         out["stage"]="verified_part" if len(out.get("requiredTasks",()))>1 else "verified_pending"
-    if out.get("hold") and not out.get("reported"):
+    if out.get("hold") and not out.get("reported") and not out.get("deliveredHere"):
         out["stage"]=out["hold"]
     if d.get("gap") is True:
         try:
@@ -779,6 +1046,14 @@ def present(h,db,p,items,closing):
                if has(db,"presentations") else None)
         if prior:
             item.update(next="check_visible_answer",claimedTurn=prior[0])
+            if (event=="status" and closing and prior[0]!=closing and prior[1]=="claimed"
+                    and visible(h,p,prior[0],ref,item["brief"])):
+                # A transport ack is not a visible reply. Confirm only on a later real close.
+                proof=dict(route=item["route"],sourceTurn=item["sourceTurn"],event=event,
+                           visibleTurn=prior[0],quote=item["brief"],key=item["key"])
+                if confirm(h,db,p,proof,token)["reported"]:
+                    item["state"]="reported"
+                continue
             if not closing or prior[0]==closing or prior[1]=="reported":
                 continue
             history=[e for e in h["host_events"](p["main"],prior[0].encode())
@@ -793,10 +1068,19 @@ def present(h,db,p,items,closing):
 
 def confirm(h,db,p,d,token):
     event=d["event"]
+    if event=="summary" and d["route"].get("resultMode")=="session":
+        return dict(reported=False,reason="session_only")
     rid=h["request_id"](d["route"])
     ref=reference(h,db,rid,event,token)
     turn=d.get("visibleTurn")
-    if event not in ("summary","blocker") or not visible(h,p,turn,ref,d.get("quote")):
+    if event=="status":
+        row=db.execute("""SELECT brief FROM notifications WHERE request=? AND event='status'
+            AND token=? AND receipt_key=? AND route=? AND turn=? AND state!='superseded'""",
+            (rid,token,d.get("key"),h["canonical"](d["route"]),d["sourceTurn"])).fetchone()
+        if (not row or row[0]!=d.get("quote") or not db.execute(
+                "SELECT 1 FROM presentations WHERE ref=? AND owner=?", (ref,turn)).fetchone()):
+            return dict(reported=False,reason="missing_status_claim")
+    if event not in ("summary","blocker","status") or not visible(h,p,turn,ref,d.get("quote")):
         return dict(reported=False,visibleRef=ref,reason="missing_visible_answer")
     if db.execute("SELECT 1 FROM presentations WHERE ref=? AND state='reported'",(ref,)).fetchone():
         return dict(reported=True,duplicate=True)

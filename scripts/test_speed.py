@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CODE
     turn(LINE, OLD, "priority")
     turn(ALT, OLD, "default")
     d = runpy.run_path(str(folder/"dispatch.py"))
+    runpy.run_path(str(Path(__file__).resolve().with_name("test_legacy_orders.py")))["historical"](d)
     h = d["HANDOFF"]
     guard = runpy.run_path(str(folder/"guard.py"))["guard"]
     profile = dict(complexity=0,risk=0,uncertainty=0,expertise=0,failureCost=0,failures=0,

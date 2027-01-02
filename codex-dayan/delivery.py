@@ -19,6 +19,7 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
     main = str(UUID(main))
     links, issues, record_only, candidates = [], [], [], []
     groups, routes, latest, invalid = {}, {}, {}, set()
+    local=set()
     for task in tasks:
         req, tid = task.get("requestId"), task.get("threadId")
         label = re.sub(r"[\\\[\]\r\n]", " ", task["label"]).strip()
@@ -39,6 +40,8 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
             continue
         groups.setdefault(req, []).append(key)
         routes[key] = link
+        if task.get("resultMode")=="session":
+            local.add(req)
 
     # revision is a monotonic observation sequence within one assigned turn.
     for event in events:
@@ -58,7 +61,7 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
         if dispatch_only:
             continue
         closed = req in summarized or (req, "summary") in consumed
-        complete = not closed and req not in invalid and None not in invalid
+        complete = not closed and req not in local and req not in invalid and None not in invalid
         proof = []
         for key in keys:
             event = latest.get(key, {})
@@ -83,7 +86,16 @@ def decide(main, tasks, events=(), *, authorized_channel=False, seen=(), summari
             elif trigger not in ("dependency", "decision", "blocker"):
                 if (status == "completed" and event.get("verified") is True
                         and event.get("goalMet") is True and event.get("evidence")):
-                    proof.append(event["evidence"])
+                    if req in local:
+                        token=(req,"status",*key[1:])
+                        if token not in consumed:
+                            consumed.add(token)
+                            if authorized_channel is True:
+                                candidates.append(dict(key=list(token),trigger="status",link=routes[key],status="delivered_here"))
+                            else:
+                                record_only.append(routes[key])
+                    else:
+                        proof.append(event["evidence"])
                 else:
                     complete = False
                     if status in ("completed", "conflict"):

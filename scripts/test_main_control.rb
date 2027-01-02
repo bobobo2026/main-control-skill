@@ -638,6 +638,7 @@ assert(system("python3", File.join(REPO_ROOT, "scripts/test_routing.py")), "Rece
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_handoff.py")), "Dispatch proof, fast follow-up and correction")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_nullable_main.py")), "Nullable Desktop controller provenance and creation checks")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_continuity.py")), "Goal continuity and visible delivery")
+assert(system("python3", File.join(REPO_ROOT, "scripts/test_staffing.py")), "Project work attribution and conflict guards")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_unsent.py")), "Pre-claim continuity and guarded recovery")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_app_server.py")), "Local project transport, creation evidence and deduplication")
 assert(system("python3", File.join(REPO_ROOT, "scripts/test_grant.py")), "Standing consent isolation and revocation")
@@ -789,7 +790,7 @@ assert(dsh_lines < 120 && !has_micromanage,
   "README.md"
 ].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  has_relay_contract = txt.include?("仅内部步骤静默") && txt.include?("验真后主动通知一次") && txt.include?("[接力回执：relay]")
+  has_relay_contract = txt.include?("普通交付留原会话") && txt.include?("验真后主动通知一次") && txt.include?("[接力回执：relay]")
   assert(has_relay_contract, "Internal silence vs final notification and explicit [接力回执：relay] contract verified in #{rel}")
 end
 [
@@ -1064,9 +1065,9 @@ end
    dsh/references/ceo-ledger-templates.md dsh/references/ceo-task-board.md
    claude-code/SKILL.md README.md AGENTS.md codex-dayan/SKILL.md].each do |rel|
   txt = File.read(File.join(REPO_ROOT, rel), encoding: Encoding::UTF_8)
-  terms = %w[当轮实际派发 仅征求意见不派 只凭对应投递回执 只凭业务实证 任务直达链接 任务号 立即结束主控轮次 不等待 执行会话直聊 仅内部步骤静默 用户最终目标 责任线 验真后主动通知一次 最小动作 介入后仍通知最终成功 触发条件 重大阻塞 获授权的异步事件 去重防循环 不能保证离线通知 派发失败]
+  terms = %w[独立并行分项分会话 只报状态和链接 同批合并 仅明确委托汇报 不主动派返工 当轮实际派发 仅征求意见不派 只凭对应投递回执 只凭业务实证 任务直达链接 任务号 立即结束主控轮次 不等待 执行会话直聊 普通交付留原会话 用户最终目标 责任线 验真后主动通知一次 最小动作 保留约定的后续交付 触发条件 重大阻塞 获授权的异步事件 去重防循环 不能保证离线通知 派发失败]
   missing = terms.reject { |term| txt.include?(term) }
-  assert(missing.empty? && !txt.match?(/普通完成静默|用户明确要汇总时|本轮等待|全部必要步骤结束才汇总|续等原生事件/),
+  assert(missing.empty? && !txt.match?(/无需逐单要求|介入后仍通知最终成功|本轮等待|全部必要步骤结束才汇总|续等原生事件/),
          "Immediate release and conditional handoff in #{rel} (missing=#{missing.join(', ')})")
 end
 adapter = File.read(File.join(REPO_ROOT, "codex-dayan/SKILL.md"))

@@ -36,7 +36,7 @@
   "notify_macos_on_heal": true,
   "notify_macos_on_fatal": true,
   "notify_feishu_on_fatal": true,
-  "feishu_user_open_id": "ou_b04e549945dc1d79910183ad1ba0a482",
+  "feishu_user_open_id": "",
   "lark_cli_bin": "/opt/homebrew/bin/lark-cli",
   "webhook_enabled": true
 }

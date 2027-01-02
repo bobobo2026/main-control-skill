@@ -134,6 +134,7 @@ class Layout:
         self.message("你是本项目主控。")
         self.host = Host(self.home, self.root, self.path)
         self.dispatch = runpy.run_path(str(self.adapter / "dispatch.py"))
+        runpy.run_path(str(Path(__file__).resolve().with_name("test_legacy_orders.py")))["historical"](self.dispatch)
         self.access = self.dispatch["ACCESS"]["local_project"]
         self.check = runpy.run_path(str(self.adapter / "app_server.py"))["check_host"]
 

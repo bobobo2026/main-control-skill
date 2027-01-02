@@ -160,7 +160,10 @@ def isolated():
                 os.chdir(here)
 
 
-for standard, migrated in ((False,False),(True,False),(True,True)):
+for standard,migrated,sparse,summary in (
+        (False,False,False,False),(True,False,False,False),(True,True,False,True),
+        (True,True,True,True),(True,True,True,False)):
+
   with isolated() as root:
     effort="max"
     home = Path(root)/".codex"
@@ -184,6 +187,7 @@ for standard, migrated in ((False,False),(True,False),(True,True)):
     log = lambda tid: sessions/("rollout-test-"+tid+".jsonl")
     write_events(log(main),dict(type="session_meta",payload=dict(id=main,cwd=root)),start_event(parent))
     d = runpy.run_path(str(folder/"dispatch.py"))
+    runpy.run_path(str(Path(__file__).resolve().with_name("test_legacy_orders.py")))["historical"](d)
     a = runpy.run_path(str(folder/"app_server.py"))
     h = d["HANDOFF"]
     guard = runpy.run_path(str(folder/"guard.py"))
@@ -286,7 +290,34 @@ for standard, migrated in ((False,False),(True,False),(True,True)):
             assert "turn/start" not in fake.operations
         assert fake.operations.count("thread/start")==1 and "call" not in plan(taskId=fault,create=local,mainTurn=first)
 
-    if migrated:
+    if sparse:
+        # No activity/probes on the unrelated imported directory. Only the new
+        # commissioned child may pass enrollment, speed, dispatch and receipt.
+        project["threads"].update({str(UUID(int=500+i)):"import" for i in range(137)})
+        (folder/"projects.json").write_text(json.dumps([project]))
+        grant_id=str(UUID(int=70))
+        grant["source"].update(userMessageId=grant_id,turnId=next_turn)
+        policy.write_text(json.dumps(grant))
+        write_events(log(main),dict(type="event_msg",payload=dict(type="item_completed",turn_id=next_turn,
+                     thread_id=main,item=dict(type="UserMessage",id=grant_id,
+                     content=[dict(type="text",text="fixture")]))))
+        effort="xhigh"
+        business=str(UUID(int=680))
+        write_events(log(main),dict(type="event_msg",payload=dict(type="item_completed",turn_id=next_turn,
+                     thread_id=main,item=dict(type="UserMessage",id=business,
+                     content=[dict(type="text",text="请独立校验这份设计稿"+("，完成后由主控汇报" if summary else ""))]))))
+        order=dict(base,taskId="proof",userMessageId=grant_id,mainTurn=next_turn,create=local,
+                   objective=dict(turnId=next_turn,userMessageId=business,tasks=["proof"]),
+                   work=dict(object="catalog",version="second",duty="独立配色审查",independent=True,writes=[],
+                             why="作者不能验自己的作品",note="核对色卡和输出色差"))
+        if summary:
+            order["reportFor"]=business
+        assert "call" not in plan(create=dict(local,protocolAllowed=False))
+        packet=plan()
+        assert packet.get("initializationOnly") and packet["staffing"]["registered"]==137,packet
+        request=dict(request,call=packet["call"])
+        assert "call" not in plan()
+    elif migrated:
         # Two preflights, one commission. No legacy permission records, no supplied
         # explicitPermission flag, and no target visible in the desktop catalog.
         effort="high"
@@ -390,6 +421,15 @@ for standard, migrated in ((False,False),(True,False),(True,True)):
     target=dict(threadId=child,kind="persistent",supportsSelection=True,status=dict(type="idle"),
                 canExecute=True,canSend=None,hostAllowed=None)
     assert "call" not in plan()
+    if sparse:
+        target.update(hostId="local",supportsSpeed=True)
+        assert not plan(create={},lines=[target],mainTurn=first).get("speedOnly")
+        assert not plan(create={},lines=[target],goal="different").get("speedOnly")
+        assert not plan(create={},lines=[target],work=dict(order["work"],version="third")).get("speedOnly")
+        assert not plan(create={},lines=[target],work=None).get("speedOnly")
+        missing={k:v for k,v in order.items() if k!="work"}
+        denied(lambda:d["preflight"](dict(missing,create={},lines=[target])))
+        target.pop("supportsSpeed")
     if standard:
         assert "call" not in plan(create={},lines=[target])
         target.update(hostId="local",supportsSpeed=True)
@@ -411,6 +451,8 @@ for standard, migrated in ((False,False),(True,False),(True,True)):
     assert "call" not in plan(create={},lines=[target],mainTurn=first)
     assert "call" not in plan(mainTurn=first)
     if migrated:
+        write_events(log(main),dict(type="event_msg",payload=dict(type="task_complete",turn_id=next_turn,
+                                                                 last_agent_message="fixture assigned")))
         route=ready["route"]
         start=start_event(msg,next_turn)
         start["payload"]["turn_attribution"]["turn_trigger"]="app_tool_send_message"
@@ -431,12 +473,33 @@ for standard, migrated in ((False,False),(True,False),(True,True)):
                       alreadyReported=False,noNotify=False,brief="fixture verified")
             assert h["proof"](route,msg)=="receipt"
             assert h["verify_turn"](route,msg)["actualSpeed"]=="standard"
-            assert receipt_api["reserve"](dict(data,brief="请回复允许本单直接做并测试"))["reason"]=="internal_dispatch"
-            event=receipt_api["reserve"](data)
-            assert event["reserved"] and not receipt_api["reserve"](data)
-            ack=dict(threadId=main,turnId=str(UUID(int=109)))
-            assert receipt_api["submitted"](dict(data,key=event["key"],receipt=ack,isError=False))["submitted"]
-        print("PASS: four imports, local creation, first context, enrollment, guarded send and one synthetic receipt")
+            if summary:
+                if sparse:
+                    assert route["resultMode"]=="delivery"
+                assert receipt_api["reserve"](dict(data,brief="请回复允许本单直接做并测试"))["reason"]=="internal_dispatch"
+                event=receipt_api["reserve"](data)
+                assert event["reserved"] and not receipt_api["reserve"](data)
+                ack=dict(threadId=main,turnId=str(UUID(int=109)))
+                assert receipt_api["submitted"](dict(data,key=event["key"],receipt=ack,isError=False))["submitted"]
+            else:
+                assert route["resultMode"]=="session"
+                assert receipt_api["reserve"](data)["reason"]=="session_only"
+                packet=dict(data,action="finish",trigger="status",event="status")
+                event=receipt_api["finish"](packet)
+                assert event["finished"] and event["reserved"] and not event["reported"]
+                assert event["brief"]==f"[proof](codex://threads/{child}) 已交付"
+                assert receipt_api["finish"](packet)["duplicate"]
+                ack=dict(threadId=main,turnId=str(UUID(int=109)))
+                assert receipt_api["submitted"](dict(packet,key=event["key"],receipt=ack,isError=False))["submitted"]
+        if sparse:
+            tasks=h["handle"](dict(action="overview",projectId="p",includeClosed=True,taskId="proof"))
+            item=tasks["objectives"][0]["tasks"][0]
+            assert item["threadId"]==child and item["sourceTurn"]==msg
+            assert item["stage"]==("verified_pending" if summary else "delivered_here")
+            if not summary:
+                assert item["statusNotice"]=="submitted"
+        print("PASS:",len(project["threads"])-1,"imports, local creation, first context, enrollment, guarded send",
+              "and one synthetic receipt" if summary else "and one synthetic status without result text")
     db.close()
 
     def stream(*messages):

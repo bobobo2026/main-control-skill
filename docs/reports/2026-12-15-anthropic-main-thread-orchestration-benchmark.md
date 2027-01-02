@@ -1,6 +1,6 @@
 # Anthropic 官方 Claude 主线程编排体系对标分析与架构吸收清单
 
-> **报告日期**：2026-12-15（任务 `T-261215-06`）
+> **报告日期**：2026-12-15（任务 `示例编号3`）
 > **对标范围**：Anthropic 官方公开文档、工程博客与已公开验证架构（Claude Code Agent Teams / Coordinator Mode、新版 Claude Projects、*How we built our multi-agent research system*、*Building effective agents*）；不臆测未公开内部实现。
 
 ---
@@ -40,7 +40,7 @@
 
 ## 二、真实差距诊断：`main-control-skill` vs. Anthropic 官方范式
 
-| 维度 | Anthropic 官方范式 | `main-control-skill` 既有状态（`T-261215-05` 后） | 真实差距与 `T-261215-06` 吸收动作 |
+| 维度 | Anthropic 官方范式 | `main-control-skill` 既有状态（`示例编号2` 后） | 真实差距与 `示例编号3` 吸收动作 |
 | --- | --- | --- | --- |
 | **主线程大脑与派发质量** | `Research → Synthesis → Implementation → Verification`；**强制综合规格化，严禁懒惰转发** | 已赋权 `t3_thread_read` 与只读看真数，但尚未明文立住「反懒惰转发 / 必须自包含规格」纪律 | **立即吸收**：将「先综合定调、写自包含派发单、严禁原样甩锅与懒惰转发」写入总纲与 RSI 手册 |
 | **结果验真与防自嗨** | 独立新鲜视角验真（`Fresh Eyes` / `Evaluator-Optimizer`），不盲信实现者自评 | 强调看一手数据，但未区分「实现者自查」与「关键交付独立验真」 | **立即吸收**：明确普通任务容器自查，高风险/关键交付启用**独立新鲜视角验真**（`Fresh` 上下文或独立审查代理） |

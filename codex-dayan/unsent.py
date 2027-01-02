@@ -536,6 +536,6 @@ def restore(h, project, data):
     with h["read_ledger"](project) as db:
         ref,plan = inspect(h,db,project,proof["callHash"],parent=data["mainTurn"])
     require(ref == proof)
-    original = {k:plan[k] for k in ("goal","scope","evidence","access","browserDenied","browserScopeVerified") if k in plan}
+    original = {k:plan[k] for k in ("goal","scope","evidence","access","browserDenied","browserScopeVerified","work") if k in plan}
     original["taskProfile"] = dict(plan["taskProfile"],failures=plan["taskProfile"]["failures"]+1)
     return dict(original,**data)

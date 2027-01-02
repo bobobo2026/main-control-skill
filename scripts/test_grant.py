@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
     config = home/"dayan-grant.json"
     rows = []
     def call(n, program, data=None, worker=False):
-        return json.loads(subprocess.check_output(["python3", str(folder/(program+".py"))],
+        return json.loads(subprocess.check_output(["python3", str(Path(__file__).resolve().with_name("test_legacy_orders.py") if program=="dispatch" else folder/(program+".py"))],
             cwd=root/str(n), env=dict(env, CODEX_THREAD_ID=uid(n+int(worker))),
             input=json.dumps(data).encode()))
 

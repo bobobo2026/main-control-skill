@@ -251,7 +251,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "notify_macos_on_heal": True,
     "notify_macos_on_fatal": True,
     "notify_feishu_on_fatal": True,
-    "feishu_user_open_id": "ou_b04e549945dc1d79910183ad1ba0a482",
+    "feishu_user_open_id": "",
     "lark_cli_bin": "/opt/homebrew/bin/lark-cli",
     "webhook_enabled": True,
     "dashboard_enabled": True,

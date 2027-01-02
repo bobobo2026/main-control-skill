@@ -296,5 +296,130 @@ class Publication(unittest.TestCase):
         self.assertEqual((self.checks, self.remote.attempts), ([], 0))
 
 
+class ReleaseReview(unittest.TestCase):
+    def test_sql_and_names_only(self):
+        for path, lines in pub.REVIEWED_LINES.items():
+            for line in lines:
+                self.assertIsNotNone(pub.RISK.search(line))
+                pub.safe_text(path, line, [])
+                for name, value, deny in [(path, line + "!", []), ("README.md", line, []),
+                                          (path, line, [line.strip().upper()])]:
+                    with self.assertRaises(pub.Refused):
+                        pub.safe_text(name, value, deny)
+
+    def test_diagram_needs_both_pins(self):
+        diagram = (Path(__file__).resolve().parents[1] / pub.DIAGRAM).read_text()
+        key = pub.digest(diagram.encode())
+        plan = dict(version="5.0", diagram=key)
+        policy = dict(diagram="old", deny=[], lines={}, redactions=plan)
+        self.assertEqual(pub.project(pub.DIAGRAM, diagram, policy, "5.0"), diagram)
+        for version, text, review in [("5.0", diagram, {}), ("5.1", diagram, plan),
+                                      ("5.0", diagram+"!", dict(plan, diagram=pub.digest((diagram+"!").encode())))]:
+            with self.assertRaises(pub.Refused):
+                pub.project(pub.DIAGRAM, text, dict(policy, redactions=review), version)
+
+    def test_span_review(self):
+        self.assertEqual(pub.mask_samples(b"a bc", [[0, 1, "A"], [2, 4, "B"]]), b"A B")
+        for spans in [[], None, [[0, 1, "x"], [0, 1, "y"]], [[0, 1, "x\n"]], [[True, 2, "x"]],
+                      [[1, 3, ""]], [[1, 1, "a"]], [[0, 5, "A"]], [[1, 2]]]:
+            with self.assertRaises(pub.Refused):
+                pub.mask_samples(b"abcd", spans)
+
+    def test_unknown_batch_rejected(self):
+        review = dict(version="5.0", files={"docs/a.md": dict(blob="a", result="b", samples=[])})
+        with self.assertRaises(pub.Refused):
+            pub.pinned_samples(review)
+
+
+class InheritedPrivacy(unittest.TestCase):
+    """Only local fixture blobs and index checks. No transport, install or release."""
+    label = "Fixture-Alpha"
+    doc = "docs/reports/fixture.md"
+    case = "t3-watchdog/test_watchdog.py"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name).resolve()
+        pub.git(self.repo, "init", "-q", "-b", "main")
+        self.data = {self.doc: "Example Fixture-Alpha, Fixture-Alpha.\n",
+                     self.case: 'check("🧠 Fixture-Alpha｜大衍3")\n'}
+        for path, text in self.data.items():
+            dst = self.repo / path
+            dst.parent.mkdir(parents=True)
+            dst.write_text(text)
+        self.base = commit(self.repo, "sample")
+        self.key = pub.digest(self.label.encode())
+        self.files = {
+            path: dict(blob=pub.git(self.repo, "rev-parse", "HEAD:" + path), mode="100644",
+                       count=0, labels={self.key: text.count(self.label)},
+                       result=pub.digest(text.replace(self.label, "示例项目1").encode()))
+            for path, text in self.data.items()
+        }
+        self.plan = dict(files=self.files, base=self.base, tree="unmatched", version="1.1")
+        self.policy = dict(home=str(self.repo), deny=[self.label], redactions=self.plan)
+
+    def test_pinned_public_labels_only(self):
+        changed = pub.inherited_docs(self.repo, self.policy, "1.1")
+        self.assertEqual(changed, set(self.data))
+        for name, text in self.data.items():
+            self.assertEqual((self.repo / name).read_text(), text.replace(self.label, "示例项目1"))
+        # Unstaged edits must not make the real index look clean.
+        with self.assertRaises(pub.Refused):
+            pub.check_staged_labels(self.repo, [self.label.lower()])
+        commit(self.repo, "reviewed projection")
+        pub.check_staged_labels(self.repo, [self.label])
+        self.plan["tree"] = pub.git(self.repo, "rev-parse", "HEAD^{tree}")
+        self.assertEqual(pub.inherited_docs(self.repo, self.policy, "1.1"), set())
+
+    def test_block_inherited_id(self):
+        doc = self.repo / self.doc
+        for prefix in ("ou_", "OC_", "on_", "mcp:launch:"):
+            doc.write_text(prefix + "f" * 32)
+            pub.git(self.repo, "add", "--", self.doc)
+            with self.assertRaisesRegex(pub.Refused, "Personal identifier"):
+                pub.check_staged_labels(self.repo, [])
+
+    def test_denied_inherited_path(self):
+        (self.repo / self.label).write_text("ordinary")
+        pub.git(self.repo, "add", "--", self.label)
+        pub.git(self.repo, "rm", "--cached", "--", *self.data)
+        with self.assertRaises(pub.Refused):
+            pub.check_staged_labels(self.repo, [self.label])
+
+    def test_review_drift_is_atomic(self):
+        rule = self.files[self.case]
+        for edit in (dict(blob="other"), dict(mode="100755"), dict(result="other"), dict(count=1),
+                     dict(labels={}), dict(labels={"unknown": 1}), dict(labels={self.key: True}),
+                     dict(labels={self.key: 2})):
+            with self.subTest(edit=edit):
+                self.files[self.case] = dict(rule, **edit)
+                with self.assertRaises(pub.Refused):
+                    pub.inherited_docs(self.repo, self.policy, "1.1")
+                self.assertEqual(pub.git(self.repo, "status", "--porcelain"), "")
+
+    def test_reject_extra_scope(self):
+        for path, text in [(self.case, 'grant("Fixture-Alpha")'),
+                           (self.case, '# 🧠 Fixture-Alpha｜大衍3'),
+                           (self.case, 'print("🧠 Fixture-Alpha｜大衍3") # Fixture-Alpha'),
+                           (self.case, 'f"🧠 {name}｜大衍3" # Fixture-Alpha'),
+                           ("scripts/other.py", self.data[self.case]),
+                           ("elsewhere/note.md", self.data[self.doc]),
+                           (self.doc, "Fixture-Alpha 示例项目1")]:
+            with self.subTest(path=path, text=text):
+                with self.assertRaises(pub.Refused):
+                    pub.reviewed_labels(path, text.encode(), {self.key: text.count(self.label)}, [self.label])
+
+    def test_original_home_review_still_required(self):
+        name = "docs/legacy.md"
+        doc = self.repo / name
+        doc.write_text(self.policy["home"] + "/guide\n")
+        self.plan.update(base=commit(self.repo, "path"),
+                         files={name: dict(blob=pub.git(self.repo, "rev-parse", "HEAD:" + name),
+                                           mode="100644", count=1, result=pub.digest(b"~/guide\n"))})
+        self.assertEqual(pub.inherited_docs(self.repo, self.policy, "1.1"), {name})
+        self.assertEqual(doc.read_text(), "~/guide\n")
+
+
 if __name__ == "__main__":
     unittest.main()

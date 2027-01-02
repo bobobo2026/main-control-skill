@@ -41,7 +41,7 @@ def coordination(command):
                 "handoff.py <<'JSON'", "dispatch.py --start-local <<'JSON'")):
             data = json.loads(lines[1])
             return isinstance(data, dict) and (not lines[0].startswith("handoff.py")
-                    or data.get("action") in ("record", "lookup", "reported", "visibleRef", "coordinated", "scheduleStatus", "claimTrigger", "speedPreference"))
+                    or data.get("action") in ("record", "lookup", "overview", "reported", "visibleRef", "coordinated", "scheduleStatus", "claimTrigger", "speedPreference"))
     return False
 
 

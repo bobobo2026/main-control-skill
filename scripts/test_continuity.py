@@ -74,7 +74,12 @@ class Scenario(unittest.TestCase):
 
     def plan(self,task="A",parent=FIRST,worker=A,**kw):
         data = dict(self.order,taskId=task,mainTurn=parent,lines=[dict(self.line,threadId=worker)])
-        return self.d["preflight"](dict(data,**kw))
+        if BASE or "work" in kw:
+            return self.d["preflight"](dict(data,**kw))
+        if not hasattr(self,"draft_api"):
+            history=runpy.run_path(str(Path(__file__).resolve().with_name("test_legacy_orders.py")))
+            self.draft_api=history["historical"](runpy.run_path(str(self.dir/"dispatch.py")))
+        return self.draft_api["preflight"](dict(data,**kw))
 
     def signed(self,packet,turn=uid(21)):
         r = packet["route"]

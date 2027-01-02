@@ -55,6 +55,7 @@ class Legacy(unittest.TestCase):
             self.write(t, "session_meta",id=t,cwd=str(self.root))
         self.native.commit()
         self.d = runpy.run_path(str(self.adapter/"dispatch.py"))
+        runpy.run_path(str(Path(__file__).resolve().with_name("test_legacy_orders.py")))["historical"](self.d)
         self.h = self.d["HANDOFF"]
         self.guard = runpy.run_path(str(self.adapter/"guard.py"))["guard"]
         self.start(CHILD,LAST)

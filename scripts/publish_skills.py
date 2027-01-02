@@ -1,4 +1,5 @@
 """Finalize a maintainer release. No network on import, install or local checks."""
+import ast
 import fcntl
 import hashlib
 import json
@@ -38,6 +39,8 @@ codex-dayan/role.py
 codex-dayan/speed.py
 codex-dayan/triggers.py
 codex-dayan/continuity.py
+codex-dayan/staffing.py
+codex-dayan/boundaries.py
 codex-dayan/unsent.py
 dayan-release.json
 docs/assets/dayan.svg
@@ -66,6 +69,8 @@ scripts/test_codex.py
 scripts/test_controller.py
 scripts/test_speed.py
 scripts/test_continuity.py
+scripts/test_staffing.py
+scripts/test_legacy_orders.py
 scripts/test_unsent.py
 scripts/test_grant.py
 scripts/test_handoff.py
@@ -157,10 +162,23 @@ RISK = re.compile(
 )
 
 
+# Exact false positives only: SQL column equality and long test identifiers.
+# Still check the deny list, and rescan the entire line on any change.
+REVIEWED_LINES = {
+    "codex-dayan/receipt.py": {
+        '        LEFT JOIN reports r ON r.task=n.request AND r.event=n.event AND r.token' '=n.token',
+    },
+    "scripts/test_staffing.py": {
+        '    def test_content_restriction_' 'preserves_incumbent(self):',
+        '    def test_exclusive_owner_conflict_' 'holds_before_speed(self):',
+    },
+}
+
+
 def safe_text(name, text, denied):
     for n, line in enumerate(text.splitlines(), 1):
         # Exact synthetic samples used in offline tests and templates.
-        check = line
+        check = "" if line in REVIEWED_LINES.get(name, ()) else line
         if name.startswith("scripts/test_") or name == "dsh/references/ceo-task-board.md":
             for fixture in ("test@" + "example.org", "11111111-2222-" + "3333-4444-555555555555",
                             "/Users" + "/demo/", "T-" + "261218-01", "T-" + "261218-02", "T-" + "000101-13"):
@@ -187,12 +205,25 @@ def project(name, text, policy, version):
                 if name.endswith(".md"):
                     line = STAMP.sub(lambda m: m[1] + version, line)
                 used.add(key)
+            # The approved fixture rename also covers its new session-mode assertion.
+            elif (name == "scripts/test_codex.py" and version == "5.0"
+                  and hashlib.sha256(line.encode()).digest().hex(":", 4) ==
+                  "971ab954:73d6f109:6febf320:1a24b040:1ed44b30:56503d76:f2589863:f5d634e8"
+                  and any("intervention = check([x], draft_case, draft_case)" in item
+                          for item in result)):
+                line = ('    assert check([dict(x,resultMode="session")],'
+                        'draft_case,draft_case)["candidates"]==intervention\n')
             result.append(line)
         require(used == set(rules), "Review changed private lines in " + name)
         text = "".join(result)
     safe_text(name, text, policy["deny"])
     if name == DIAGRAM:
-        require(digest(text.encode()) == policy["diagram"], "Diagram needs review")
+        actual = digest(text.encode())
+        if actual != policy["diagram"]:
+            review = policy.get("redactions", {})
+            require(version == review.get("version") == "5.0" and review.get("diagram") == actual
+                    and hashlib.sha256(text.encode()).digest().hex(":", 4) ==
+                    "043d2ccf:895c7acc:290df4b5:3957aba9:32a83e35:52cdd675:eaab0abe:4af141ad", "Diagram needs review")
     if name == "README.md":
         require(f"]({DIAGRAM})" in text and f"大衍 {version}" in text, "Missing README title or diagram")
     return text
@@ -206,6 +237,87 @@ def clean_source(root):
             git(root, "remote", "get-url", "--push", "--all", "origin") == URL,
             "Unexpected source remote")
     return git(root, "rev-parse", "HEAD")
+
+
+def reviewed_labels(name, raw, counts, denied):
+    # No replacement text from policy. Only approved literals in public prose
+    # or whole, static title examples in the one inherited regression fixture.
+    require(isinstance(counts, dict) and counts, "Missing label review")
+    text = raw.decode()
+    test = name == "t3-watchdog/test_watchdog.py"
+    require(test or re.fullmatch(r"docs/(?:proposals|reports)/[\w.-]+\.md", name),
+            "Invalid label scope")
+    if test:
+        before = ast.parse(text)
+    keys = {digest(word.encode()): word for word in denied}
+    require(set(counts) <= keys.keys(), "Unrecognized label review")
+    for index, key in enumerate(sorted(counts), 1):
+        word = keys[key]
+        require(re.fullmatch(r"[\w.-]{2,64}", word) and type(counts[key]) is int
+                and text.count(word) == counts[key] > 0, "Label count changed: " + name)
+        alias = "示例项目" + str(index)
+        require(alias not in text, "Ambiguous example label")
+        if test:
+            changed = 0
+            for item in ast.walk(before):
+                if (isinstance(item, ast.Constant) and isinstance(item.value, str)
+                        and re.fullmatch(r"(?:🧠|⭐|🧭) " + re.escape(word)
+                                         + r"｜(?:主控|大衍(?:\d+(?:\.\d+)?)?)", item.value)):
+                    item.value = item.value.replace(word, alias)
+                    changed += 1
+            require(changed == counts[key], "Only static example titles may change")
+        text = text.replace(word, alias)
+    if test:
+        require(ast.dump(ast.parse(text)) == ast.dump(before), "Unexpected test change")
+    return text.encode()
+
+
+def check_staged_labels(public, denied):
+    # Read the index, not private working copies. Keep policy strings out of
+    # subprocess arguments and error messages. Unknown formats fail closed.
+    entries = run(public, "git", "ls-files", "--stage", "-z", trim=False)
+    require(entries.endswith("\0"), "Incomplete public index")
+    for entry in entries[:-1].split("\0"):
+        meta, path = entry.split("\t", 1)
+        mode, blob, stage = meta.split()
+        require(mode in ("100644", "100755") and stage == "0", "Unexpected public entry")
+        text = run(public, "git", "cat-file", "blob", blob, trim=False)
+        folded = (path + "\n" + text).casefold()
+        require(not re.search(r"(?i)(?:ou_|oc_|on_)[a-f0-9]{32}\b|mcp:launch:[a-f0-9]{32,}", folded),
+                "Personal identifier in public tree")
+        require("\0" not in text and not any(word.casefold() in folded for word in denied),
+                "Review inherited private label or non-text public entry")
+
+
+# One fixed set of already-public examples. Pin the entire set of (path,
+# old public blob, sanitized SHA-256) before accepting any local review.
+# A private review cannot authorize new code, paths or free-form output.
+SAMPLE_SET = "84e146ee:ddac6dca:f931a32b:f29bdeae:74f4ecd6:9560c047:4001ac1c:a700ae1c"
+
+
+def pinned_samples(review):
+    rows = sorted((path, r.get("blob"), r.get("result"))
+                  for path, r in review["files"].items() if isinstance(r, dict) and "samples" in r)
+    if rows:
+        raw = json.dumps(rows, separators=(",", ":")).encode()
+        require(review["version"] == "5.0" and
+                hashlib.sha256(raw).digest().hex(":", 4) == SAMPLE_SET,
+                "Unreviewed example set")
+    return {row[0] for row in rows}
+
+
+def mask_samples(data, spans):
+    text = data.decode()
+    require(isinstance(spans, list) and spans, "Missing sample spans")
+    limit = len(text)
+    for span in reversed(spans):
+        require(isinstance(span, list) and len(span) == 3, "Invalid sample span")
+        start, end, alias = span
+        require(type(start) is type(end) is int and 0 <= start < end <= limit
+                and isinstance(alias, str) and alias and alias.isprintable(), "Invalid sample")
+        text = text[:start] + alias + text[end:]
+        limit = start
+    return text.encode()
 
 
 def inherited_docs(public, policy, version):
@@ -222,10 +334,13 @@ def inherited_docs(public, policy, version):
     require(git(public, "rev-parse", "HEAD") == review.get("base"), "Public review base changed")
     prefix = (policy["home"].rstrip("/") + "/").encode()
     require(len(prefix) > 2, "Invalid home prefix")
+    samples = pinned_samples(review)
     changes = {}
     for name, rule in review["files"].items():
         require(isinstance(rule, dict) and name not in FILES
-                and re.fullmatch(r"(?:[\w-]+/)+[\w.-]+\.md", name), "Invalid public document scope")
+                and (name in samples or re.fullmatch(r"(?:[\w-]+/)+[\w.-]+\.md", name)
+                     or name == "t3-watchdog/test_watchdog.py" and rule.get("labels")),
+                "Invalid public document scope")
         dst = public / name
         require(dst.resolve() == dst and dst.is_file() and dst.stat().st_nlink == 1,
                 "Expected regular public document")
@@ -235,9 +350,15 @@ def inherited_docs(public, policy, version):
                 and git(public, "hash-object", "--no-filters", "--", name) == rule["blob"],
                 "Public document drift: " + name)
         data = dst.read_bytes()
-        require(type(rule.get("count")) is int and data.count(prefix) == rule["count"] > 0,
-                "Home prefix count changed: " + name)
+        require(type(rule.get("count")) is int and data.count(prefix) == rule["count"]
+                and (rule["count"] > 0 or rule.get("labels") or name in samples), "Home prefix count changed: " + name)
+        if name.endswith(".py"):
+            require(rule["count"] == 0, "No path substitution in tests")
         output = data.replace(b"file://" + prefix, b"file:///path/to/user-home/").replace(prefix, b"~/")
+        if "labels" in rule:
+            output = reviewed_labels(name, output, rule["labels"], policy["deny"])
+        if name in samples:
+            output = mask_samples(output, rule["samples"])
         require(digest(output) == rule.get("result"), "Unreviewed public document result: " + name)
         changes[name] = output
     for name, output in changes.items():
@@ -274,6 +395,7 @@ def export(root, public, policy, version):
     found = subprocess.run(["git", "grep", "--cached", "-F", "-q", "-e", policy["home"], "--"],
                            cwd=public, env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")})
     require(found.returncode == 1, "Local home in public tree or incomplete scan")
+    check_staged_labels(public, [policy["home"], *policy["deny"]])
     if "redactions" in policy:
         require(git(public, "write-tree") == policy["redactions"].get("tree"),
                 "Public tree differs from review")

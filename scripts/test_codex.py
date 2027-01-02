@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
     first = run("m")
     assert first == run("m") and first["desired_title"] == f"🧭 名 A｜大衍{version}"
     # Validate the actual instructions returned to a registered controller.
-    assert "按场景读取" in first["adapter"] and "派单受阻" in first["rules"]
+    assert "按场景读取" in first["adapter"] and "分工、会话和整体进度" in first["rules"] and "不索要直办许可" in first["adapter"]
     adapter = subprocess.check_output(["python3",str(folder/"role.py"),"--section","adapter"],
         cwd=tmp,env=dict(env,CODEX_THREAD_ID="m"),text=True).rstrip()+"\n"
     assert adapter == (repo/"codex-dayan/SKILL.md").read_text()
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "不延伸到对外发布、付款", "已有有效业务授权不重复请示"))
     assert "仅无合规路径时一次性说明实际缺口、未派发范围" in faq
     assert "无合适容器时主控全权自主新建" not in first["rules"]
-    assert "当前宿主新建授权条件" in first["rules"]
+    assert "当前宿主新建授权条件" in first["adapter"]
     assert first["rules"] in rules.read_text() and run("e")["role"] == "execution"
     assert run("unknown")["role"] == "unconfigured"
     guide = run("e")
@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory() as tmp:
     y = dict(threadId=b, turnId="two", accepted=True, label="T2 测试", requestId="R")
     assert all(t in policy + faq for t in ("原资料线只读", "只读能完成就沿用原线",
         "需写则选有权限的专线", "不能新建先走既有合规路径", "不出选择题", "费用、重大风险"))
-    assert "普通完成静默" not in agents.read_text()
+    assert "action=finish" in guide["execution_guide"] and "action=overview" in adapter
     assert all(t in guide["execution_guide"] for t in ("草稿未恢复", "真机", "最终目标", "介入后验真成功"))
     def check(tasks, *events, authorized_channel=True, **flags):
         result = decide(main, tasks, events, authorized_channel=authorized_channel, **flags)
@@ -136,6 +136,12 @@ with tempfile.TemporaryDirectory() as tmp:
     done = dict(x, status="completed", source="execution", matched=True,
                 revision=2, verified=True, goalMet=True, evidence="真机草稿恢复")
     other = dict(done, **y)
+    session=dict(x,resultMode="session")
+    status,=check([session],done)["candidates"]
+    assert status["trigger"]=="status" and "evidence" not in status and status["link"].endswith(a+")")
+    assert not check([session],done,seen=[status["key"]])["candidates"]
+    assert not check([session],done,authorized_channel=False)["candidates"]
+    assert check([dict(x,resultMode="delivery")],done)["candidates"]
     direct = check([x, y], done)
     assert not direct["candidates"]
     assert direct["links"] == [f"[T1 前端](codex://threads/{a})", f"[T2 测试](codex://threads/{b})"]
@@ -150,6 +156,7 @@ with tempfile.TemporaryDirectory() as tmp:
     draft_case = dict(done, revision=1, evidence="代码完成，未上传，草稿未恢复", goalMet=False,
                   needsUser=True, userAction="请在真机复现草稿丢失", eventId="real-device")
     intervention = check([x], draft_case, draft_case)["candidates"]
+    assert check([dict(x,resultMode="session")],draft_case,draft_case)["candidates"]==intervention
     assert len(intervention) == 1 and intervention[0]["trigger"] == "blocker"
     assert intervention[0]["status"] == "needs_user" and "真机" in intervention[0]["question"]
     seen = [intervention[0]["key"]]
@@ -246,7 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert attempt(dict(final, taskId="second"))["reserved"]
     # Replay the transport topology only, without business data or host messages.
     def plan(data, caller=main):
-        raw = subprocess.check_output(["python3", str(folder/"dispatch.py")],
+        raw = subprocess.check_output(["python3", str(Path(__file__).resolve().with_name("test_legacy_orders.py"))],
             input=json.dumps(data).encode(), cwd=tmp, env=dict(env, CODEX_THREAD_ID=caller))
         return json.loads(raw)
 

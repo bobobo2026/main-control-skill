@@ -787,9 +787,9 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         self.assertEqual(classify_main_control_title("🧠 药膳｜大衍3"), "v3")
         self.assertEqual(classify_main_control_title("🧠 main-control-skill | 大衍3.0"), "v3")
         self.assertEqual(classify_main_control_title("⭐ 药膳｜大衍"), "legacy")
-        self.assertEqual(classify_main_control_title("⭐ Claude视频中国风｜主控"), "legacy")
-        self.assertEqual(classify_main_control_title("⭐ Claude视频中国风｜主控 ,你帮我看看"), "unknown")
-        self.assertEqual(classify_main_control_title("harness自进化 ｜ 主控职责与Skill演进"), "unknown")
+        self.assertEqual(classify_main_control_title("⭐ 示例项目12｜主控"), "legacy")
+        self.assertEqual(classify_main_control_title("⭐ 示例项目12｜主控 ,你帮我看看"), "unknown")
+        self.assertEqual(classify_main_control_title("示例项目15 ｜ 主控职责与Skill演进"), "unknown")
         self.assertEqual(classify_main_control_title(""), "unknown")
         self.assertEqual(classify_main_control_title(None), "unknown")
 
@@ -874,7 +874,7 @@ class DashboardCollectorAndServerTests(unittest.TestCase):
         # 1. Pure classifier checks for Dayan 4+ (4, 4.1, 4.2, 4.10, internal pipe) & strict rejection
         self.assertEqual(classify_main_control_title("🧭 main-control-skill｜大衍4.1"), "v4")
         self.assertEqual(classify_main_control_title("🧭 main-control-skill｜大衍4.2"), "v4")
-        self.assertEqual(classify_main_control_title("🧭 Spacebit官网｜大衍4"), "v4")
+        self.assertEqual(classify_main_control_title("🧭 示例项目17官网｜大衍4"), "v4")
         self.assertEqual(classify_main_control_title("🧭 名 A | 海外｜大衍4.10"), "v4")
         self.assertEqual(classify_main_control_title("🧠 药膳｜大衍4"), "v4")
         self.assertEqual(classify_main_control_title("🧭 ｜大衍4.1"), "unknown")
